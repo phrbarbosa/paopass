@@ -5,7 +5,6 @@ import { ApiError } from "./errors.ts";
 
 const EXTENSION_ORIGIN = /^(chrome-extension|moz-extension|safari-web-extension):\/\//i;
 const WEB_ORIGIN = /^https?:\/\//i;
-const ATTACHMENT_PATH = /^\/api\/v1\/vaults\/[^/]+\/attachments\/[^/]+$/;
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 const BASE_HEADERS: [string, string][] = [
@@ -68,6 +67,14 @@ export const originGuard: MiddlewareHandler<HonoEnv> = async (c, next) => {
   await next();
 };
 
+/** PUT /api/v1/vaults/:vid/attachments/:aid streams ciphertext, not JSON. */
+function isAttachmentUpload(method: string, path: string): boolean {
+  const p = path.split("/");
+  return (
+    method === "PUT" && p.length === 7 && p[1] === "api" && p[2] === "v1" && p[3] === "vaults" && p[5] === "attachments" && !!p[4] && !!p[6]
+  );
+}
+
 function hasBody(req: Request): boolean {
   return req.body !== null && req.headers.get("Content-Length") !== "0";
 }
@@ -75,7 +82,7 @@ function hasBody(req: Request): boolean {
 export const contentTypeGuard: MiddlewareHandler<HonoEnv> = async (c, next) => {
   if (!READ_METHODS.has(c.req.method) && hasBody(c.req.raw)) {
     const type = (c.req.header("Content-Type") ?? "").split(";")[0]!.trim().toLowerCase();
-    const expected = c.req.method === "PUT" && ATTACHMENT_PATH.test(c.req.path) ? "application/octet-stream" : "application/json";
+    const expected = isAttachmentUpload(c.req.method, c.req.path) ? "application/octet-stream" : "application/json";
     if (type !== expected) throw new ApiError("unsupported_media_type", `Content-Type must be ${expected}`);
   }
   await next();

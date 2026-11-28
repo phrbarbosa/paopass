@@ -85,7 +85,7 @@ describe("Secret Key parsing", () => {
     expect(() => parseSecretKey(f.replace("PP1", "PP2"))).toThrow(SecretKeyFormatError);
     expect(() => parseSecretKey(f + "0")).toThrow(SecretKeyFormatError);
     expect(() => parseSecretKey(f.slice(0, -1) + "U")).toThrow(SecretKeyFormatError);
-    const last = f.at(-1) === "Z" ? "Y" : "Z";
+    const last = f.at(-2) === "Z" ? "Y" : "Z";
     expect(() => parseSecretKey(f.slice(0, -2) + last + f.at(-1))).toThrow(SecretKeyFormatError);
     expect(() => formatSecretKey(new Uint8Array(15))).toThrow(RangeError);
     expect(() => fromBase32("0000", 4)).toThrow(SecretKeyFormatError);
