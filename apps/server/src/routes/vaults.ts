@@ -209,7 +209,7 @@ vaults.delete("/:vid/items/:iid", async (c) => {
   ]);
   const deleted = res[1]!.results[0] as { rev: number } | undefined;
   if (!deleted) throw new ApiError("conflict", "item changed or already deleted");
-  c.executionCtx.waitUntil(deleteItemAttachments(c.env, vid, iid).catch(() => {}));
+  c.executionCtx.waitUntil(db.batch(deleteItemAttachments(c.env, vid, iid)).catch(() => {}));
   notifyVault(c, vid, deleted.rev);
   return c.json({ rev: deleted.rev });
 });

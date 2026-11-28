@@ -25,6 +25,7 @@ interface VaultRow {
   role: string;
   sealed_key: string;
   member_key_version: number;
+  purged_rev: number;
 }
 
 interface ItemRow {
@@ -56,7 +57,7 @@ sync.post("/", async (c) => {
     db.prepare("SELECT account_rev, email, role FROM users WHERE id = ?").bind(userId),
     db
       .prepare(
-        `SELECT v.id, v.kind, v.owner_id, v.rev, v.key_version, v.meta, v.manifest, v.manifest_version,
+        `SELECT v.id, v.kind, v.owner_id, v.rev, v.key_version, v.meta, v.manifest, v.manifest_version, v.purged_rev,
                 m.role, m.sealed_key, m.key_version AS member_key_version
          FROM vault_members m JOIN vaults v ON v.id = m.vault_id
          WHERE m.user_id = ? AND v.deleted_at IS NULL`,
@@ -65,6 +66,10 @@ sync.post("/", async (c) => {
   ]);
   const account = acct!.results[0] as { account_rev: number; email: string; role: string };
   const rows = memberships!.results as unknown as VaultRow[];
+
+  // A cursor older than a purged tombstone missed a deletion: that vault must be fetched from scratch.
+  const stale = rows.filter((r) => (body.vaults[r.id] ?? 0) > 0 && body.vaults[r.id]! < r.purged_rev).map((r) => r.id);
+  if (stale.length) return c.json({ resync_required: true, stale });
 
   const changed = rows.filter((r) => (body.vaults[r.id] ?? 0) < r.rev);
   const itemResults = changed.length

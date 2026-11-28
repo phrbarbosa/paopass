@@ -58,9 +58,15 @@ describe("attachments", () => {
     await runMaintenance(env);
     expect(await R2().get(`v/${a.personalVaultId}/${att.id}`)).toBeNull();
 
-    // removing the attachment deletes the object
+    // removing the attachment queues the object for deletion; the cron deletes it
     await a.removeAttachment(moved, att2.id);
     expect(a.item(moved)!.payload.attachments).toEqual([]);
+    expect(await env.DB.prepare("SELECT 1 AS x FROM attachments WHERE id = ?").bind(att2.id).first()).toBeNull();
+    expect(await env.DB.prepare("SELECT key FROM r2_deletions WHERE key = ?").bind(`v/${fam}/${att2.id}`).first("key")).toBe(
+      `v/${fam}/${att2.id}`,
+    );
+    await runMaintenance(env);
     expect(await R2().get(`v/${fam}/${att2.id}`)).toBeNull();
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM r2_deletions").first("n")).toBe(0);
   });
 });

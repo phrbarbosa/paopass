@@ -803,14 +803,35 @@ export class Session {
     return this.stopRealtime;
   }
 
+  /**
+   * The server purged tombstones newer than our cursor for these vaults: drop their items and
+   * fetch them again from scratch. Highest-version-seen stays, so rollback protection survives.
+   */
+  private async forgetSyncState(vaultIds: string[]): Promise<void> {
+    for (const id of vaultIds) {
+      const c = this.vaultCaches.get(id);
+      if (!c) continue;
+      const reset: VaultCache = { ...c, cursor: 0, items: {} };
+      this.vaultCaches.set(id, reset);
+      await this.p.kv.set(vaultKeyName(id), reset);
+    }
+  }
+
   private async doSync(): Promise<void> {
     for (let round = 0; round < 50; round++) {
       const cursors: Record<string, number> = {};
       for (const [id, c] of this.vaultCaches) cursors[id] = c.cursor;
-      const res = await this.api.request<{
-        vaults: Array<Omit<VaultCache, "items" | "maxVersion" | "cursor"> & { cursor: number; more: boolean; items: ServerItem[] }>;
-        removed: string[];
-      }>("POST", "/sync", { vaults: cursors });
+      const res = await this.api.request<
+        | {
+            vaults: Array<Omit<VaultCache, "items" | "maxVersion" | "cursor"> & { cursor: number; more: boolean; items: ServerItem[] }>;
+            removed: string[];
+          }
+        | { resync_required: true; stale: string[] }
+      >("POST", "/sync", { vaults: cursors });
+      if ("resync_required" in res) {
+        await this.forgetSyncState(res.stale);
+        continue;
+      }
       let more = false;
       for (const v of res.vaults) {
         const prev = this.vaultCaches.get(v.id);
