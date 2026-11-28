@@ -39,7 +39,7 @@ describe("attachments", () => {
     expect((await a.getAttachment(id, att.id)).bytes).toEqual(bytes);
 
     // another user can't fetch it
-    const inv = await a.api.request<{ code: string }>("POST", "/admin/invites", { email: "nosy@example.com", role: "member" });
+    const inv = await a.createInvite("nosy@example.com", "member", "files password 1");
     const { session: b } = await register(platform(), {
       email: "nosy@example.com",
       password: "nosy password 1",

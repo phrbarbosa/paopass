@@ -7,6 +7,7 @@ import { now } from "../lib/util.ts";
 import { requireVaultRole } from "../lib/vault-access.ts";
 import { notifyUsers, notifyVault } from "../lib/notify.ts";
 import { deleteItemAttachments } from "./attachments.ts";
+import { requireFreshAuth } from "./reauth.ts";
 
 const HISTORY_KEEP = 10;
 const MAX_BATCH = 100;
@@ -77,6 +78,7 @@ vaults.delete("/:vid", async (c) => {
   const vid = v.parse(uuid, c.req.param("vid"));
   const m = await requireVaultRole(c.env, vid, userId, "owner");
   if (m.kind === "personal") throw new ApiError("forbidden", "the personal vault cannot be deleted");
+  await requireFreshAuth(c);
   const ts = now();
   const db = c.env.DB;
   await db.batch([

@@ -7,6 +7,7 @@ let ownerPromise: Promise<TestUser> | undefined;
 const owner = () => (ownerPromise ??= register("owner@example.com", "correct horse battery", { bootstrap: "test-bootstrap-token" }));
 
 async function invite(by: TestUser, email: string, role: "admin" | "member" = "member"): Promise<string> {
+  await by.reauth();
   const r = await by.api("POST", "/admin/invites", { email, role });
   expect(r.status).toBe(201);
   return (await jsonOf<{ code: string }>(r)).code;
@@ -39,6 +40,7 @@ describe("bootstrap and registration", () => {
   it("does not let members create invites", async () => {
     const o = await owner();
     const m = await register("member@example.com", "member password", { invite: await invite(o, "member@example.com") });
+    await m.reauth();
     expect((await m.api("POST", "/admin/invites", { email: "z@example.com", role: "member" })).status).toBe(403);
   });
 });
@@ -204,11 +206,11 @@ describe("device-bound tokens", () => {
 
   it("rejects a tampered access token", async () => {
     const o = await owner();
-    const [p, body, mac] = o.session.accessToken.split(".");
+    const [p, kid, body, mac] = o.session.accessToken.split(".");
     const claims = JSON.parse(atob(body!.replace(/-/g, "+").replace(/_/g, "/")));
     claims.role = "owner";
     claims.sub = crypto.randomUUID();
-    const forged = `${p}.${b64u(new TextEncoder().encode(JSON.stringify(claims)))}.${mac}`;
+    const forged = `${p}.${kid}.${b64u(new TextEncoder().encode(JSON.stringify(claims)))}.${mac}`;
     expect((await o.api("POST", "/sync", { vaults: {} }, { token: forged })).status).toBe(401);
   });
 
@@ -253,11 +255,16 @@ describe("device-bound tokens", () => {
   });
 
   it("revoking a device ends its sessions and blocks future logins from it", async () => {
-    const o = await owner();
+    const me = await owner();
+    const o = (await login(me.email, me.password, me.secretKey, await Device.create("trusted"))).user!;
     const dev = await Device.create("lost phone");
     const { user } = await login(o.email, o.password, o.secretKey, dev);
     const devices = await jsonOf<any>(await o.api("GET", "/account/devices"));
     const lost = devices.devices.find((d: any) => d.name === "lost phone" && !d.revokedAt);
+    const denied = await o.api("DELETE", `/account/devices/${lost.id}`);
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({ reauth: true });
+    await o.reauth();
     expect((await o.api("DELETE", `/account/devices/${lost.id}`)).status).toBe(204);
     const rt = user!.session.refreshToken;
     const r = await call("/auth/refresh", {

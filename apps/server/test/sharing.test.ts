@@ -24,7 +24,7 @@ describe("family sharing", () => {
       bootstrap: "test-bootstrap-token",
       deviceName: "mom laptop",
     });
-    const inv = await owner.api.request<{ code: string }>("POST", "/admin/invites", { email: "kid@example.com", role: "member" });
+    const inv = await owner.createInvite("kid@example.com", "member", "mom password 123");
     const { session: kid, secretKey: kidSk } = await register(platform(), {
       email: "kid@example.com",
       password: "kid password 123",

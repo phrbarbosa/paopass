@@ -5,6 +5,7 @@ import { auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { uuid } from "../lib/schema.ts";
 import { now } from "../lib/util.ts";
+import { requireFreshAuth } from "./reauth.ts";
 
 export const account = new Hono<HonoEnv>();
 
@@ -22,6 +23,7 @@ account.get("/devices", async (c) => {
 account.delete("/devices/:id", async (c) => {
   const { userId } = c.get("auth");
   const id = v.parse(uuid, c.req.param("id"));
+  await requireFreshAuth(c);
   const ts = now();
   const db = c.env.DB;
   const [r] = await db.batch([
@@ -39,6 +41,17 @@ const AuditPage = v.object({
 });
 
 /** The caller's activity log, newest first, with the hash-chain fields needed to verify it. */
+/** Signs out every other session of this account (lost device, shared computer); devices stay trusted. */
+account.post("/sessions/revoke-others", async (c) => {
+  const { userId, sessionId, deviceId } = c.get("auth");
+  const db = c.env.DB;
+  const [r] = await db.batch([
+    db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL").bind(now(), userId, sessionId),
+    await auditStmt(c.env, c.req.raw, { userId, event: "session.revoked_others", deviceId }),
+  ]);
+  return c.json({ revoked: r!.meta.changes });
+});
+
 account.get("/audit", async (c) => {
   const { userId } = c.get("auth");
   const q = v.parse(AuditPage, c.req.query());

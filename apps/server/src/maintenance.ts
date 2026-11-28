@@ -22,6 +22,7 @@ export async function runMaintenance(env: AppEnv): Promise<void> {
     db.prepare("DELETE FROM invites WHERE used_at IS NULL AND expires_at < ?").bind(t - 7 * DAY),
     db.prepare("DELETE FROM audit_log WHERE at < ?").bind(t - 365 * DAY),
     db.prepare("DELETE FROM sends WHERE expires_at < ? OR views >= max_views").bind(t),
+    db.prepare("DELETE FROM proof_jti WHERE exp < ?").bind(t),
   ]);
   // Attachments of items that were deleted (or purged from the trash): remove from R2.
   const bucket = filesBucket(env);

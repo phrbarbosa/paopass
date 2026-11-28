@@ -108,6 +108,26 @@ export class TestUser {
       body: body === undefined ? undefined : json,
     });
   }
+
+  /** Step-up re-authentication (fresh OPAQUE proof) for the current session. */
+  async reauth(): Promise<void> {
+    await opaque.ready;
+    const pw = opaquePassword(this.password, this.secretKey);
+    const { clientLoginState, startLoginRequest } = opaque.client.startLogin({ password: pw });
+    const s = await jsonOf<{ loginResponse: string; ticket: string; serverIdentifier: string }>(
+      await this.api("POST", "/account/reauth/start", { startLoginRequest }),
+    );
+    const fin = opaque.client.finishLogin({
+      password: pw,
+      clientLoginState,
+      loginResponse: s.loginResponse,
+      identifiers: { client: this.userId, server: s.serverIdentifier },
+      keyStretching: KS,
+    });
+    if (!fin) throw new Error("reauth: wrong password");
+    const r = await this.api("POST", "/account/reauth/finish", { ticket: s.ticket, finishLoginRequest: fin.finishLoginRequest });
+    if (r.status !== 200) throw new Error(`reauth/finish ${r.status}: ${await r.text()}`);
+  }
 }
 
 export async function register(emailAddr: string, password: string, auth: { bootstrap?: string; invite?: string }): Promise<TestUser> {

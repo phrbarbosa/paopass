@@ -7,6 +7,7 @@ import { ApiError } from "../lib/errors.ts";
 import { LIMITS, enforce } from "../lib/ratelimit.ts";
 import { email, json, sha256Id, uuid } from "../lib/schema.ts";
 import { now, randomToken, sha256b64u } from "../lib/util.ts";
+import { requireFreshAuth } from "./reauth.ts";
 
 const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
 const CreateInvite = v.strictObject({ email, role: v.picklist(["admin", "member"]) });
@@ -18,6 +19,7 @@ admin.use(requireAdmin);
 admin.post("/invites", async (c) => {
   const { userId, role } = c.get("auth");
   const body = await json(c.req.raw, CreateInvite);
+  await requireFreshAuth(c);
   await enforce(c.env, "invite:create", userId, LIMITS.inviteCreate, { req: c.req.raw, userId });
   if (body.role === "admin" && role !== "owner") throw new ApiError("forbidden", "only the owner can invite admins");
   const exists = await c.env.DB.prepare("SELECT 1 AS x FROM users WHERE email = ?").bind(body.email).first();
@@ -69,6 +71,7 @@ admin.put("/users/:id", async (c) => {
   const { userId, role } = c.get("auth");
   const target = v.parse(uuid, c.req.param("id"));
   const body = await json(c.req.raw, SetDisabled);
+  await requireFreshAuth(c);
   if (target === userId) throw new ApiError("forbidden", "you cannot disable yourself");
   const t = await c.env.DB.prepare("SELECT role FROM users WHERE id = ?").bind(target).first<{ role: string }>();
   if (!t) throw new ApiError("not_found", "user not found");

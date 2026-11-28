@@ -4,6 +4,7 @@ import { concat, equalBytes, lp, verifyPublicKeys } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
 import { requireAuth } from "../lib/auth.ts";
 import { AuditLog, auditStmt, writeAudit } from "../lib/audit.ts";
+import { sessionMaxMs } from "../lib/config.ts";
 import { ApiError } from "../lib/errors.ts";
 import { identifiers, opaqueServer } from "../lib/opaque.ts";
 import { requestBodyHash, verifyProof } from "../lib/proof.ts";
@@ -12,10 +13,13 @@ import { SEALED_KEY_MAX, b64u, deviceName, email, json, p256Jwk, publicKeys, uui
 import { newSession } from "../lib/sessions.ts";
 import { sendAlert } from "../lib/mail.ts";
 import { hasTwoFactor, verifySecondFactor } from "./twofa.ts";
-import { ACCESS_TTL_S, REFRESH_TTL_MS, issueAccessToken, keys, openTicket, sealTicket } from "../lib/tokens.ts";
+import { ACCESS_TTL_S, REFRESH_TTL_MS, decoyKey, issueAccessToken, openTicket, sealTicket } from "../lib/tokens.ts";
 import { fromB64u, hmac, hmacKey, jwkThumbprint, now, randomToken, sha256b64u, timingSafeEqual, uuidFromBytes } from "../lib/util.ts";
 
 type Role = "owner" | "admin" | "member";
+
+/** A refresh token unused for this long is dead even before its absolute expiry. */
+const SESSION_IDLE_MS = 14 * 24 * 3600 * 1000;
 
 const RegisterStart = v.strictObject({
   email,
@@ -60,7 +64,7 @@ interface LoginTicket {
 
 /** Decoy id for unknown e-mails so login/start does not reveal which accounts exist. */
 async function decoyUserId(env: AppEnv, mail: string): Promise<string> {
-  return uuidFromBytes(await hmac((await keys(env)).decoy, "decoy-user-id", mail));
+  return uuidFromBytes(await hmac(await decoyKey(env), "decoy-user-id", mail));
 }
 
 async function verifyDeviceLogin(jwk: { x: string; y: string }, sig: string, ticket: string, userId: string): Promise<boolean> {
@@ -407,7 +411,8 @@ auth.post("/refresh", async (c) => {
   const hash = await sha256b64u(body.refreshToken);
   const row = await db
     .prepare(
-      `SELECT s.id, s.user_id, s.device_id, s.expires_at, s.revoked_at, d.jwk, d.revoked_at AS device_revoked, u.role, u.disabled_at
+      `SELECT s.id, s.user_id, s.device_id, s.created_at, s.last_used_at, s.expires_at, s.revoked_at,
+              d.jwk, d.revoked_at AS device_revoked, u.role, u.disabled_at
        FROM sessions s JOIN devices d ON d.id = s.device_id JOIN users u ON u.id = s.user_id
        WHERE s.refresh_hash = ?`,
     )
@@ -416,6 +421,8 @@ auth.post("/refresh", async (c) => {
       id: string;
       user_id: string;
       device_id: string;
+      created_at: number;
+      last_used_at: number;
       expires_at: number;
       revoked_at: number | null;
       jwk: string;
@@ -435,7 +442,8 @@ auth.post("/refresh", async (c) => {
     }
     throw new ApiError("unauthorized", "invalid refresh token");
   }
-  if (row.revoked_at || row.device_revoked || row.disabled_at || row.expires_at < ts) {
+  const idle = ts - row.last_used_at > SESSION_IDLE_MS;
+  if (row.revoked_at || row.device_revoked || row.disabled_at || row.expires_at < ts || idle) {
     throw new ApiError("unauthorized", "session ended");
   }
   const jwk = JSON.parse(row.jwk) as { x: string; y: string };
@@ -446,7 +454,7 @@ auth.post("/refresh", async (c) => {
     .prepare(
       "UPDATE sessions SET prev_refresh_hash = refresh_hash, refresh_hash = ?, last_used_at = ?, expires_at = ? WHERE id = ? AND refresh_hash = ?",
     )
-    .bind(await sha256b64u(next), ts, ts + REFRESH_TTL_MS, row.id, hash)
+    .bind(await sha256b64u(next), ts, Math.min(ts + REFRESH_TTL_MS, row.created_at + sessionMaxMs(c.env)), row.id, hash)
     .run();
   if (rotated.meta.changes !== 1) throw new ApiError("unauthorized", "concurrent refresh");
   const accessToken = await issueAccessToken(c.env, {

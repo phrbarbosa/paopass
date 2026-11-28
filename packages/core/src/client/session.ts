@@ -219,6 +219,33 @@ export interface AliasInfo {
 
 export type ActivityEvent = Omit<ChainedAuditRow, "userId">;
 
+export interface DeviceInfo {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastSeenAt: number;
+  revokedAt: number | null;
+  current: boolean;
+}
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  role: "owner" | "admin" | "member";
+  createdAt: number;
+  disabledAt: number | null;
+  lastSeenAt: number | null;
+}
+
+export interface AdminInvite {
+  id: string;
+  email: string;
+  role: "admin" | "member";
+  createdAt: number;
+  expiresAt: number;
+  usedAt: number | null;
+}
+
 export interface IntegrityWarning {
   vaultId: string;
   itemId?: string;
@@ -1269,6 +1296,13 @@ export class Session {
     await this.sync();
   }
 
+  /** Delete a shared vault you own (the personal vault can't be deleted). Needs the master password. */
+  async deleteVault(vaultId: string, masterPassword: string): Promise<void> {
+    await this.reauthenticate(masterPassword);
+    await this.api.request("DELETE", `/vaults/${encodeURIComponent(vaultId)}`);
+    await this.sync();
+  }
+
   /** Everything this account can read, decrypted, in the PaoPass export format. */
   exportData(): ExportFile {
     return {
@@ -1377,6 +1411,52 @@ export class Session {
     });
     if (!fin) throw new ApiError(401, "invalid_credentials", "wrong master password");
     await this.api.request("POST", "/account/reauth/finish", { ticket: start.ticket, finishLoginRequest: fin.finishLoginRequest });
+  }
+
+  // ----- devices and sessions -----
+
+  async devices(): Promise<DeviceInfo[]> {
+    return (await this.api.request<{ devices: DeviceInfo[] }>("GET", "/account/devices")).devices;
+  }
+
+  /** Revoke a device: its sessions end now and it can't log in again. Needs the master password. */
+  async revokeDevice(deviceId: string, masterPassword: string): Promise<void> {
+    await this.reauthenticate(masterPassword);
+    await this.api.request("DELETE", `/account/devices/${encodeURIComponent(deviceId)}`);
+  }
+
+  /** Sign out every other session of this account (this one stays). */
+  revokeOtherSessions(): Promise<{ revoked: number }> {
+    return this.api.request("POST", "/account/sessions/revoke-others");
+  }
+
+  // ----- administration (instance owner and admins) -----
+
+  async adminUsers(): Promise<AdminUser[]> {
+    return (await this.api.request<{ users: AdminUser[] }>("GET", "/admin/users")).users;
+  }
+
+  async adminInvites(): Promise<AdminInvite[]> {
+    return (await this.api.request<{ invites: AdminInvite[] }>("GET", "/admin/invites")).invites;
+  }
+
+  /** The returned code is shown once; the server keeps only its hash. */
+  async createInvite(
+    email: string,
+    role: "admin" | "member",
+    masterPassword: string,
+  ): Promise<{ code: string; email: string; role: "admin" | "member"; expiresAt: number }> {
+    await this.reauthenticate(masterPassword);
+    return this.api.request("POST", "/admin/invites", { email, role });
+  }
+
+  revokeInvite(id: string): Promise<void> {
+    return this.api.request("DELETE", `/admin/invites/${encodeURIComponent(id)}`);
+  }
+
+  async setUserDisabled(userId: string, disabled: boolean, masterPassword: string): Promise<void> {
+    await this.reauthenticate(masterPassword);
+    await this.api.request("PUT", `/admin/users/${encodeURIComponent(userId)}`, { disabled });
   }
 
   // ----- activity log -----
