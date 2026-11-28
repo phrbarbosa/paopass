@@ -347,6 +347,17 @@ export class LockedDevice {
 
   /** Offline unlock with the master password (no network needed). */
   async unlock(password: string): Promise<Session> {
+    const { session, akRaw } = await this.unlockKeepingKey(password);
+    akRaw.fill(0);
+    return session;
+  }
+
+  /**
+   * Like `unlock`, but also returns the raw Account Key so a host that may be suspended
+   * (an MV3 extension service worker) can keep it in memory-only storage and `resume()`.
+   * The caller owns the returned buffer and must wipe it when locking.
+   */
+  async unlockKeepingKey(password: string): Promise<{ session: Session; akRaw: Uint8Array }> {
     const pw = opaquePassword(password, fromB64u(this.st.secretKey));
     const luk = await importKey(await (this.p.localKdf ?? defaultLocalKdf)(pw, fromB64u(this.st.local.salt)));
     let akRaw: Uint8Array;
@@ -356,9 +367,12 @@ export class LockedDevice {
       if (e instanceof DecryptError) throw new ApiError(401, "invalid_credentials", "wrong master password");
       throw e;
     }
-    // Rebuild a KEK-equivalent: the bundle's private keys are wrapped by AK directly.
+    return { session: await this.resume(akRaw), akRaw };
+  }
+
+  /** Rebuild an unlocked session from the raw Account Key (see `unlockKeepingKey`). */
+  async resume(akRaw: Uint8Array): Promise<Session> {
     const ak = await importKey(akRaw);
-    akRaw.fill(0);
     const priv = JSON.parse(
       fromUtf8(await decrypt(ak, fromB64u(this.st.bundle.wrappedPrivateKeys), aad("user-private-keys", this.st.userId))),
     ) as { encSk: string; signSk: string };

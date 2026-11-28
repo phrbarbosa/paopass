@@ -10,3 +10,4 @@ worker-configuration.d.ts
 apps/server/src/vendor/
 test-results/
 playwright-report/
+.output/
