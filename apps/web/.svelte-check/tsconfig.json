@@ -27,6 +27,7 @@
     "../src/components/ItemEdit.svelte",
     "../src/components/ItemView.svelte",
     "../src/components/TotpCode.svelte",
+    "../src/screens/Aliases.svelte",
     "../src/screens/EmergencyKit.svelte",
     "../src/screens/Health.svelte",
     "../src/screens/Import.svelte",

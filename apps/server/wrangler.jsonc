@@ -8,7 +8,12 @@
   "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": false }],
   "vars": {
     // Public origin of this instance. Bound into OPAQUE so records can't be replayed elsewhere.
-    "INSTANCE_ORIGIN": "http://localhost:8787"
+    "INSTANCE_ORIGIN": "http://localhost:8787",
+    // Domain for e-mail aliases, e.g. "alias.example.com" (empty = aliases disabled).
+    // Needs Email Routing on that (sub)domain with a catch-all rule "Send to Worker: paopass",
+    // and each user's e-mail added as a verified destination address.
+    "ALIAS_DOMAIN": "alias.localhost",
+    "ALIAS_MAX_PER_USER": "500"
   },
   // Web vault (apps/web/dist). /api/* always reaches the Worker; everything else is a static asset.
   "assets": {

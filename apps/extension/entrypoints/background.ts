@@ -15,6 +15,7 @@ import {
   login,
   loginMatches,
   parseTotp,
+  registrableDomain,
   totp,
   type ItemPayload,
   type LoginItem,
@@ -198,6 +199,17 @@ export default defineBackground({
           pending.delete(m.tabId);
           await chrome.action.setBadgeText({ tabId: m.tabId, text: "" });
           return true;
+        }
+        case "createAlias": {
+          const s = need();
+          let prefix: string | undefined;
+          try {
+            prefix = m.tabUrl ? (registrableDomain(m.tabUrl) ?? "").split(".")[0]?.replace(/[^a-z0-9-]/g, "").slice(0, 32) || undefined : undefined;
+          } catch {
+            prefix = undefined;
+          }
+          const r = await s.createAlias({ mode: prefix ? "custom" : "random", prefix, note: m.tabUrl ? `Created on ${new URL(m.tabUrl).hostname}` : undefined });
+          return r.address;
         }
         case "createLogin": {
           const s = need();

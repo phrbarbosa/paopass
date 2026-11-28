@@ -171,6 +171,18 @@ const pt: Record<string, string> = {
   "Created": "Criado",
   "Updated": "Atualizado",
   "Back": "Voltar",
+  "E-mail aliases": "Aliases de e-mail",
+  "aliases.explain": "Use um endereço diferente em cada site. As mensagens chegam no seu e-mail; desative um alias quando ele começar a receber spam e o remetente recebe um erro de entrega.",
+  "aliases.disabled": "Os aliases não estão ativados neste servidor. O administrador precisa configurar ALIAS_DOMAIN e o Email Routing da Cloudflare (veja docs/self-host.md).",
+  "alias.deleteWarn": "Mensagens para este endereço passarão a ser recusadas.",
+  "Random alias": "Alias aleatório",
+  "or": "ou",
+  "prefix, e.g. netflix": "prefixo, ex.: netflix",
+  "Create": "Criar",
+  "Where will you use it? (encrypted note)": "Onde vai usar? (nota criptografada)",
+  "forwarded": "encaminhadas",
+  "blocked": "bloqueadas",
+  "No aliases yet": "Nenhum alias ainda",
 };
 
 const dicts: Record<string, Record<string, string>> = { pt };
@@ -216,6 +228,10 @@ const en: Record<string, string> = {
   "fingerprint.explain": "Compare these numbers in person with people you share vaults with.",
   "health.explain":
     "Breach checks send only the first 5 characters of each password's SHA-1 hash to Have I Been Pwned (k-anonymity). No password leaves this device.",
+  "aliases.explain":
+    "Use a different address for every site. Mail arrives in your inbox; disable an alias when it starts getting spam and senders get a bounce.",
+  "aliases.disabled": "Aliases are not enabled on this server. The admin must set ALIAS_DOMAIN and Cloudflare Email Routing (see docs/self-host.md).",
+  "alias.deleteWarn": "Mail to this address will be rejected from now on.",
   "integrity.explain":
     "Some items from the server failed cryptographic verification and were ignored. If this keeps happening, the server may be compromised.",
 };

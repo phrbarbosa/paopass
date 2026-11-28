@@ -4,6 +4,7 @@ import type { AppEnv, HonoEnv } from "./env.ts";
 import { requireAuth } from "./lib/auth.ts";
 import { ApiError, onError } from "./lib/errors.ts";
 import { account } from "./routes/account.ts";
+import { aliases, handleEmail } from "./routes/aliases.ts";
 import { admin } from "./routes/admin.ts";
 import { auth } from "./routes/auth.ts";
 import { sync } from "./routes/sync.ts";
@@ -33,14 +34,20 @@ api.use("/sync/*", requireAuth);
 api.use("/vaults/*", requireAuth);
 api.use("/account/*", requireAuth);
 api.use("/admin/*", requireAuth);
+api.use("/aliases/*", requireAuth);
+api.use("/aliases", requireAuth);
 api.route("/sync", sync);
 api.route("/vaults", vaults);
 api.route("/account", account);
 api.route("/admin", admin);
+api.route("/aliases", aliases);
 app.route("/api/v1", api);
 
 export default {
   fetch: app.fetch,
+  async email(message, env) {
+    await handleEmail(message, env);
+  },
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(runMaintenance(env));
   },

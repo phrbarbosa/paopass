@@ -15,4 +15,4 @@ export { Api, ApiError, type Tokens } from "./client/api.ts";
 export * from "./client/session.ts";
 export * from "./items/health.ts";
 export * from "./items/match.ts";
-export { IdbKV } from "./client/idb.ts";
+export { EFF_LARGE } from "./items/wordlist-en.ts";

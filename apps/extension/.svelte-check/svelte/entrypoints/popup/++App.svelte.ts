@@ -180,6 +180,7 @@ if(!status){
        }
        { svelteHTML.createElement("footer", {   "class":`row pad`,"style":`border-top:1px solid var(--line)`,});
          { svelteHTML.createElement("button", { "onclick":() => c(generatePassword({ length: 20, symbols: true })),});   }
+         { svelteHTML.createElement("button", {   "title":`Create an e-mail alias for this site and copy it`,"onclick":() => run(async () => c(await rpc<string>({ t: "createAlias", tabUrl: tab?.url }))),});  }
          { svelteHTML.createElement("span", { "class":`spacer`,}); }
        }
     }

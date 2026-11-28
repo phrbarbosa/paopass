@@ -24,7 +24,7 @@ export default defineConfig({
     command:
       `pnpm build && cd ../server && node scripts/vendor-opaque.mjs && ` +
       `npx wrangler d1 migrations apply paopass --local --persist-to ${persist} && ` +
-      `npx wrangler dev --port ${PORT} --persist-to ${persist} --var BOOTSTRAP_TOKEN:e2e-bootstrap --var INSTANCE_ORIGIN:http://localhost:${PORT}`,
+      `npx wrangler dev --port ${PORT} --persist-to ${persist} --var BOOTSTRAP_TOKEN:e2e-bootstrap --var INSTANCE_ORIGIN:http://localhost:${PORT} --var ALIAS_DOMAIN:alias.localhost`,
     url: `http://localhost:${PORT}/api/v1/health`,
     reuseExistingServer: false,
     timeout: 180_000,

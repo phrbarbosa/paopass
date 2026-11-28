@@ -156,6 +156,16 @@ export interface DecryptedItem {
   search: string;
 }
 
+export interface AliasInfo {
+  address: string;
+  destination: string;
+  enabled: boolean;
+  createdAt: number;
+  forwarded: number;
+  blocked: number;
+  lastForwardedAt: number | null;
+}
+
 export interface IntegrityWarning {
   vaultId: string;
   itemId: string;
@@ -703,6 +713,33 @@ export class Session {
     // vault rev is the cache cursor once fully synced
     await this.api.request("PUT", `/vaults/${vaultId}`, { expectedRev: cache.cursor, meta: await encryptMeta(this.vk(vaultId), { name }) });
     await this.sync();
+  }
+
+  // ----- e-mail aliases -----
+
+  async aliases(): Promise<{ domain: string | null; aliases: AliasInfo[] }> {
+    return this.api.request("GET", "/aliases");
+  }
+
+  /**
+   * Create an alias on the server and record it as an encrypted vault item (so the note
+   * about where it's used, and the link to a login, stay end-to-end encrypted).
+   */
+  async createAlias(o: { mode: "random" | "custom"; prefix?: string; note?: string; vaultId?: string }): Promise<{ address: string; itemId: string }> {
+    const a = await this.api.request<{ address: string }>("POST", "/aliases", { mode: o.mode, ...(o.prefix ? { prefix: o.prefix } : {}) });
+    const now = Date.now();
+    const itemId = await this.createItem(o.vaultId ?? this.personalVaultId!, { type: "alias", title: o.prefix || a.address.split("@")[0]!, address: a.address, note: o.note, createdAt: now, updatedAt: now });
+    return { address: a.address, itemId };
+  }
+
+  setAliasEnabled(address: string, enabled: boolean): Promise<void> {
+    return this.api.request("PUT", `/aliases/${encodeURIComponent(address)}`, { enabled });
+  }
+
+  async deleteAlias(address: string): Promise<void> {
+    await this.api.request("DELETE", `/aliases/${encodeURIComponent(address)}`);
+    const item = this.items().find((i) => i.payload.type === "alias" && i.payload.address.toLowerCase() === address.toLowerCase());
+    if (item) await this.trashItem(item.id);
   }
 
   /**

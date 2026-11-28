@@ -173,6 +173,7 @@
       </div>
       <footer class="row pad" style="border-top:1px solid var(--line)">
         <button onclick={() => c(generatePassword({ length: 20, symbols: true }))}>Copy new password</button>
+        <button title="Create an e-mail alias for this site and copy it" onclick={() => run(async () => c(await rpc<string>({ t: "createAlias", tabUrl: tab?.url })))}>New alias</button>
         <span class="spacer"></span>
       </footer>
     {/if}

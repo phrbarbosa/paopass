@@ -39,7 +39,8 @@ export type PopupRequest =
   | { t: "pendingSave"; tabId: number }
   | { t: "savePending"; tabId: number }
   | { t: "dismissPending"; tabId: number }
-  | { t: "createLogin"; payload: ItemPayload };
+  | { t: "createLogin"; payload: ItemPayload }
+  | { t: "createAlias"; tabUrl?: string };
 
 /** Content script → background. */
 export type ContentRequest = { t: "submitted"; url: string; username: string; password: string };

@@ -1,5 +1,6 @@
 import * as opaque from "@serenity-kit/opaque";
-import { IdbKV, type Platform } from "@paopass/core";
+import { type Platform } from "@paopass/core";
+import { IdbKV } from "@paopass/core/client/idb";
 
 export const kv = new IdbKV("paopass-ext");
 

@@ -1,1 +1,1 @@
-export { IdbKV } from "@paopass/core";
+export { IdbKV } from "@paopass/core/client/idb";

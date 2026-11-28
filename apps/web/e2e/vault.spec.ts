@@ -108,6 +108,14 @@ test("create account, import Proton Pass, use items, lock/unlock, second device 
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(page.getByRole("button", { name: /My Bank \(edited on phone\)/ })).toBeVisible({ timeout: 15_000 });
 
+  // ---- e-mail aliases
+  await page.getByRole("button", { name: "E-mail aliases" }).click();
+  await page.getByPlaceholder("prefix, e.g. netflix").fill("shop");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.locator("table").getByText(/^shop\.[a-z2-9]{5}@alias\.localhost$/)).toBeVisible();
+  await page.getByRole("button", { name: "Disable" }).click();
+  await expect(page.getByRole("button", { name: "Enable" })).toBeVisible();
+
   // ---- settings lists both devices; revoke the phone
   await page.getByRole("button", { name: "Settings" }).click();
   await expect(page.getByText("This device", { exact: true })).toBeVisible();
