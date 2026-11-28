@@ -4,7 +4,7 @@ import type { HonoEnv } from "../env.ts";
 import { requireAdmin } from "../lib/auth.ts";
 import { auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
-import { email, json, uuid } from "../lib/schema.ts";
+import { email, json, sha256Id, uuid } from "../lib/schema.ts";
 import { now, randomToken, sha256b64u } from "../lib/util.ts";
 
 const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
@@ -47,7 +47,7 @@ admin.get("/invites", async (c) => {
 
 admin.delete("/invites/:id", async (c) => {
   const { userId } = c.get("auth");
-  const id = c.req.param("id");
+  const id = v.parse(sha256Id, c.req.param("id"));
   const r = await c.env.DB.prepare("DELETE FROM invites WHERE code_hash = ? AND used_at IS NULL").bind(id).run();
   if (r.meta.changes !== 1) throw new ApiError("not_found", "invite not found");
   await auditStmt(c.env, c.req.raw, { userId, event: "invite.revoked" }).run();

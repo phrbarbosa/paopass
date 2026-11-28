@@ -4,7 +4,7 @@ import { equalBytes } from "@paopass/core";
 import type { HonoEnv } from "../env.ts";
 import { ApiError } from "../lib/errors.ts";
 import { enforce } from "../lib/ratelimit.ts";
-import { b64u, json } from "../lib/schema.ts";
+import { b64u, json, sendId } from "../lib/schema.ts";
 import { clientIp, fromB64u, now, sha256b64u, utf8 } from "../lib/util.ts";
 
 const Create = v.strictObject({
@@ -51,7 +51,8 @@ sends.get("/", async (c) => {
 });
 
 sends.delete("/:id", async (c) => {
-  const r = await c.env.DB.prepare("DELETE FROM sends WHERE id = ? AND user_id = ?").bind(c.req.param("id"), c.get("auth").userId).run();
+  const id = v.parse(sendId, c.req.param("id"));
+  const r = await c.env.DB.prepare("DELETE FROM sends WHERE id = ? AND user_id = ?").bind(id, c.get("auth").userId).run();
   if (r.meta.changes !== 1) throw new ApiError("not_found", "send not found");
   return c.body(null, 204);
 });
@@ -61,9 +62,10 @@ export const publicSends = new Hono<HonoEnv>();
 
 /** Step 1: is there such a send, and does it need a password (salt)? Doesn't count a view. */
 publicSends.post("/:id/info", async (c) => {
+  const id = v.parse(sendId, c.req.param("id"));
   await enforce(c.env, `send:ip:${clientIp(c.req.raw)}`, { limit: 60, windowMs: 10 * 60_000 });
   const s = await c.env.DB.prepare("SELECT password_salt FROM sends WHERE id = ? AND views < max_views AND expires_at > ?")
-    .bind(c.req.param("id"), now())
+    .bind(id, now())
     .first<{ password_salt: string | null }>();
   if (!s) throw new ApiError("not_found", "this link has expired or was already used");
   return c.json({ passwordSalt: s.password_salt });
@@ -73,7 +75,7 @@ publicSends.post("/:id/info", async (c) => {
 publicSends.post("/:id/open", async (c) => {
   await enforce(c.env, `send:ip:${clientIp(c.req.raw)}`, { limit: 60, windowMs: 10 * 60_000 });
   const body = await json(c.req.raw, Open);
-  const id = c.req.param("id");
+  const id = v.parse(sendId, c.req.param("id"));
   const s = await c.env.DB.prepare("SELECT auth_hash FROM sends WHERE id = ? AND views < max_views AND expires_at > ?")
     .bind(id, now())
     .first<{ auth_hash: string }>();

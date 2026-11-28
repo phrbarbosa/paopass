@@ -3,7 +3,10 @@ import { env } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { app } from "../src/index.ts";
 import type { AppEnv } from "../src/env.ts";
-import { call, register } from "./client.ts";
+import { call, register, type TestUser } from "./client.ts";
+
+let ownerPromise: Promise<TestUser> | undefined;
+const owner = () => (ownerPromise ??= register("owner@example.com", "hardening owner password", { bootstrap: "test-bootstrap-token" }));
 
 const API_HEADERS = {
   "cache-control": "no-store",
@@ -79,7 +82,7 @@ describe("cross-site request protection", () => {
   });
 
   it("only accepts octet-stream for attachment uploads", async () => {
-    const u = await register("ct@example.com", "content type password", { bootstrap: "test-bootstrap-token" });
+    const u = await owner();
     const vid = u.personalVault.vaultId;
     const r = await call(`/vaults/${vid}/attachments/${crypto.randomUUID()}`, {
       method: "PUT",
@@ -114,6 +117,27 @@ describe("insecure configuration guard", () => {
       expect(await (await withEnv(overrides, "/api/v1/health")).json()).toEqual({ ok: false });
     }
     expect(await (await call("/health")).json()).toEqual({ ok: true });
+  });
+});
+
+describe("input validation", () => {
+  it("rejects malformed path parameters before touching the database", async () => {
+    const u = await owner();
+    for (const path of ["/aliases/not%20an%20alias", "/aliases/x'%20OR%201=1", "/sends/short", "/admin/invites/abc"]) {
+      expect((await u.api("DELETE", path)).status, path).toBe(400);
+    }
+    expect((await u.api("PUT", "/aliases/%3Cscript%3E", { enabled: false })).status).toBe(400);
+    const post = (path: string) => call(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    expect((await post("/public/sends/..%2F..%2Fetc/info")).status).toBe(400);
+    expect((await post(`/public/sends/${"A".repeat(22)}/info`)).status).toBe(404);
+  });
+
+  it("returns generic validation messages outside localhost", async () => {
+    const init = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "nope" }) };
+    const local = await (await call("/auth/login/start", init)).json<{ message: string }>();
+    expect(local.message).toMatch(/^invalid email/);
+    const prod = await withEnv({ INSTANCE_ORIGIN: "https://pass.example" }, "/api/v1/auth/login/start", init);
+    expect(await prod.json()).toEqual({ error: "bad_request", message: "invalid request" });
   });
 });
 

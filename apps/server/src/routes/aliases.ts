@@ -3,7 +3,7 @@ import * as v from "valibot";
 import { EFF_LARGE, randomInt } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
 import { ApiError } from "../lib/errors.ts";
-import { json } from "../lib/schema.ts";
+import { aliasAddress, json } from "../lib/schema.ts";
 import { now } from "../lib/util.ts";
 
 const CreateAlias = v.strictObject({
@@ -67,9 +67,10 @@ aliases.post("/", async (c) => {
 
 aliases.put("/:address", async (c) => {
   const { userId } = c.get("auth");
+  const address = v.parse(aliasAddress, c.req.param("address"));
   const body = await json(c.req.raw, UpdateAlias);
   const r = await c.env.DB.prepare("UPDATE aliases SET enabled = ? WHERE address = ? AND user_id = ?")
-    .bind(body.enabled ? 1 : 0, c.req.param("address"), userId)
+    .bind(body.enabled ? 1 : 0, address, userId)
     .run();
   if (r.meta.changes !== 1) throw new ApiError("not_found", "alias not found");
   return c.body(null, 204);
@@ -77,7 +78,8 @@ aliases.put("/:address", async (c) => {
 
 aliases.delete("/:address", async (c) => {
   const { userId } = c.get("auth");
-  const r = await c.env.DB.prepare("DELETE FROM aliases WHERE address = ? AND user_id = ?").bind(c.req.param("address"), userId).run();
+  const address = v.parse(aliasAddress, c.req.param("address"));
+  const r = await c.env.DB.prepare("DELETE FROM aliases WHERE address = ? AND user_id = ?").bind(address, userId).run();
   if (r.meta.changes !== 1) throw new ApiError("not_found", "alias not found");
   return c.body(null, 204);
 });
