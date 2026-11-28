@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { ApiError, login, register, SecretKeyFormatError } from "@paopass/core";
+  import { ApiError, login, recoverAccount, register, SecretKeyFormatError } from "@paopass/core";
   import { app, enterVault, plat } from "../lib/app.svelte.ts";
   import { t } from "../lib/i18n.ts";
   import { deviceName } from "../lib/platform.ts";
 
   const q = new URLSearchParams(location.hash.slice(1) || location.search);
-  let tab = $state<"login" | "create">(q.get("invite") ? "create" : "login");
+  let tab = $state<"login" | "create" | "recover">(q.get("invite") ? "create" : "login");
+  let recoveryKey = $state("");
   let email = $state(q.get("email") ?? "");
   let password = $state("");
   let confirm = $state("");
@@ -67,6 +68,25 @@
     }
   }
 
+  async function doRecover(ev: Event) {
+    ev.preventDefault();
+    error = "";
+    if (password.length < 12) return (error = t("Use at least 12 characters"));
+    if (password !== confirm) return (error = t("Passwords do not match"));
+    busy = true;
+    try {
+      const r = await recoverAccount(plat, { email, recoveryKey, newPassword: password, deviceName: deviceName() });
+      password = confirm = recoveryKey = "";
+      app.pendingSecretKey = r.secretKey;
+      app.pendingRecoveryKey = r.recoveryKey;
+      enterVault(r.session);
+    } catch (e) {
+      error = e instanceof ApiError && e.status === 401 ? t("Invalid e-mail or recovery key") : message(e);
+    } finally {
+      busy = false;
+    }
+  }
+
   async function doCreate(ev: Event) {
     ev.preventDefault();
     error = "";
@@ -121,6 +141,19 @@
           </label>
           {#if error}<p class="error" role="alert">{error}</p>{/if}
           <button class="primary" disabled={busy}>{busy ? t("Working…") : t("Log in")}</button>
+          <button type="button" class="ghost small" onclick={() => { tab = "recover"; error = ""; }}>{t("Forgot your master password?")}</button>
+        </form>
+      {:else if tab === "recover"}
+        <form class="stack" onsubmit={doRecover}>
+          <h3>{t("Recover your account")}</h3>
+          <p class="muted small">{t("recover.explain")}</p>
+          <label class="field"><span>{t("E-mail")}</span><input type="email" autocomplete="username" required bind:value={email} /></label>
+          <label class="field"><span>{t("Recovery key")}</span><input class="mono" placeholder="PPR1-…" autocomplete="off" spellcheck="false" required bind:value={recoveryKey} /></label>
+          <label class="field"><span>{t("New master password")}</span><input type="password" autocomplete="new-password" minlength="12" required bind:value={password} /></label>
+          <label class="field"><span>{t("Confirm master password")}</span><input type="password" autocomplete="new-password" required bind:value={confirm} /></label>
+          {#if error}<p class="error" role="alert">{error}</p>{/if}
+          <button class="primary" disabled={busy}>{busy ? t("Working…") : t("Recover")}</button>
+          <button type="button" class="ghost small" onclick={() => (tab = "login")}>{t("Back")}</button>
         </form>
       {:else}
         <form class="stack" onsubmit={doCreate}>

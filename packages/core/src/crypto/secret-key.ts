@@ -21,7 +21,7 @@ function checksum(sk: Uint8Array): Bytes {
   return sha256(concat(CHECK_DOMAIN, sk)).subarray(0, 2) as Bytes;
 }
 
-function base32(b: Uint8Array): string {
+export function base32(b: Uint8Array): string {
   let out = "";
   let acc = 0;
   let bits = 0;
@@ -37,7 +37,7 @@ function base32(b: Uint8Array): string {
   return out;
 }
 
-function fromBase32(s: string, nbytes: number): Bytes {
+export function fromBase32(s: string, nbytes: number): Bytes {
   const out = new Uint8Array(nbytes);
   let acc = 0;
   let bits = 0;

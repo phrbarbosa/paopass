@@ -26,6 +26,7 @@ import {
 import { type Manifest, type ManifestMember, type ManifestRole, type SignedManifest, nextManifest, signManifest, verifyManifest } from "../crypto/manifest.ts";
 import { KEY_STRETCHING, opaquePassword } from "../crypto/opaque-input.ts";
 import { formatSecretKey, generateSecretKey, parseSecretKey } from "../crypto/secret-key.ts";
+import { formatRecoveryKey, generateRecoveryKey, parseRecoveryKey, recoveryAuth, recoveryVerifier, unwrapAkWithRecovery, wrapAkForRecovery } from "../crypto/recovery.ts";
 import type { ImportResult } from "../import/types.ts";
 import type { ExportFile } from "../import/paopass.ts";
 import { TRASHED_TAG } from "../import/protonpass.ts";
@@ -376,6 +377,73 @@ export async function login(
   const session = new Session(p, state, account, tokensFrom(res.session));
   await session.sync();
   return { session, newDevice: res.newDevice };
+}
+
+/**
+ * Forgot the master password (or lost the Secret Key): reset with the Recovery Kit.
+ * Keeps all data (same Account Key), issues a NEW Secret Key and a NEW recovery key.
+ */
+export async function recoverAccount(
+  p: Platform,
+  o: { email: string; recoveryKey: string; newPassword: string; deviceName: string },
+): Promise<{ session: Session; secretKey: string; recoveryKey: string }> {
+  await p.opaque.ready;
+  const rk = parseRecoveryKey(o.recoveryKey);
+  const api = makeApi(p, () => undefined);
+  const sk = generateSecretKey();
+  const pw = opaquePassword(o.newPassword, sk);
+  const { clientRegistrationState, registrationRequest } = p.opaque.client.startRegistration({ password: pw });
+  const start = await api.public<{ userId: string; registrationResponse: string; ticket: string; serverIdentifier: string; wrappedAkRecovery: string }>(
+    "POST",
+    "/auth/recover/start",
+    { email: o.email, recoveryAuth: await recoveryAuth(rk), registrationRequest },
+  );
+  const akRaw = await unwrapAkWithRecovery(rk, start.wrappedAkRecovery, start.userId);
+  const fin = p.opaque.client.finishRegistration({
+    password: pw,
+    clientRegistrationState,
+    registrationResponse: start.registrationResponse,
+    identifiers: { client: start.userId, server: start.serverIdentifier },
+    keyStretching: KEY_STRETCHING,
+  });
+  const kek = await deriveKek(fin.exportKey, start.userId);
+  const newRk = generateRecoveryKey();
+  const device = await generateDeviceKey();
+  const res = await api.public<{
+    userId: string;
+    email: string;
+    role: DeviceState["role"];
+    account: AccountBundle;
+    session: { accessToken: string; refreshToken: string; expiresIn: number };
+  }>("POST", "/auth/recover/finish", {
+    ticket: start.ticket,
+    registrationRecord: fin.registrationRecord,
+    wrappedAk: b64u(await encrypt(kek, akRaw, aad("account-key", start.userId))),
+    recovery: { wrappedAkRecovery: await wrapAkForRecovery(newRk, akRaw, start.userId), verifier: await recoveryVerifier(newRk) },
+    device: { name: o.deviceName, jwk: device.jwk },
+  });
+  const account = await unlockAccount(kek, res.userId, res.account);
+  const existing = await p.kv.get<DeviceState>(STATE_KEY);
+  if (existing) await wipeDevice(p.kv, existing);
+  const state: DeviceState = {
+    v: 1,
+    baseUrl: p.baseUrl,
+    userId: res.userId,
+    email: res.email,
+    role: res.role,
+    deviceName: o.deviceName,
+    device,
+    secretKey: b64u(sk),
+    refreshToken: res.session.refreshToken,
+    bundle: res.account,
+    local: await persistLocalUnlock(p.localKdf ?? defaultLocalKdf, pw, akRaw, res.userId),
+    vaultIds: [],
+  };
+  akRaw.fill(0);
+  await p.kv.set(STATE_KEY, state);
+  const session = new Session(p, state, account, tokensFrom(res.session));
+  await session.sync();
+  return { session, secretKey: formatSecretKey(sk), recoveryKey: formatRecoveryKey(newRk) };
 }
 
 async function wipeDevice(kv: KV, st: DeviceState) {
@@ -1040,6 +1108,34 @@ export class Session {
           .map((i) => (i.trashed ? { ...i.payload, trashed: true } : i.payload)),
       })),
     };
+  }
+
+  // ----- recovery kit -----
+
+  recoveryStatus(): Promise<{ enabled: boolean }> {
+    return this.api.request("GET", "/account/recovery");
+  }
+
+  /** Create (or replace) the Recovery Kit. Needs the master password to reach the raw Account Key. */
+  async setupRecovery(masterPassword: string): Promise<string> {
+    const pw = opaquePassword(masterPassword, fromB64u(this.st.secretKey));
+    const luk = await importKey(await (this.p.localKdf ?? defaultLocalKdf)(pw, fromB64u(this.st.local.salt)));
+    let akRaw: Uint8Array;
+    try {
+      akRaw = await decrypt(luk, fromB64u(this.st.local.wrappedAk), aad("local-account-key", this.st.userId));
+    } catch {
+      throw new ApiError(401, "invalid_credentials", "wrong master password");
+    }
+    const rk = generateRecoveryKey();
+    try {
+      await this.api.request("PUT", "/account/recovery", {
+        wrappedAkRecovery: await wrapAkForRecovery(rk, akRaw, this.userId),
+        verifier: await recoveryVerifier(rk),
+      });
+    } finally {
+      akRaw.fill(0);
+    }
+    return formatRecoveryKey(rk);
   }
 
   // ----- two-factor -----

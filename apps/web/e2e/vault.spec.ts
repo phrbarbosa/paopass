@@ -204,4 +204,30 @@ test("create account, import Proton Pass, use items, lock/unlock, second device 
   await p3.getByRole("button", { name: "Continue" }).click();
   await waitVault(p3);
   await ctx3.close();
+
+  // ---- Recovery Kit: create it, then reset a "forgotten" master password from a new browser
+  await page.getByPlaceholder("Master password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Create recovery key" }).click();
+  const rk = (await page.locator(".secret-key").filter({ hasText: /^PPR1-/ }).innerText()).trim();
+  expect(rk).toMatch(/^PPR1(-[0-9A-Z]{5}){11}$/);
+  await page.getByRole("button", { name: "Done" }).click();
+
+  const ctx4 = await browser.newContext();
+  const p4 = await ctx4.newPage();
+  await p4.addInitScript(() => localStorage.setItem("paopass:lang", "en"));
+  await p4.goto("/");
+  await p4.getByRole("button", { name: "Forgot your master password?" }).click();
+  await p4.getByLabel("E-mail").fill(EMAIL);
+  await p4.getByLabel("Recovery key").fill(rk);
+  await p4.getByLabel("New master password").fill("a brand new master password");
+  await p4.getByLabel("Confirm master password").fill("a brand new master password");
+  await p4.getByRole("button", { name: "Recover", exact: true }).click();
+  await expect(p4.getByRole("heading", { name: "Your Emergency Kit" })).toBeVisible({ timeout: 60_000 });
+  await expect(p4.getByText("New recovery key")).toBeVisible();
+  await p4.getByLabel("I saved my Secret Key somewhere safe").check();
+  await p4.getByRole("button", { name: "Continue" }).click();
+  await waitVault(p4);
+  await p4.getByPlaceholder(/Search/).fill("forum");
+  await expect(p4.getByRole("button", { name: /Example Forum/ })).toBeVisible();
+  await ctx4.close();
 });

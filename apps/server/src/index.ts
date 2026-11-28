@@ -11,6 +11,7 @@ import { sync } from "./routes/sync.ts";
 import { realtime } from "./routes/realtime.ts";
 import { twofa } from "./routes/twofa.ts";
 import { members } from "./routes/members.ts";
+import { recovery, recoverySettings } from "./routes/recovery.ts";
 import { vaults } from "./routes/vaults.ts";
 import { runMaintenance } from "./maintenance.ts";
 
@@ -34,6 +35,7 @@ app.use("/api/*", bodyLimit({ maxSize: 4 * 1024 * 1024, onError: () => { throw n
 const api = new Hono<HonoEnv>();
 api.get("/health", (c) => c.json({ ok: true, origin: c.env.INSTANCE_ORIGIN, version: "0.1.0" }));
 api.route("/auth", auth);
+api.route("/auth/recover", recovery);
 api.use("/sync/*", requireAuth);
 api.use("/vaults/*", requireAuth);
 api.use("/account/*", requireAuth);
@@ -44,6 +46,7 @@ api.route("/sync", sync);
 api.route("/vaults", members);
 api.route("/vaults", vaults);
 api.route("/account/2fa", twofa);
+api.route("/account/recovery", recoverySettings);
 api.route("/account", account);
 api.route("/admin", admin);
 api.route("/aliases", aliases);

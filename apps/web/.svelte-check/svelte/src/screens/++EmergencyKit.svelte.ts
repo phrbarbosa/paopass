@@ -13,6 +13,7 @@ function $$render() {
 
   let saved = $state(false);
   const sk = app.pendingSecretKey;
+  const rk = app.pendingRecoveryKey;
   const email = app.session?.email ?? "";
 
   function esc(s: string) {
@@ -29,6 +30,7 @@ function $$render() {
 <div class="box"><b>Server</b><br>${esc(location.origin)}</div>
 <div class="box"><b>E-mail</b><br>${esc(email)}</div>
 <div class="box"><b>Secret Key</b><br><span class="k">${esc(sk)}</span></div>
+${rk ? `<div class="box"><b>Recovery key</b> (resets a forgotten master password; works once)<br><span class="k">${esc(rk)}</span></div>` : ""}
 <div class="box"><b>Master password</b> (write it by hand only if you store this on paper)<div class="line"></div></div>
 <p>Created ${new Date().toISOString().slice(0, 10)}</p>`;
     const a = document.createElement("a");
@@ -40,6 +42,7 @@ function $$render() {
 
   function done() {
     app.pendingSecretKey = "";
+    app.pendingRecoveryKey = "";
     app.phase = "vault";
   }
 ;
@@ -52,6 +55,12 @@ async () => {
        { svelteHTML.createElement("h2", {});t("Your Emergency Kit"); }
        { svelteHTML.createElement("p", {});t("kit.explain"); }
        { svelteHTML.createElement("div", { "class":`secret-key`,});sk; }
+      if(rk){
+         { svelteHTML.createElement("p", { "class":`small`,});t("New recovery key");  }
+         { svelteHTML.createElement("div", { "class":`secret-key`,});rk; }
+      }else{
+         { svelteHTML.createElement("p", { "class":`small muted`,});t("kit.recoveryHint"); }
+      }
        { svelteHTML.createElement("div", { "class":`row wrap`,});
          { svelteHTML.createElement("button", {   "class":`primary`,"onclick":download,});t("Download Emergency Kit"); }
          { svelteHTML.createElement("button", { "onclick":async () => { await copySecret(sk); toast(t("Copied — clipboard clears in 30 s")); },});t("Copy Secret Key"); }

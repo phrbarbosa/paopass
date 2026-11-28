@@ -132,9 +132,17 @@ fingerprint = for i in 0..7: u40be(h[5i .. 5i+5]) mod 100000, zero-padded to 5 d
 
 ### 3.6 Recovery key (optional, Recovery Kit)
 
-32 random bytes `RK`, printed. `wrapped_ak_recovery = enc(HKDF(RK, info="paopass/v1/recovery"), AK, aad("account-key-recovery", user_id))`.
-The server stores `recovery_verifier = SHA-256(HKDF(RK, info="paopass/v1/recovery-auth"))` to
-authorise a password reset (re-registration of OPAQUE) without ever learning RK.
+32 random bytes `RK`, printed as `PPR1-` + Crockford base32 of `RK ‖ SHA-256("paopass/v1/recovery-key" ‖ RK)[0..2]`.
+
+```
+wrapped_ak_recovery = enc(HKDF(RK, salt="", info="paopass/v1/recovery"), AK, aad("account-key-recovery", user_id))
+recovery_auth       = HKDF(RK, salt="", info="paopass/v1/recovery-auth")          (sent once, to reset)
+recovery_verifier   = SHA-256(recovery_auth)                                         (stored by the server)
+```
+
+Reset: the client proves `recovery_auth`, receives `wrapped_ak_recovery`, unwraps AK, registers
+a new OPAQUE record with a new master password and a **new Secret Key**, re-wraps AK under the
+new KEK, and installs a **new** RK. The server revokes every session and clears two-factor.
 
 ## 4. Vaults and items
 

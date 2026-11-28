@@ -6,6 +6,8 @@ export type AuditEvent =
   | "login.failure"
   | "login.2fa_failure"
   | "2fa.enabled"
+  | "recovery.set"
+  | "recovery.used"
   | "2fa.disabled"
   | "device.new"
   | "device.revoked"

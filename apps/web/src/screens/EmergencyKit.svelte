@@ -6,6 +6,7 @@
 
   let saved = $state(false);
   const sk = app.pendingSecretKey;
+  const rk = app.pendingRecoveryKey;
   const email = app.session?.email ?? "";
 
   function esc(s: string) {
@@ -22,6 +23,7 @@
 <div class="box"><b>Server</b><br>${esc(location.origin)}</div>
 <div class="box"><b>E-mail</b><br>${esc(email)}</div>
 <div class="box"><b>Secret Key</b><br><span class="k">${esc(sk)}</span></div>
+${rk ? `<div class="box"><b>Recovery key</b> (resets a forgotten master password; works once)<br><span class="k">${esc(rk)}</span></div>` : ""}
 <div class="box"><b>Master password</b> (write it by hand only if you store this on paper)<div class="line"></div></div>
 <p>Created ${new Date().toISOString().slice(0, 10)}</p>`;
     const a = document.createElement("a");
@@ -33,6 +35,7 @@
 
   function done() {
     app.pendingSecretKey = "";
+    app.pendingRecoveryKey = "";
     app.phase = "vault";
   }
 </script>
@@ -44,6 +47,12 @@
       <h2>{t("Your Emergency Kit")}</h2>
       <p>{t("kit.explain")}</p>
       <div class="secret-key">{sk}</div>
+      {#if rk}
+        <p class="small">{t("New recovery key")}:</p>
+        <div class="secret-key">{rk}</div>
+      {:else}
+        <p class="small muted">{t("kit.recoveryHint")}</p>
+      {/if}
       <div class="row wrap">
         <button class="primary" onclick={download}>{t("Download Emergency Kit")}</button>
         <button onclick={async () => { await copySecret(sk); toast(t("Copied — clipboard clears in 30 s")); }}>{t("Copy Secret Key")}</button>

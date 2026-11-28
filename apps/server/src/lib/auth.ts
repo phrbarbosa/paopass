@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from "hono";
 import type { HonoEnv } from "../env.ts";
 import { ApiError } from "./errors.ts";
 import { verifyProof } from "./proof.ts";
-import { verifyAccessToken } from "./tokens.ts";
+import { type AccessClaims, verifyAccessToken } from "./tokens.ts";
 
 /** Requires `Authorization: PP <access token>` plus a valid `PP-Proof` from the bound device. */
 export const requireAuth: MiddlewareHandler<HonoEnv> = async (c, next) => {
@@ -11,7 +11,17 @@ export const requireAuth: MiddlewareHandler<HonoEnv> = async (c, next) => {
   const token = h.slice(3);
   const claims = await verifyAccessToken(c.env, token);
   await verifyProof(c.req.raw, token, claims);
-  c.set("auth", { userId: claims.sub, sessionId: claims.sid, deviceId: claims.did, role: claims.role });
+  // Revocation (device revoked, logout, recovery, account disabled) takes effect immediately,
+  // not when the 5-minute access token expires. One indexed read per request.
+  const live = await c.env.DB.prepare(
+    `SELECT u.role FROM sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.id = ? AND s.revoked_at IS NULL AND u.disabled_at IS NULL`,
+  )
+    .bind(claims.sid)
+    .first<{ role: AccessClaims["role"] }>();
+  if (!live) throw new ApiError("unauthorized", "session ended");
+  // Role comes from the database so a demotion also applies immediately.
+  c.set("auth", { userId: claims.sub, sessionId: claims.sid, deviceId: claims.did, role: live.role });
   await next();
 };
 

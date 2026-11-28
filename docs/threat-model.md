@@ -53,7 +53,9 @@ Recommendation: unlock in the extension; treat the web vault as convenience.
 Every access token is bound to a non-extractable device key (ECDSA P-256 in WebCrypto) and
 every request carries a signed proof (method, path, time, token hash). A copied token is
 useless without the device. Refresh tokens rotate on use; presenting an old one revokes the
-session (theft detection). Devices can be revoked from any other device.
+session (theft detection). Devices can be revoked from any other device, and every API
+request checks that its session is still live, so revocation (and account recovery, which
+signs everything out) takes effect immediately rather than when the access token expires.
 
 ### Stolen unlocked device / malware on the device
 Out of scope. Auto-lock (default 15 min), clipboard wipe after 30 s and memory clearing on
@@ -73,9 +75,13 @@ List incl. private suffixes), never from https to http. Look-alikes such as
 OPAQUE makes each guess an online round trip; per-account and per-IP rate limits apply
 (Durable Object counters). Unknown e-mails get a stable decoy response (no enumeration).
 
-### Account takeover via e-mail
-E-mail is never a recovery channel: forgetting the master password **and** losing the
-Emergency Kit means the data is gone. This is deliberate.
+### Account takeover via e-mail / recovery
+E-mail is never a recovery channel. The optional Recovery Kit is a printed 256-bit key: whoever
+holds it can reset the master password (keeping the data), so it must be stored like a house
+key. The server stores only a hash of a value derived from it under a separate label; it can't
+use it to decrypt. Using it signs out every device, resets two-factor, sends an alert e-mail,
+and replaces the key. Without the master password, the Emergency Kit and a Recovery Kit, the
+data is gone — deliberately.
 
 ### Alias abuse
 Unknown, disabled or suspended aliases are rejected at SMTP time; nothing is stored.

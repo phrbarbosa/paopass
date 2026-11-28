@@ -77,6 +77,22 @@ function $$render() {
     }
   }
 
+  // ----- recovery kit -----
+  let recEnabled = $state<boolean | null>(null);
+  let recPw = $state("");
+  let newRk = $state("");
+  (async () => (recEnabled = (await s.recoveryStatus()).enabled))().catch(() => {});
+  async function createRecovery(e: SubmitEvent) {
+    e.preventDefault();
+    try {
+      newRk = await s.setupRecovery(recPw);
+      recPw = "";
+      recEnabled = true;
+    } catch (err) {
+      toast(String((err as Error).message ?? err));
+    }
+  }
+
   // ----- two-factor -----
   let tfa = $state<{ enabled: boolean; recoveryCodesLeft?: number } | null>(null);
   let enrol = $state<{ uri: string; secret: string; ticket: string } | null>(null);
@@ -173,6 +189,20 @@ if(error){ { svelteHTML.createElement("p", { "class":`error`,});error; }}
      { svelteHTML.createElement("span", { "class":`spacer`,}); }
      { svelteHTML.createElement("button", {   "class":`danger`,"onclick":logout,});t("Log out of this device"); }
    }
+ }
+
+ { svelteHTML.createElement("section", {   "class":`card stack`,"style":`margin-top:1rem`,});
+   { svelteHTML.createElement("h2", {});t("Recovery Kit"); if(recEnabled){ { svelteHTML.createElement("span", { "class":`badge`,});t("Enabled"); }} }
+   { svelteHTML.createElement("p", { "class":`muted small`,});t("recovery.explain"); }
+  if(newRk){
+     { svelteHTML.createElement("div", { "class":`secret-key`,});newRk; }
+     { svelteHTML.createElement("div", { "class":`row`,});  { const $$_dleiFypoC2C = __sveltets_2_ensureComponent(CopyField); new $$_dleiFypoC2C({ target: __sveltets_2_any(), props: {  "value":newRk,"mono":true,}});} { svelteHTML.createElement("span", { "class":`spacer`,}); } { svelteHTML.createElement("button", {   "class":`primary`,"onclick":() => (newRk = ""),});t("Done"); } }
+  }else{
+     { svelteHTML.createElement("form", {   "class":`row wrap`,"onsubmit":createRecovery,});
+       { svelteHTML.createElement("input", {          "type":`password`,"autocomplete":`current-password`,"placeholder":t("Master password"),"required":true,"bind:value":recPw,"style":`flex:1 1 14rem`,});/*Ωignore_startΩ*/() => recPw = __sveltets_2_any(null);/*Ωignore_endΩ*/}
+       { svelteHTML.createElement("button", { "class":`primary`,});recEnabled ? t("Replace recovery key") : t("Create recovery key"); }
+     }
+  }
  }
 
  { svelteHTML.createElement("section", {   "class":`card stack`,"style":`margin-top:1rem`,});

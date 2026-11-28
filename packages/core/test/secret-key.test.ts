@@ -30,3 +30,20 @@ describe("Secret Key", () => {
     expect(() => parseSecretKey(s.slice(0, -1))).toThrow(SecretKeyFormatError);
   });
 });
+
+import { formatRecoveryKey, generateRecoveryKey, parseRecoveryKey, recoveryVerifier, unwrapAkWithRecovery, wrapAkForRecovery } from "../src/crypto/recovery.ts";
+
+describe("Recovery key", () => {
+  it("round-trips its printed form and wraps the account key", async () => {
+    const rk = generateRecoveryKey();
+    const s = formatRecoveryKey(rk);
+    expect(s).toMatch(/^PPR1(-[0-9A-Z]{5}){11}$/);
+    expect(parseRecoveryKey(s.toLowerCase())).toEqual(rk);
+    expect(() => parseRecoveryKey(s.slice(0, -1) + (s.endsWith("A") ? "B" : "A"))).toThrow(SecretKeyFormatError);
+    const ak = new Uint8Array(32).fill(5);
+    const w = await wrapAkForRecovery(rk, ak, "u1");
+    expect(await unwrapAkWithRecovery(rk, w, "u1")).toEqual(ak);
+    await expect(unwrapAkWithRecovery(rk, w, "u2")).rejects.toThrow();
+    expect(await recoveryVerifier(rk)).not.toBe(await recoveryVerifier(generateRecoveryKey()));
+  });
+});

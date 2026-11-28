@@ -69,6 +69,22 @@
     }
   }
 
+  // ----- recovery kit -----
+  let recEnabled = $state<boolean | null>(null);
+  let recPw = $state("");
+  let newRk = $state("");
+  (async () => (recEnabled = (await s.recoveryStatus()).enabled))().catch(() => {});
+  async function createRecovery(e: SubmitEvent) {
+    e.preventDefault();
+    try {
+      newRk = await s.setupRecovery(recPw);
+      recPw = "";
+      recEnabled = true;
+    } catch (err) {
+      toast(String((err as Error).message ?? err));
+    }
+  }
+
   // ----- two-factor -----
   let tfa = $state<{ enabled: boolean; recoveryCodesLeft?: number } | null>(null);
   let enrol = $state<{ uri: string; secret: string; ticket: string } | null>(null);
@@ -164,6 +180,20 @@
     <span class="spacer"></span>
     <button class="danger" onclick={logout}>{t("Log out of this device")}</button>
   </div>
+</section>
+
+<section class="card stack" style="margin-top:1rem">
+  <h2>{t("Recovery Kit")} {#if recEnabled}<span class="badge">{t("Enabled")}</span>{/if}</h2>
+  <p class="muted small">{t("recovery.explain")}</p>
+  {#if newRk}
+    <div class="secret-key">{newRk}</div>
+    <div class="row"><CopyField value={newRk} mono /><span class="spacer"></span><button class="primary" onclick={() => (newRk = "")}>{t("Done")}</button></div>
+  {:else}
+    <form class="row wrap" onsubmit={createRecovery}>
+      <input type="password" autocomplete="current-password" placeholder={t("Master password")} required bind:value={recPw} style="flex:1 1 14rem" />
+      <button class="primary">{recEnabled ? t("Replace recovery key") : t("Create recovery key")}</button>
+    </form>
+  {/if}
 </section>
 
 <section class="card stack" style="margin-top:1rem">

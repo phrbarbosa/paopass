@@ -12,6 +12,7 @@ export const app = $state({
   rev: 0,
   offline: false,
   pendingSecretKey: "" as string,
+  pendingRecoveryKey: "" as string,
   toast: "" as string,
   autoLockMin: Number(safeGet("paopass:autolock") ?? 15),
 });
