@@ -46,11 +46,12 @@ const walk = (o, path = "") => {
     }
 };
 walk(wr);
-const expected = new Set(["DB", "FILES", "MAILER", "RATE_LIMITER", "SYNC_HUB"]);
+const expected = new Set(["DB", "FILES", "MAILER", "RATE_LIMITER", "SYNC_HUB", "ACCOUNT_LIMITER"]);
 const bindings = [
   ...(wr.d1_databases ?? []).map((b) => b.binding),
   ...(wr.r2_buckets ?? []).map((b) => b.binding),
   ...(wr.send_email ?? []).map((b) => b.name),
+  ...(wr.ratelimits ?? []).map((b) => b.name),
   ...(wr.durable_objects?.bindings ?? []).map((b) => b.name),
 ];
 for (const b of bindings) if (!expected.has(b)) fail(`wrangler.jsonc: unexpected binding "${b}"`);
@@ -58,6 +59,14 @@ if (new Set(bindings).size !== bindings.length) fail("wrangler.jsonc: duplicate 
 if (wr.routes) fail("wrangler.jsonc: routes are instance-specific (use the setup script)");
 if (!/^http:\/\/localhost(:\d+)?$/.test(wr.vars?.INSTANCE_ORIGIN ?? ""))
   fail("wrangler.jsonc: INSTANCE_ORIGIN must stay the localhost dev default");
+const requiredVars = ["INSTANCE_ORIGIN", "INSTANCE_NAME", "SECURITY_CONTACT", "SESSION_MAX_DAYS", "REQUIRE_2FA"];
+const knownVars = new Set([...requiredVars, "ALIAS_DOMAIN", "ALIAS_MAX_PER_USER", "ALERT_FROM", "ATTACHMENT_QUOTA_MB"]);
+for (const k of requiredVars) if (!(k in (wr.vars ?? {}))) fail(`wrangler.jsonc: missing var ${k}`);
+for (const k of Object.keys(wr.vars ?? {})) if (!knownVars.has(k)) fail(`wrangler.jsonc: unexpected var "${k}"`);
+if (wr.vars?.REQUIRE_2FA !== undefined && !["true", "false"].includes(wr.vars.REQUIRE_2FA))
+  fail('wrangler.jsonc: REQUIRE_2FA must be "true" or "false"');
+if (wr.vars?.SESSION_MAX_DAYS !== undefined && !(Number(wr.vars.SESSION_MAX_DAYS) >= 1))
+  fail("wrangler.jsonc: SESSION_MAX_DAYS must be a positive number of days");
 const age = (Date.now() - Date.parse(wr.compatibility_date)) / 86_400_000;
 if (!(age <= 90)) fail(`wrangler.jsonc: compatibility_date ${wr.compatibility_date} is older than 90 days`);
 

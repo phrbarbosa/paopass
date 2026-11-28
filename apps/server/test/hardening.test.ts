@@ -116,3 +116,36 @@ describe("insecure configuration guard", () => {
     expect(await (await call("/health")).json()).toEqual({ ok: true });
   });
 });
+
+describe("public instance endpoints", () => {
+  it("health says only ok", async () => {
+    expect(await (await call("/health")).json()).toEqual({ ok: true });
+  });
+
+  it("describes the instance and its features", async () => {
+    const r = await call("/instance");
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({
+      name: "PaoPass",
+      version: expect.stringMatching(/^\d+\.\d+\.\d+$/),
+      features: { aliases: true, attachments: true, sends: true, webauthn: true, require2fa: false },
+      minClient: expect.stringMatching(/^\d+\.\d+\.\d+$/),
+    });
+    const custom = await withEnv({ INSTANCE_NAME: "Família", REQUIRE_2FA: "true", ALIAS_DOMAIN: "" }, "/api/v1/instance");
+    expect(await custom.json()).toMatchObject({ name: "Família", features: { aliases: false, require2fa: true } });
+  });
+
+  it("serves an RFC 9116 security.txt that expires in about 180 days", async () => {
+    const r = await withEnv({}, "/.well-known/security.txt");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toMatch(/^text\/plain/);
+    expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    const text = await r.text();
+    expect(text).toContain("Contact: https://github.com/phrbarbosa/paopass/security/advisories/new\n");
+    expect(text).toContain("Policy: https://github.com/phrbarbosa/paopass/blob/main/SECURITY.md\n");
+    const expires = Date.parse(/^Expires: (.+)$/m.exec(text)![1]!);
+    expect(Math.round((expires - Date.now()) / 86_400_000)).toBe(180);
+    const mail = await (await withEnv({ SECURITY_CONTACT: "security@pass.example" }, "/.well-known/security.txt")).text();
+    expect(mail).toContain("Contact: mailto:security@pass.example\n");
+  });
+});

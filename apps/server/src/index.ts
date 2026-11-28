@@ -2,7 +2,6 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppEnv, HonoEnv } from "./env.ts";
 import { requireAuth } from "./lib/auth.ts";
-import { configProblem } from "./lib/config.ts";
 import { ApiError, onError } from "./lib/errors.ts";
 import { configGuard, contentTypeGuard, originGuard, securityHeaders } from "./lib/guards.ts";
 import { account } from "./routes/account.ts";
@@ -18,6 +17,7 @@ import { publicSends, sends } from "./routes/sends.ts";
 import { attachments } from "./routes/attachments.ts";
 import { reauth } from "./routes/reauth.ts";
 import { vaults } from "./routes/vaults.ts";
+import { meta, wellKnown } from "./routes/meta.ts";
 import { runMaintenance } from "./maintenance.ts";
 
 export { RateLimiter } from "./do/rate-limiter.ts";
@@ -42,7 +42,7 @@ const jsonLimit = bodyLimit({
 app.use("/api/*", (c, next) => (c.req.path.includes("/attachments/") ? next() : jsonLimit(c, next)));
 
 const api = new Hono<HonoEnv>();
-api.get("/health", (c) => (configProblem(c.env) ? c.json({ ok: false }, 503) : c.json({ ok: true })));
+api.route("/", meta);
 api.route("/auth", auth);
 api.route("/auth/recover", recovery);
 api.use("/sync/*", requireAuth);
@@ -67,6 +67,7 @@ api.route("/realtime", realtime);
 api.route("/sends", sends);
 api.route("/public/sends", publicSends);
 app.route("/api/v1", api);
+app.route("/.well-known", wellKnown);
 
 export default {
   fetch: app.fetch,

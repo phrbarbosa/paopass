@@ -9,6 +9,10 @@
   "vars": {
     // Public origin of this instance. Bound into OPAQUE so records can't be replayed elsewhere.
     "INSTANCE_ORIGIN": "http://localhost:8787",
+    // Display name (instance endpoint, e-mail subjects, WebAuthn relying party name).
+    "INSTANCE_NAME": "PaoPass",
+    // security.txt Contact (URL or e-mail). Default: the project's GitHub security advisories.
+    "SECURITY_CONTACT": "https://github.com/phrbarbosa/paopass/security/advisories/new",
     // Domain for e-mail aliases, e.g. "alias.example.com" (empty = aliases disabled).
     // Needs Email Routing on that (sub)domain with a catch-all rule "Send to Worker: paopass",
     // and each user's e-mail added as a verified destination address.
@@ -18,16 +22,21 @@
     // Email Routing enabled. Empty = no alerts. Free plan: recipients must be verified.
     "ALERT_FROM": "",
     "ATTACHMENT_QUOTA_MB": "1024",
+    // Absolute session lifetime in days (sessions also end after 14 days without use).
+    "SESSION_MAX_DAYS": "90",
+    // "true": accounts without a second factor (TOTP or WebAuthn) can read but not change data
+    // until they enrol one.
+    "REQUIRE_2FA": "false",
   },
   // Attachments (optional). R2's free tier is 10 GB; enabling R2 may require a payment method
   // on the account. Without this binding the server simply reports attachments as disabled.
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "paopass-files" }],
   "send_email": [{ "name": "MAILER" }],
-  // Web vault (apps/web/dist). /api/* always reaches the Worker; everything else is a static asset.
+  // Web vault (apps/web/dist). /api/* and /.well-known/* always reach the Worker; everything else is a static asset.
   "assets": {
     "directory": "../web/dist",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"],
+    "run_worker_first": ["/api/*", "/.well-known/*"],
   },
   "d1_databases": [{ "binding": "DB", "database_name": "paopass", "migrations_dir": "./migrations" }],
   "durable_objects": {
@@ -41,5 +50,8 @@
     { "tag": "v2", "new_sqlite_classes": ["SyncHub"] },
   ],
   "triggers": { "crons": ["17 3 * * *"] },
+  // General per-account request ceiling (Workers rate-limiting binding: no D1 or DO cost).
+  "ratelimits": [{ "name": "ACCOUNT_LIMITER", "namespace_id": "8701", "simple": { "limit": 600, "period": 60 } }],
   // Secrets (wrangler secret put): OPAQUE_SERVER_SETUP, TOKEN_KEY, BOOTSTRAP_TOKEN
+  // Optional during a TOKEN_KEY rotation: TOKEN_KEY_PREVIOUS (old key, verification only)
 }
