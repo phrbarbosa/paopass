@@ -2,7 +2,9 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppEnv, HonoEnv } from "./env.ts";
 import { requireAuth } from "./lib/auth.ts";
+import { configProblem } from "./lib/config.ts";
 import { ApiError, onError } from "./lib/errors.ts";
+import { configGuard, contentTypeGuard, originGuard, securityHeaders } from "./lib/guards.ts";
 import { account } from "./routes/account.ts";
 import { aliases, handleEmail } from "./routes/aliases.ts";
 import { admin } from "./routes/admin.ts";
@@ -26,13 +28,10 @@ export const app = new Hono<HonoEnv>();
 app.onError(onError);
 app.notFound((c) => c.json({ error: "not_found", message: "no such route" }, 404));
 
-app.use("/api/*", async (c, next) => {
-  await next();
-  c.header("Cache-Control", "no-store");
-  c.header("X-Content-Type-Options", "nosniff");
-  c.header("Referrer-Policy", "no-referrer");
-  c.header("Cross-Origin-Resource-Policy", "same-origin");
-});
+app.use("*", securityHeaders);
+app.use("/api/*", configGuard);
+app.use("/api/*", originGuard);
+app.use("/api/*", contentTypeGuard);
 const jsonLimit = bodyLimit({
   maxSize: 4 * 1024 * 1024,
   onError: () => {
@@ -43,7 +42,7 @@ const jsonLimit = bodyLimit({
 app.use("/api/*", (c, next) => (c.req.path.includes("/attachments/") ? next() : jsonLimit(c, next)));
 
 const api = new Hono<HonoEnv>();
-api.get("/health", (c) => c.json({ ok: true, origin: c.env.INSTANCE_ORIGIN, version: "0.1.0" }));
+api.get("/health", (c) => (configProblem(c.env) ? c.json({ ok: false }, 503) : c.json({ ok: true })));
 api.route("/auth", auth);
 api.route("/auth/recover", recovery);
 api.use("/sync/*", requireAuth);
