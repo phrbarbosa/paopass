@@ -39,8 +39,8 @@ const randomKey = () => {
     .replace(/=+$/, "");
 };
 
-const email = "tfa-hard@example.com";
-const password = "two factor hardening password";
+const creds = { email: "tfa-hard@example.com", password: "two factor hardening password" };
+const { email, password } = creds;
 let setupPromise: Promise<Awaited<ReturnType<typeof enrol>>> | undefined;
 async function enrol() {
   const { session, secretKey } = await register(platform(), { email, password, bootstrap: "test-bootstrap-token", deviceName: "laptop" });

@@ -25,11 +25,12 @@ function platform(o: { ip?: string; seen?: string[] } = {}): Platform {
 }
 
 const email = "kit@example.com";
+const INITIAL = { password: "recovery abuse password" };
 /** The current credentials; each recovery replaces all of them. */
 let current: Promise<{ rk: string; secretKey: string; password: string }> | undefined;
 const account = () =>
   (current ??= (async () => {
-    const password = "recovery abuse password";
+    const { password } = INITIAL;
     const { session, secretKey } = await register(platform(), { email, password, bootstrap: "test-bootstrap-token", deviceName: "laptop" });
     return { rk: await session.setupRecovery(password), secretKey, password };
   })());
