@@ -31,7 +31,7 @@
 
 <div class="settings" class:has-section={!!current}>
   <nav class="snav" aria-label={t("Settings")}>
-    <h1 tabindex="-1" class="title">{t("Settings")}</h1>
+    {#if current}<h2 class="title">{t("Settings")}</h2>{:else}<h1 tabindex="-1" class="title">{t("Settings")}</h1>{/if}
     <ul class="list-plain">
       {#each sections as x (x.id)}
         <li>

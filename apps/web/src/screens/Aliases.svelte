@@ -130,7 +130,7 @@
                 label={t("Copy {address}", { address: a.address })}
                 onclick={() => copy(a.address, t("Alias"), { secret: false })}
               />
-              <Switch label={t("Active")} checked={a.enabled} onchange={() => toggle(a)} />
+              <Switch label={t("Active: {address}", { address: a.address })} checked={a.enabled} onchange={() => toggle(a)} />
               <IconButton icon="trash" label={t("Delete {address}", { address: a.address })} onclick={() => remove(a)} />
             </li>
           {/each}

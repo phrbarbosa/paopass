@@ -41,7 +41,7 @@
     gap: 2px;
     padding: var(--sp-2) 0;
     min-height: 3.5rem;
-    font-size: 0.7rem;
+    font-size: var(--fs-xs);
     color: var(--muted);
     text-decoration: none;
     border: 0;

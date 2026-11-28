@@ -36,7 +36,10 @@
         dlg.querySelector<HTMLElement>("[autofocus], input:not([type=hidden]), select, textarea") ??
         dlg.querySelector<HTMLElement>(".actions button");
       target?.focus();
-    } else if (!open && dlg.open) dlg.close();
+    } else if (!open && dlg.open) {
+      dlg.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    }
   });
 
   function close() {

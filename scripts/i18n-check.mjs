@@ -19,7 +19,7 @@ const keys = new Set();
 const str = String.raw`"((?:[^"\\]|\\.)*)"`;
 const callT = new RegExp(String.raw`\bt\(\s*` + str, "g");
 const callTn = new RegExp(String.raw`\btn\(\s*[^,]+,\s*` + str + String.raw`\s*,\s*` + str, "g");
-const labels = /^\s*"[\w.]+": \["([^"]+)"/gm; // Activity labels table
+const labels = /^\s*(?:"[\w.]+"|\w+): \["([^"]+)"/gm; // Activity labels table (quoted or bare keys)
 for (const f of files) {
   const code = readFileSync(f, "utf8");
   for (const m of code.matchAll(callT)) keys.add(JSON.parse(`"${m[1]}"`));

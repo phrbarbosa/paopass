@@ -19,7 +19,8 @@
   // Invite links: /#invite=<code>&email=<addr> (the fragment never reaches the server logs).
   const q = new URLSearchParams(location.hash.slice(1) || location.search);
   let tab = $state<"login" | "signup">(q.get("invite") ? "signup" : "login");
-  let recovering = $state(false);
+  let recovering = $state(app.startRecovery);
+  app.startRecovery = false;
   let email = $state(q.get("email") ?? "");
   let busy = $state(false);
   let error = $state("");
@@ -254,7 +255,7 @@
               bind:value={secretKey}
               autocomplete="off"
               required
-              hint={t("Only needed on a new device. It's in your Emergency Kit (PP1-…).")}
+              hint={t("It's in your Emergency Kit and starts with PP1-. Or use a setup code from a device where you're signed in.")}
             />
             {#if error}<p class="error-text" role="alert">{error}</p>{/if}
             <Button variant="primary" type="submit" size="lg" full loading={busy}>{t("Sign in")}</Button>

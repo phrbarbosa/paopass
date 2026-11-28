@@ -12,7 +12,7 @@
 // docs/security/report.md and the README badges. Gate: any critical/high finding, failing test or
 // lint error fails the run. Medium/low findings are reported as warnings.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = new URL("../..", import.meta.url).pathname.replace(/\/$/, "");
@@ -606,7 +606,11 @@ async function startDevServer(port) {
       "--var",
       "BOOTSTRAP_TOKEN:zap-only",
     ],
-    { cwd: server, stdio: "ignore", detached: false },
+    {
+      cwd: server,
+      stdio: ["ignore", openSync(join(logs, "zap-server.log"), "w"), openSync(join(logs, "zap-server.log"), "a")],
+      detached: false,
+    },
   );
   for (let i = 0; i < 120; i++) {
     try {

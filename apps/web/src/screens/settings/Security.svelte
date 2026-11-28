@@ -369,6 +369,17 @@
     <p class="small"><strong>{t("Write this key down or print it now. It won't be shown again.")}</strong></p>
     <p class="secret-code" data-testid="new-recovery-key">{newRk}</p>
     <div class="row">
+      <Button
+        icon="download"
+        onclick={() =>
+          download(
+            `${t("{name} Recovery Kit", { name: brand.name })}\n\n${s.email}\n${location.origin}\n\n${newRk}\n`,
+            `${brand.shortName}-Recovery-Kit.txt`,
+            "text/plain",
+          )}
+      >
+        {t("Download Recovery Kit")}
+      </Button>
       <Button icon="copy" onclick={() => copy(newRk, t("Recovery key"))}>{t("Copy")}</Button>
       <Button variant="primary" onclick={() => (newRk = "")}>{t("I saved it")}</Button>
     </div>

@@ -19,6 +19,8 @@ export const app = $state({
   /** Shown once after sign-up / recovery (Emergency Kit). Kept in memory only. */
   pendingSecretKey: "",
   pendingRecoveryKey: "",
+  /** Open the sign-in screen directly in "forgot master password" mode. */
+  startRecovery: false,
 });
 
 export const prefs = $state({

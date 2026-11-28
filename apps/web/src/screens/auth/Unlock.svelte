@@ -73,7 +73,12 @@
       error={error || undefined}
     />
     <Button variant="primary" type="submit" size="lg" full loading={busy} icon="unlock">{t("Unlock")}</Button>
-    <button type="button" class="linkish" onclick={other}>{t("Not you? Use another account")}</button>
+    <div class="alt">
+      <button type="button" class="linkish" onclick={() => ((app.startRecovery = true), (app.phase = "welcome"))}>
+        {t("Forgot your master password?")}
+      </button>
+      <button type="button" class="linkish" onclick={other}>{t("Not you? Use another account")}</button>
+    </div>
   </form>
 </AuthLayout>
 
@@ -93,6 +98,12 @@
     align-items: center;
     color: var(--muted);
     font-size: var(--fs-sm);
+  }
+  .alt {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0 var(--sp-3);
   }
   .linkish {
     border: 0;

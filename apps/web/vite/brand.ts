@@ -37,7 +37,8 @@ export interface Brand {
 
 // ---------------------------------------------------------------- validation
 const HEX = /^#[0-9a-f]{6}$/i;
-const PRINTABLE = /^[^\p{Cc}<>]*$/u;
+// Control characters or markup brackets anywhere in a value (checked character by character).
+const hasUnsafeChar = (v: string) => [...v].some((ch) => ch === "<" || ch === ">" || /\p{Cc}/u.test(ch));
 
 function fail(msg: string): never {
   throw new Error(`[brand] ${msg}`);
@@ -46,7 +47,7 @@ function fail(msg: string): never {
 function str(v: unknown, field: string, max: number, min = 0): string {
   if (typeof v !== "string") fail(`${field} must be a string`);
   if (v.length < min || v.length > max) fail(`${field} must be ${min}..${max} characters`);
-  if (!PRINTABLE.test(v)) fail(`${field} contains control characters or < >`);
+  if (hasUnsafeChar(v)) fail(`${field} contains control characters or < >`);
   return v;
 }
 

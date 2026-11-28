@@ -22,3 +22,4 @@ branding/custom/
 packages/ui/types/
 backups/
 release/
+.svelte-kit/

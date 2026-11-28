@@ -31,9 +31,12 @@
   let busy = $state(false);
   let error = $state("");
 
+  // Bumped after every load so selects show the saved value (not a cancelled choice).
+  let nonce = $state(0);
   async function load() {
     try {
       members = await s.members(vaultId);
+      nonce++;
       people = (await s.directory(true)).filter((u) => !members!.some((m) => m.userId === u.id));
       if (!people.some((p) => p.id === pick)) pick = people[0]?.id ?? "";
       compared = false;
@@ -111,33 +114,35 @@
         <Skeleton />
       {:else}
         <ul class="list-plain rows">
-          {#each members as m (m.userId)}
-            <li class="row-item member">
-              <Avatar text={m.email} />
-              <div class="grow">
-                <div class="row">
-                  <strong class="truncate">{m.email}</strong>{#if m.userId === s.userId}<Badge>{t("You")}</Badge>{/if}
+          {#key nonce}
+            {#each members as m (m.userId)}
+              <li class="row-item member">
+                <Avatar text={m.email} />
+                <div class="grow">
+                  <div class="row">
+                    <strong class="truncate">{m.email}</strong>{#if m.userId === s.userId}<Badge>{t("You")}</Badge>{/if}
+                  </div>
+                  <p class="mono xsmall muted">{pretty(m.fingerprint)}</p>
                 </div>
-                <p class="mono xsmall muted">{pretty(m.fingerprint)}</p>
-              </div>
-              {#if isOwner && m.role !== "owner"}
-                <Select
-                  label={t("Access for {email}", { email: m.email })}
-                  hideLabel
-                  value={m.role}
-                  disabled={busy}
-                  options={[
-                    { value: "write", label: t("Can edit") },
-                    { value: "read", label: t("Can view") },
-                  ]}
-                  onchange={(v) => act(() => s.setMemberRole(vaultId, m.userId, v as "write" | "read"), t("Access updated"))}
-                />
-                <IconButton icon="trash" label={t("Remove {email}", { email: m.email })} disabled={busy} onclick={() => remove(m)} />
-              {:else}
-                <Badge tone={m.role === "owner" ? "accent" : "neutral"}>{roleLabel(m.role)}</Badge>
-              {/if}
-            </li>
-          {/each}
+                {#if isOwner && m.role !== "owner"}
+                  <Select
+                    label={t("Access for {email}", { email: m.email })}
+                    hideLabel
+                    value={m.role}
+                    disabled={busy}
+                    options={[
+                      { value: "write", label: t("Can edit") },
+                      { value: "read", label: t("Can view") },
+                    ]}
+                    onchange={(v) => act(() => s.setMemberRole(vaultId, m.userId, v as "write" | "read"), t("Access updated"))}
+                  />
+                  <IconButton icon="trash" label={t("Remove {email}", { email: m.email })} disabled={busy} onclick={() => remove(m)} />
+                {:else}
+                  <Badge tone={m.role === "owner" ? "accent" : "neutral"}>{roleLabel(m.role)}</Badge>
+                {/if}
+              </li>
+            {/each}
+          {/key}
         </ul>
       {/if}
     </Section>

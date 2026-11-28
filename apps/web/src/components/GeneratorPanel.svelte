@@ -53,7 +53,7 @@
       { value: "passphrase", label: t("Passphrase") },
     ]}
   />
-  <output class="out mono" aria-live="polite" aria-label={t("Generated password")}>{value}</output>
+  <output class="out mono" aria-live="off" aria-label={t("Generated password")}>{value}</output>
   <Strength {score} {bits} />
   {#if kind === "password"}
     <label class="range">

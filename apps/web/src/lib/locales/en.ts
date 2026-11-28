@@ -67,7 +67,7 @@ export const en: Record<string, string> = {
   "share.personal": "Create a vault (e.g. Family) and move items into it to share them.",
   "share.removeWarn": "The vault key will be replaced. Also change any passwords {email} has already seen.",
   "signup.passwordExplain":
-    "It's the only password you'll need to remember. It never leaves this device and nobody can reset it for you, so pick something long that only you know.",
+    "It's the only password you'll need to remember. It never leaves this device and nobody else can reset it for you — only your Recovery Kit can, so pick something long that only you know.",
   "signup.recoveryHint": "A printed key that lets you reset the master password if you ever forget it.",
   "signup.secretKeyExplain":
     "We'll create a Secret Key on this device and mix it into your encryption. Even if someone stole the server's database and guessed your master password, they couldn't open your vault without it. You'll save it in an Emergency Kit on the next screen.",

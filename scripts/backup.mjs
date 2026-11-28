@@ -45,7 +45,7 @@ if (args[0] === "--decrypt") {
   const buf = readFileSync(file);
   if (!buf.subarray(0, 4).equals(MAGIC)) throw new Error("not a PaoPass backup (PPB1)");
   const key = kdf(await askHidden("Backup passphrase: "), buf.subarray(4, 20));
-  const d = createDecipheriv("aes-256-gcm", key, buf.subarray(20, 32));
+  const d = createDecipheriv("aes-256-gcm", key, buf.subarray(20, 32), { authTagLength: 16 });
   d.setAuthTag(buf.subarray(buf.length - 16));
   const sql = gunzipSync(Buffer.concat([d.update(buf.subarray(32, buf.length - 16)), d.final()]));
   writeFileSync(`${file}.sql`, sql, { mode: 0o600 });
@@ -67,7 +67,7 @@ try {
   execFileSync("npx", ["wrangler", "d1", "export", db, "--remote", "--output", tmp, "-c", cfg], { cwd: server, stdio: "inherit" });
   const salt = randomBytes(16);
   const nonce = randomBytes(12);
-  const c = createCipheriv("aes-256-gcm", kdf(pw, salt), nonce);
+  const c = createCipheriv("aes-256-gcm", kdf(pw, salt), nonce, { authTagLength: 16 });
   const ct = Buffer.concat([c.update(gzipSync(readFileSync(tmp))), c.final()]);
   const out = join(root, "backups", `paopass-${stamp}.sql.ppb`);
   writeFileSync(out, Buffer.concat([MAGIC, salt, nonce, ct, c.getAuthTag()]), { mode: 0o600 });

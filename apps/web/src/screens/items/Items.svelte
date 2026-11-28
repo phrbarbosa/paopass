@@ -134,9 +134,27 @@
       danger: true,
     });
     if (!ok) return;
-    await run(async () => {
-      for (const it of items) if (roleOf(it.vaultId) !== "read") await s.deleteItem(it.id);
-    }, t("Trash emptied"));
+    let skipped = 0;
+    const done = await run(async () => {
+      for (const it of items) {
+        if (roleOf(it.vaultId) === "read") skipped++;
+        else await s.deleteItem(it.id);
+      }
+      return true;
+    });
+    if (done)
+      showToast(
+        skipped
+          ? tn(
+              skipped,
+              "Trash emptied, except {n} item from a vault you can only view.",
+              "Trash emptied, except {n} items from vaults you can only view.",
+            )
+          : t("Trash emptied"),
+        {
+          kind: "success",
+        },
+      );
   }
 
   function onKey(e: KeyboardEvent) {
@@ -145,7 +163,7 @@
       e.preventDefault();
       searchEl?.focus();
       searchEl?.select();
-    } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "l") {
+    } else if ((e.ctrlKey || e.metaKey) && e.altKey && e.code === "KeyL") {
       e.preventDefault();
       void lockNow("manual");
     } else if (!typing && e.key === "/") {
@@ -221,6 +239,7 @@
           ]}
         />
         <IconButton icon="keyboard" label={t("Keyboard shortcuts")} onclick={() => (shortcuts = true)} />
+        <span class="phone-only"><IconButton icon="lock" label={t("Lock")} onclick={() => lockNow("manual")} /></span>
       </div>
     </header>
 
@@ -322,7 +341,7 @@
       <dd>{t("Close or cancel")}</dd>
     </div>
     <div>
-      <dt><Kbd>Ctrl Shift L</Kbd></dt>
+      <dt><Kbd>Ctrl Alt L</Kbd></dt>
       <dd>{t("Lock now")}</dd>
     </div>
     <div>
@@ -393,6 +412,9 @@
     min-width: 0;
     text-overflow: ellipsis;
   }
+  .phone-only {
+    display: none;
+  }
   .detail-pane {
     min-width: 0;
     min-height: 0;
@@ -431,6 +453,9 @@
     }
     .detail-pane {
       display: none;
+    }
+    .phone-only {
+      display: inline-flex;
     }
     .detail-open .list-pane {
       display: none;

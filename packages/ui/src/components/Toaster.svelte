@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { dismissToast, toasts } from "../toast.svelte.ts";
+  import { dismissToast, pauseToasts, resumeToasts, toasts } from "../toast.svelte.ts";
   import { uiText } from "../text.svelte.ts";
   import Icon from "./Icon.svelte";
   import IconButton from "./IconButton.svelte";
@@ -18,7 +18,14 @@
 </div>
 
 {#snippet item(t: (typeof toasts)[number])}
-  <div class="toast {t.kind}">
+  <div
+    class="toast {t.kind}"
+    role="presentation"
+    onmouseenter={pauseToasts}
+    onmouseleave={resumeToasts}
+    onfocusin={pauseToasts}
+    onfocusout={resumeToasts}
+  >
     <Icon name={t.kind === "error" ? "warning" : t.kind === "success" ? "check-circle" : "info"} size={18} />
     <span class="msg">{t.message}</span>
     {#if t.action}

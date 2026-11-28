@@ -28,10 +28,13 @@
   let busy = $state(false);
   let error = $state("");
 
+  // Bumped after every load so selects show the saved value (not a cancelled choice).
+  let nonce = $state(0);
   async function load() {
     try {
       invites = await s.adminInvites();
       users = await s.adminUsers();
+      nonce++;
     } catch (e) {
       error = friendlyError(e);
       invites ??= [];
@@ -124,37 +127,39 @@
     <Skeleton />
   {:else}
     <ul class="list-plain rows">
-      {#each users as u (u.id)}
-        <li class="row-item">
-          <Avatar text={u.email} />
-          <div class="grow">
-            <div class="row">
-              <strong class="truncate">{u.email}</strong><Badge>{roleLabel(u.role)}</Badge>{#if u.disabledAt}<Badge tone="danger">
-                  {t("Disabled")}
-                </Badge>{/if}
+      {#key nonce}
+        {#each users as u (u.id)}
+          <li class="row-item">
+            <Avatar text={u.email} />
+            <div class="grow">
+              <div class="row">
+                <strong class="truncate">{u.email}</strong><Badge>{roleLabel(u.role)}</Badge>{#if u.disabledAt}<Badge tone="danger">
+                    {t("Disabled")}
+                  </Badge>{/if}
+              </div>
+              <p class="muted xsmall">{t("Last active {when}", { when: fmtRelative(u.lastSeenAt) })}</p>
             </div>
-            <p class="muted xsmall">{t("Last active {when}", { when: fmtRelative(u.lastSeenAt) })}</p>
-          </div>
-          {#if u.id !== s.userId && u.role !== "owner"}
-            {#if isOwner}
-              <Select
-                label={t("Role of {email}", { email: u.email })}
-                hideLabel
-                value={u.role}
-                options={[
-                  { value: "member", label: t("Member") },
-                  { value: "admin", label: t("Administrator") },
-                ]}
-                onchange={(v) => setRole(u, v)}
-              />
+            {#if u.id !== s.userId && u.role !== "owner"}
+              {#if isOwner}
+                <Select
+                  label={t("Role of {email}", { email: u.email })}
+                  hideLabel
+                  value={u.role}
+                  options={[
+                    { value: "member", label: t("Member") },
+                    { value: "admin", label: t("Administrator") },
+                  ]}
+                  onchange={(v) => setRole(u, v)}
+                />
+              {/if}
+              <Button size="sm" variant={u.disabledAt ? "secondary" : "danger-ghost"} onclick={() => setDisabled(u, !u.disabledAt)}>
+                {u.disabledAt ? t("Enable") : t("Disable")}
+              </Button>
+              <IconButton icon="trash" label={t("Delete the account of {email}", { email: u.email })} onclick={() => removeUser(u)} />
             {/if}
-            <Button size="sm" variant={u.disabledAt ? "secondary" : "danger-ghost"} onclick={() => setDisabled(u, !u.disabledAt)}>
-              {u.disabledAt ? t("Enable") : t("Disable")}
-            </Button>
-            <IconButton icon="trash" label={t("Delete the account of {email}", { email: u.email })} onclick={() => removeUser(u)} />
-          {/if}
-        </li>
-      {/each}
+          </li>
+        {/each}
+      {/key}
     </ul>
   {/if}
 </Section>

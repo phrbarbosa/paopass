@@ -208,7 +208,7 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await page.getByLabel("Prefix (optional)", { exact: true }).fill("shop");
   await page.getByRole("button", { name: "Create and copy" }).click();
   await expect(page.getByText(/^shop\.[a-z2-9]{5}@alias\.localhost$/)).toBeVisible();
-  await page.getByRole("switch", { name: "Active" }).click();
+  await page.getByRole("switch", { name: /^Active: shop\./ }).click();
   await expect(page.getByText("Paused", { exact: true })).toBeVisible();
   await audit(page, "aliases");
 
@@ -387,6 +387,7 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await waitVault(page);
   await sidebar(page).getByRole("link", { name: "Settings" }).click();
   await page.getByRole("link", { name: /^Security/ }).click();
+  // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_password
   const NEW_PASSWORD = "an even longer new master password";
   const pwSection = section(page, "Change master password");
   await pwSection.getByLabel("Current master password", { exact: true }).fill(PASSWORD);

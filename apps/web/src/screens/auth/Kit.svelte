@@ -22,15 +22,26 @@
     return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   }
 
-  function downloadHtml() {
+  // The Secret Key and the recovery key can be printed/saved separately, so they can be kept apart.
+  let printMode = $state<"kit" | "recovery">("kit");
+  function print(mode: "kit" | "recovery") {
+    printMode = mode;
+    queueMicrotask(() => window.print());
+  }
+
+  function downloadHtml(kind: "kit" | "recovery") {
     const box = (label: string, value: string, big = false) =>
       `<div class="box"><div class="l">${esc(label)}</div><div class="${big ? "k" : ""}">${esc(value)}</div></div>`;
-    const html = `<!doctype html><html lang="${document.documentElement.lang}"><meta charset="utf-8"><title>${esc(t("{name} Emergency Kit", { name: brand.name }))}</title>
+    const title = kind === "kit" ? t("{name} Emergency Kit", { name: brand.name }) : t("{name} Recovery Kit", { name: brand.name });
+    const body =
+      kind === "kit"
+        ? `<p>${esc(t("kit.printExplain"))}</p>${box(t("Server"), origin)}${box(t("E-mail"), email)}${box(t("Secret Key"), sk, true)}<div class="box"><div class="l">${esc(t("Master password"))}</div><div class="line"></div></div>`
+        : `<p>${esc(t("kit.recoveryNote"))}</p>${box(t("Server"), origin)}${box(t("E-mail"), email)}${box(t("Recovery key"), rk, true)}`;
+    const html = `<!doctype html><html lang="${document.documentElement.lang}"><meta charset="utf-8"><title>${esc(title)}</title>
 <style>body{font:16px/1.5 system-ui,sans-serif;max-width:640px;margin:2rem auto;padding:0 1rem;color:#111}.box{border:2px solid #333;border-radius:10px;padding:.75rem 1rem;margin:.75rem 0}.l{font-size:.8rem;text-transform:uppercase;letter-spacing:.05em;color:#555}.k{font:20px ui-monospace,monospace;letter-spacing:.04em}.line{border-bottom:1px solid #999;height:2rem}</style>
-<h1>${esc(t("{name} Emergency Kit", { name: brand.name }))}</h1><p>${esc(t("kit.printExplain"))}</p>
-${box(t("Server"), origin)}${box(t("E-mail"), email)}${box(t("Secret Key"), sk, true)}${rk ? box(t("Recovery key"), rk, true) : ""}
-<div class="box"><div class="l">${esc(t("Master password"))}</div><div class="line"></div></div><p>${esc(t("Created {date}", { date: created }))}</p></html>`;
-    download(html, `${brand.shortName.replace(/[^\w-]+/g, "-")}-Emergency-Kit.html`, "text/html");
+<h1>${esc(title)}</h1>${body}<p>${esc(t("Created {date}", { date: created }))}</p></html>`;
+    const base = brand.shortName.replace(/[^\w-]+/g, "-");
+    download(html, `${base}-${kind === "kit" ? "Emergency" : "Recovery"}-Kit.html`, "text/html");
   }
 
   function done() {
@@ -49,10 +60,11 @@ ${box(t("Server"), origin)}${box(t("E-mail"), email)}${box(t("Secret Key"), sk, 
       <p class="muted">{t("kit.explain")}</p>
     </header>
 
-    <section class="kit" aria-label={t("Emergency Kit")}>
+    <section class="kit" aria-label={t("Emergency Kit")} data-print={printMode}>
       <div class="kit-head">
         <img src="/brand/logo.svg" alt="" width="28" height="28" />
-        <strong>{t("{name} Emergency Kit", { name: brand.name })}</strong>
+        <strong class="t-kit">{t("{name} Emergency Kit", { name: brand.name })}</strong>
+        <strong class="t-rec">{t("{name} Recovery Kit", { name: brand.name })}</strong>
       </div>
       <dl>
         <div>
@@ -63,18 +75,18 @@ ${box(t("Server"), origin)}${box(t("E-mail"), email)}${box(t("Secret Key"), sk, 
           <dt>{t("E-mail")}</dt>
           <dd>{email}</dd>
         </div>
-        <div>
+        <div class="sk-row">
           <dt>{t("Secret Key")}</dt>
           <dd class="secret-code" data-testid="secret-key">{sk}</dd>
         </div>
         {#if rk}
-          <div>
+          <div class="rk-row">
             <dt>{t("Recovery key")}</dt>
             <dd class="secret-code" data-testid="recovery-key">{rk}</dd>
             <dd class="small muted note">{t("kit.recoveryNote")}</dd>
           </div>
         {/if}
-        <div class="pw">
+        <div class="pw sk-row">
           <dt>{t("Master password")}</dt>
           <dd class="line">{t("(write it by hand only if you keep this on paper)")}</dd>
         </div>
@@ -86,8 +98,12 @@ ${box(t("Server"), origin)}${box(t("E-mail"), email)}${box(t("Secret Key"), sk, 
     </section>
 
     <div class="actions no-print">
-      <Button variant="primary" icon="download" onclick={() => window.print()}>{t("Print or save as PDF")}</Button>
-      <Button icon="file" onclick={downloadHtml}>{t("Download Emergency Kit")}</Button>
+      <Button variant="primary" icon="download" onclick={() => print("kit")}>{t("Print or save as PDF")}</Button>
+      <Button icon="file" onclick={() => downloadHtml("kit")}>{t("Download Emergency Kit")}</Button>
+      {#if rk}
+        <Button icon="download" onclick={() => print("recovery")}>{t("Print Recovery Kit separately")}</Button>
+        <Button icon="file" onclick={() => downloadHtml("recovery")}>{t("Download Recovery Kit")}</Button>
+      {/if}
       <Button variant="ghost" icon="copy" onclick={() => copy(sk, t("Secret Key"))}>{t("Copy Secret Key")}</Button>
     </div>
 
@@ -191,7 +207,18 @@ ${box(t("Server"), origin)}${box(t("E-mail"), email)}${box(t("Secret Key"), sk, 
       grid-template-columns: 1fr;
     }
   }
+  .t-rec {
+    display: none;
+  }
   @media print {
+    [data-print="kit"] .rk-row,
+    [data-print="recovery"] .sk-row,
+    [data-print="recovery"] .t-kit {
+      display: none;
+    }
+    [data-print="recovery"] .t-rec {
+      display: inline;
+    }
     .no-print {
       display: none !important;
     }

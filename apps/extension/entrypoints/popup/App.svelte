@@ -221,7 +221,17 @@
     });
   }
 
+  // Signing out needs the Secret Key to come back, so it takes a second, deliberate click.
+  let logoutArmed = $state(false);
+  let logoutTimer: ReturnType<typeof setTimeout> | undefined;
   async function logout() {
+    if (!logoutArmed) {
+      logoutArmed = true;
+      clearTimeout(logoutTimer);
+      logoutTimer = setTimeout(() => (logoutArmed = false), 4000);
+      return;
+    }
+    logoutArmed = false;
     await run(async () => {
       status = await rpc<Status>({ t: "logout" });
       view = "list";
@@ -450,7 +460,9 @@
         </label>
         {#if error}<p class="error" role="alert">{error}</p>{/if}
         <button class="primary" disabled={busy}>{busy ? t("working") : t("unlock")}</button>
-        <button type="button" class="ghost small" onclick={logout}><Icon name="logout" size={14} />{t("logout")}</button>
+        <button type="button" class="ghost small" onclick={logout}>
+          <Icon name="logout" size={14} />{logoutArmed ? t("logoutConfirm") : t("logout")}
+        </button>
       </form>
     {:else}
       <header class="bar">
@@ -637,7 +649,7 @@
                 <span class="acts">
                   <button
                     class="icon"
-                    aria-label={reveal ? t("hidePassword") : t("showPassword")}
+                    aria-label={reveal ? t("hideNumber") : t("showNumber")}
                     aria-pressed={reveal}
                     onclick={() => (reveal = !reveal)}
                   >
@@ -835,7 +847,9 @@
               <button onclick={() => status && "baseUrl" in status && chrome.tabs.create({ url: status.baseUrl })}>
                 <Icon name="external" size={14} />{t("openVault")}
               </button>
-              <button class="danger" onclick={logout}><Icon name="logout" size={14} />{t("logout")}</button>
+              <button class="danger" onclick={logout}>
+                <Icon name="logout" size={14} />{logoutArmed ? t("logoutConfirm") : t("logout")}
+              </button>
             </div>
           </div>
         {/if}
