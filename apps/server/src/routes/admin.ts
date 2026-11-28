@@ -3,8 +3,8 @@ import * as v from "valibot";
 import type { HonoEnv } from "../env.ts";
 import { requireAdmin } from "../lib/auth.ts";
 import { alertUser } from "../lib/alerts.ts";
-import { AuditLog, auditStmt, writeAudit } from "../lib/audit.ts";
-import { notifyUsers } from "../lib/notify.ts";
+import { auditBatch, AuditLog, auditStmt, writeAudit } from "../lib/audit.ts";
+import { disconnectSockets, notifyUsers } from "../lib/notify.ts";
 import { ApiError } from "../lib/errors.ts";
 import { LIMITS, enforce } from "../lib/ratelimit.ts";
 import { email, json, sha256Id, uuid } from "../lib/schema.ts";
@@ -30,7 +30,7 @@ admin.post("/invites", async (c) => {
   if (exists) throw new ApiError("conflict", "e-mail already registered");
   const code = randomToken(18);
   const ts = now();
-  await c.env.DB.batch([
+  await auditBatch(c.env, [
     c.env.DB.prepare("INSERT INTO invites (code_hash, email, role, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)").bind(
       await sha256b64u(code),
       body.email,
@@ -97,8 +97,11 @@ admin.put("/users/:id", async (c) => {
     await log.stmt({ userId: target, event, detail: { by: userId } }),
   ];
   if (body.disabled) stmts.push(db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(ts, target));
-  await db.batch(stmts);
-  if (body.disabled) alertUser(c, { userId: target }, "account_disabled");
+  await auditBatch(c.env, stmts);
+  if (body.disabled) {
+    alertUser(c, { userId: target }, "account_disabled");
+    disconnectSockets(c, target, { all: true });
+  }
   return c.body(null, 204);
 });
 
@@ -113,7 +116,7 @@ admin.put("/users/:id/role", async (c) => {
   if (t.role === body.role) return c.body(null, 204);
   const db = c.env.DB;
   const log = new AuditLog(c.env, c.req.raw);
-  const [r] = await db.batch([
+  const [r] = await auditBatch(c.env, [
     db.prepare("UPDATE users SET role = ?, updated_at = ? WHERE id = ? AND role != 'owner'").bind(body.role, now(), target),
     await log.stmt({ userId, event: "admin.role_changed", detail: { target, role: body.role } }),
     await log.stmt({ userId: target, event: "admin.role_changed", detail: { by: userId, role: body.role } }),
@@ -130,6 +133,7 @@ admin.delete("/users/:id", async (c) => {
   await requireFreshAuth(c);
   await manageable(c, target, "delete");
   const owners = await deleteAccount(c.env, c.req.raw, target, userId);
-  notifyUsers(c, [target, ...owners], "account-deleted");
+  notifyUsers(c, owners, "account-deleted");
+  disconnectSockets(c, target, { all: true }, "account-deleted");
   return c.body(null, 204);
 });

@@ -3,18 +3,19 @@ import * as v from "valibot";
 import { concat, equalBytes, lp, verifyPublicKeys } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
 import { requireAuth } from "../lib/auth.ts";
-import { AuditLog, auditStmt, writeAudit } from "../lib/audit.ts";
+import { auditBatch, AuditLog, auditStmt, writeAudit } from "../lib/audit.ts";
 import { requireTwoFactor, sessionMaxMs } from "../lib/config.ts";
 import { ApiError } from "../lib/errors.ts";
 import { identifiers, opaqueServer } from "../lib/opaque.ts";
 import { requestBodyHash, verifyProof } from "../lib/proof.ts";
-import { LIMITS, enforce, enforceBackoff, ipKey, resetLimit } from "../lib/ratelimit.ts";
+import { LIMITS, beginLogin, consumeOnceAt, enforce, enforceBackoff, ipKey, loginFailed, trustPair } from "../lib/ratelimit.ts";
 import { SEALED_KEY_MAX, b64u, deviceName, email, json, p256Jwk, publicKeys, uuid } from "../lib/schema.ts";
+import { disconnectSockets } from "../lib/notify.ts";
 import { newSession } from "../lib/sessions.ts";
 import { alertUser } from "../lib/alerts.ts";
 import { hasSecondFactor, hasTotp, verifySecondFactor } from "./twofa.ts";
 import { verifyWebauthnLogin, webauthnLoginOptions } from "./webauthn.ts";
-import { ACCESS_TTL_S, REFRESH_TTL_MS, decoyKey, issueAccessToken, openTicket, sealTicket } from "../lib/tokens.ts";
+import { ACCESS_TTL_S, REFRESH_TTL_MS, credentialsTag, decoyKey, issueAccessToken, openTicket, sealTicket } from "../lib/tokens.ts";
 import { fromB64u, hmac, hmacKey, jwkThumbprint, now, randomToken, sha256b64u, timingSafeEqual, uuidFromBytes } from "../lib/util.ts";
 
 type Role = "owner" | "admin" | "member";
@@ -61,6 +62,10 @@ interface LoginTicket {
   uid: string;
   st: string;
   known: boolean;
+  /** credentialsTag(opaque_record) when the ticket was minted. */
+  rh?: string;
+  /** Minted for an (e-mail, IP) pair that signed in recently: exempt from the account ceiling. */
+  tr?: true;
 }
 
 /** Decoy id for unknown e-mails so login/start does not reveal which accounts exist. */
@@ -207,7 +212,7 @@ auth.post("/register/finish", async (c) => {
   if (t.inviteHash) stmts.push(db.prepare("UPDATE invites SET used_by = ? WHERE code_hash = ?").bind(t.uid, t.inviteHash));
 
   try {
-    await db.batch(stmts);
+    await auditBatch(c.env, stmts);
   } catch (e) {
     if (t.inviteHash) await db.prepare("UPDATE invites SET used_at = NULL WHERE code_hash = ?").bind(t.inviteHash).run();
     const msg = String(e);
@@ -222,8 +227,9 @@ auth.post("/login/start", async (c) => {
   const ip = ipKey(c.req.raw);
   const audit = { req: c.req.raw, userId: null };
   await enforce(c.env, "login:ip", ip, LIMITS.loginIp, audit);
-  await enforce(c.env, "login:email", body.email, LIMITS.loginEmail, audit);
-  await enforceBackoff(c.env, "login:backoff", ip && `${body.email}|${ip}`, audit);
+  // The per-account ceiling counts failed finishes only (beginLogin/loginFailed): starts are
+  // free for the account, so nobody can exhaust it by spraying login/start from many networks.
+  const { trusted } = await enforceBackoff(c.env, "login:backoff", ip && `${body.email}|${ip}`, audit);
 
   const user = await c.env.DB.prepare("SELECT id, opaque_record FROM users WHERE email = ? AND disabled_at IS NULL")
     .bind(body.email)
@@ -237,7 +243,18 @@ auth.post("/login/start", async (c) => {
     userIdentifier: uid,
     identifiers: identifiers(c.env, uid),
   });
-  const ticket = await sealTicket(c.env, "login", { uid, st: serverLoginState, known: !!user } satisfies LoginTicket, 2 * 60_000);
+  const ticket = await sealTicket(
+    c.env,
+    "login",
+    {
+      uid,
+      st: serverLoginState,
+      known: !!user,
+      ...(user ? { rh: await credentialsTag(user.opaque_record) } : {}),
+      ...(trusted ? { tr: true } : {}),
+    } satisfies LoginTicket,
+    2 * 60_000,
+  );
   return c.json({ userId: uid, loginResponse, ticket, serverIdentifier: c.env.INSTANCE_ORIGIN });
 });
 
@@ -245,11 +262,22 @@ auth.post("/login/finish", async (c) => {
   const body = await json(c.req.raw, LoginFinish);
   const t = await openTicket<LoginTicket>(c.env, "login", body.ticket);
   const db = c.env.DB;
+  if (!t.known) throw new ApiError("unauthorized", "invalid credentials");
+  // One call to the account's limiter: spends the ticket (single use) and applies the ceiling.
+  await beginLogin(c.env, t.uid, await sha256b64u(body.ticket), t.exp, !!t.tr, { req: c.req.raw, userId: t.uid });
   const fail = async () => {
-    if (t.known) await writeAudit(c.env, c.req.raw, { userId: t.uid, event: "login.failure" });
+    // Failures are counted per window; only the first one of a window gets an activity row, and
+    // it reports how many were not logged since the previous row (no flooding of the chain).
+    const f = await loginFailed(c.env, t.uid);
+    if (f.log) {
+      await writeAudit(c.env, c.req.raw, {
+        userId: t.uid,
+        event: "login.failure",
+        ...(f.suppressed ? { detail: { suppressed: f.suppressed } } : {}),
+      });
+    }
     return new ApiError("unauthorized", "invalid credentials");
   };
-  if (!t.known) throw await fail();
 
   const { o } = await opaqueServer(c.env);
   let sessionKey: string;
@@ -275,20 +303,12 @@ auth.post("/login/finish", async (c) => {
 
   const user = await db
     .prepare(
-      "SELECT id, email, role, wrapped_ak, wrapped_private_keys, enc_pk, sign_pk, self_sig FROM users WHERE id = ? AND disabled_at IS NULL",
+      "SELECT id, email, role, opaque_record, wrapped_ak, wrapped_private_keys, enc_pk, sign_pk, self_sig FROM users WHERE id = ? AND disabled_at IS NULL",
     )
     .bind(t.uid)
-    .first<{
-      id: string;
-      email: string;
-      role: Role;
-      wrapped_ak: string;
-      wrapped_private_keys: string;
-      enc_pk: string;
-      sign_pk: string;
-      self_sig: string;
-    }>();
-  if (!user) throw await fail();
+    .first<UserRow & { opaque_record: string }>();
+  // A ticket minted before a password change or a recovery is dead.
+  if (!user || (await credentialsTag(user.opaque_record)) !== t.rh) throw await fail();
 
   const existing = await db
     .prepare("SELECT id, revoked_at FROM devices WHERE user_id = ? AND jkt = ?")
@@ -303,7 +323,7 @@ auth.post("/login/finish", async (c) => {
     const ticket = await sealTicket(
       c.env,
       "login-2fa",
-      { uid: user.id, name: body.device.name, jwk: body.device.jwk, ch: webauthn?.challenge } satisfies TwoFactorTicket,
+      { uid: user.id, name: body.device.name, jwk: body.device.jwk, ch: webauthn?.challenge, rh: t.rh! } satisfies TwoFactorTicket,
       5 * 60_000,
     );
     const methods = [...(totp ? ["totp"] : []), ...(webauthn ? ["webauthn"] : [])];
@@ -318,43 +338,56 @@ interface TwoFactorTicket {
   jwk: { kty: "EC"; crv: "P-256"; x: string; y: string };
   /** WebAuthn challenge, when the user has a security key. */
   ch?: string;
+  /** credentialsTag(opaque_record) of the login it continues. */
+  rh: string;
 }
 
 const LoginTwoFactor = v.strictObject({ ticket: b64u(2000), code: v.pipe(v.string(), v.trim(), v.maxLength(32)) });
 
+/**
+ * The second-factor ticket survives a mistyped code (the SDK retries with the same ticket), but
+ * it is spent once it has produced a session: its hash is checked on every attempt, on the same
+ * limiter key that counts them, and recorded on success.
+ */
+async function openSecondFactorTicket(c: Context<HonoEnv>, ticket: string) {
+  const t = await openTicket<TwoFactorTicket>(c.env, "login-2fa", ticket);
+  const jti = await sha256b64u(ticket);
+  await enforce(c.env, "login:2fa", t.uid, LIMITS.secondFactor, { req: c.req.raw, userId: t.uid }, jti);
+  return { t, jti };
+}
+
 auth.post("/login/2fa", async (c) => {
   const body = await json(c.req.raw, LoginTwoFactor);
-  const t = await openTicket<TwoFactorTicket>(c.env, "login-2fa", body.ticket);
-  await enforce(c.env, "login:2fa", t.uid, LIMITS.secondFactor, { req: c.req.raw, userId: t.uid });
+  const { t, jti } = await openSecondFactorTicket(c, body.ticket);
   const kind = await verifySecondFactor(c.env, t.uid, body.code);
   if (!kind) {
     await writeAudit(c.env, c.req.raw, { userId: t.uid, event: "login.2fa_failure" });
     throw new ApiError("unauthorized", "invalid code");
   }
   if (kind === "recovery") await writeAudit(c.env, c.req.raw, { userId: t.uid, event: "twofa.recovery_code_used" });
-  return c.json(await finishSecondFactor(c, t));
+  return c.json(await finishSecondFactor(c, t, jti));
 });
 
 const LoginWebauthn = v.strictObject({ ticket: b64u(2000), response: v.unknown() });
 
 auth.post("/login/webauthn", async (c) => {
   const body = await json(c.req.raw, LoginWebauthn);
-  const t = await openTicket<TwoFactorTicket>(c.env, "login-2fa", body.ticket);
-  await enforce(c.env, "login:2fa", t.uid, LIMITS.secondFactor, { req: c.req.raw, userId: t.uid });
+  const { t, jti } = await openSecondFactorTicket(c, body.ticket);
   if (!t.ch || !(await verifyWebauthnLogin(c.env, t.uid, t.ch, body.response))) {
     await writeAudit(c.env, c.req.raw, { userId: t.uid, event: "login.2fa_failure", detail: { method: "webauthn" } });
     throw new ApiError("unauthorized", "security key not accepted");
   }
-  return c.json(await finishSecondFactor(c, t));
+  return c.json(await finishSecondFactor(c, t, jti));
 });
 
-async function finishSecondFactor(c: Context<HonoEnv>, t: TwoFactorTicket) {
+async function finishSecondFactor(c: Context<HonoEnv>, t: TwoFactorTicket & { exp: number }, jti: string) {
   const user = await c.env.DB.prepare(
-    "SELECT id, email, role, wrapped_ak, wrapped_private_keys, enc_pk, sign_pk, self_sig FROM users WHERE id = ? AND disabled_at IS NULL",
+    "SELECT id, email, role, opaque_record, wrapped_ak, wrapped_private_keys, enc_pk, sign_pk, self_sig FROM users WHERE id = ? AND disabled_at IS NULL",
   )
     .bind(t.uid)
-    .first<UserRow>();
-  if (!user) throw new ApiError("unauthorized", "invalid credentials");
+    .first<UserRow & { opaque_record: string }>();
+  if (!user || (await credentialsTag(user.opaque_record)) !== t.rh) throw new ApiError("unauthorized", "invalid or expired ticket");
+  if (!(await consumeOnceAt(c.env, "login:2fa", t.uid, jti, t.exp))) throw new ApiError("unauthorized", "invalid or expired ticket");
   const jkt = await jwkThumbprint(t.jwk);
   const existing = await c.env.DB.prepare("SELECT id, revoked_at FROM devices WHERE user_id = ? AND jkt = ?")
     .bind(user.id, jkt)
@@ -397,9 +430,9 @@ async function completeLogin(
   }
   const { stmt, issued } = await newSession(c.env, { userId: user.id, deviceId, role: user.role, jwk: device.jwk });
   stmts.push(stmt, await log.stmt({ userId: user.id, event: "login.success", deviceId }));
-  await db.batch(stmts);
+  await auditBatch(c.env, stmts);
   const ip = ipKey(c.req.raw);
-  await resetLimit(c.env, "login:backoff", ip && `${user.email}|${ip}`);
+  await trustPair(c.env, "login:backoff", ip && `${user.email}|${ip}`);
   if (!existingId) {
     const cf = (c.req.raw as Request & { cf?: { country?: string; city?: string } }).cf;
     const where = [cf?.city, cf?.country].filter(Boolean).join(", ") || "unknown location";
@@ -458,6 +491,7 @@ auth.post("/refresh", async (c) => {
     if (stolen) {
       await writeAudit(c.env, c.req.raw, { userId: stolen.user_id, event: "session.refresh_reuse", deviceId: stolen.device_id });
       alertUser(c, { userId: stolen.user_id }, "refresh_reuse");
+      disconnectSockets(c, stolen.user_id, { sessions: [stolen.id] });
     }
     throw new ApiError("unauthorized", "invalid refresh token");
   }
@@ -489,9 +523,10 @@ auth.post("/refresh", async (c) => {
 
 auth.post("/logout", requireAuth, async (c) => {
   const a = c.get("auth");
-  await c.env.DB.batch([
+  await auditBatch(c.env, [
     c.env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), a.sessionId),
     await auditStmt(c.env, c.req.raw, { userId: a.userId, event: "session.logout", deviceId: a.deviceId }),
   ]);
+  disconnectSockets(c, a.userId, { sessions: [a.sessionId] });
   return c.body(null, 204);
 });

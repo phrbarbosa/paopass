@@ -7,15 +7,17 @@ import { Hono } from "hono";
 import * as v from "valibot";
 import { equalBytes, verifyPublicKeys } from "@paopass/core";
 import type { HonoEnv } from "../env.ts";
-import { auditStmt } from "../lib/audit.ts";
+import { isGuardAbort } from "../lib/account-deletion.ts";
+import { auditBatch, auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { alertUser } from "../lib/alerts.ts";
 import { opaqueServer } from "../lib/opaque.ts";
 import { requireFreshAuth } from "./reauth.ts";
-import { LIMITS, enforce, ipKey } from "../lib/ratelimit.ts";
+import { LIMITS, enforce, enforceFailures, ipKey, isTrustedPair } from "../lib/ratelimit.ts";
 import { b64u, deviceName, email, json, p256Jwk } from "../lib/schema.ts";
+import { disconnectSockets } from "../lib/notify.ts";
 import { newSession } from "../lib/sessions.ts";
-import { openTicket, sealTicket } from "../lib/tokens.ts";
+import { credentialsTag, openTicket, sealTicket } from "../lib/tokens.ts";
 import { fromB64u, jwkThumbprint, now, sha256b64u, utf8 } from "../lib/util.ts";
 
 const SetRecovery = v.strictObject({ wrappedAkRecovery: b64u(200), verifier: b64u(43) });
@@ -27,6 +29,12 @@ const Finish = v.strictObject({
   recovery: SetRecovery,
   device: v.strictObject({ name: deviceName, jwk: p256Jwk }),
 });
+
+interface RecoverTicket {
+  uid: string;
+  /** credentialsTag(opaque_record, recovery_verifier) when the recovery key was checked. */
+  rh: string;
+}
 
 /** Authenticated: enable or replace the Recovery Kit. */
 export const recoverySettings = new Hono<HonoEnv>();
@@ -40,7 +48,7 @@ recoverySettings.put("/", async (c) => {
   const { userId, deviceId } = c.get("auth");
   await requireFreshAuth(c);
   const body = await json(c.req.raw, SetRecovery);
-  await c.env.DB.batch([
+  await auditBatch(c.env, [
     c.env.DB.prepare("UPDATE users SET wrapped_ak_recovery = ?, recovery_verifier = ?, updated_at = ? WHERE id = ?").bind(
       body.wrappedAkRecovery,
       body.verifier,
@@ -59,23 +67,39 @@ export const recovery = new Hono<HonoEnv>();
 recovery.post("/start", async (c) => {
   const body = await json(c.req.raw, Start);
   const audit = { req: c.req.raw, userId: null };
-  await enforce(c.env, "recover:ip", ipKey(c.req.raw), LIMITS.registerIp, audit);
-  await enforce(c.env, "recover:email", body.email, LIMITS.recoverAccount, audit);
-  const u = await c.env.DB.prepare("SELECT id, wrapped_ak_recovery, recovery_verifier FROM users WHERE email = ? AND disabled_at IS NULL")
+  const ip = ipKey(c.req.raw);
+  await enforce(c.env, "recover:ip", ip, LIMITS.registerIp, audit);
+  const u = await c.env.DB.prepare(
+    "SELECT id, opaque_record, wrapped_ak_recovery, recovery_verifier FROM users WHERE email = ? AND disabled_at IS NULL",
+  )
     .bind(body.email)
-    .first<{ id: string; wrapped_ak_recovery: string | null; recovery_verifier: string | null }>();
+    .first<{ id: string; opaque_record: string; wrapped_ak_recovery: string | null; recovery_verifier: string | null }>();
   const presented = await sha256b64u(fromB64u(body.recoveryAuth));
   // Same error whether the account exists, has no kit, or the key is wrong.
-  if (!u?.recovery_verifier || !u.wrapped_ak_recovery || !equalBytes(utf8(presented), utf8(u.recovery_verifier))) {
-    throw new ApiError("unauthorized", "invalid recovery key");
+  const ok = !!u?.recovery_verifier && !!u.wrapped_ak_recovery && equalBytes(utf8(presented), utf8(u.recovery_verifier));
+  // Only wrong keys count against the e-mail, so nobody can use up the owner's attempts with
+  // cheap requests; once it is locked, a pair that signed in recently still gets through.
+  try {
+    await enforceFailures(c.env, "recover:email", body.email, LIMITS.recoverFailures, !ok, audit);
+  } catch (e) {
+    if (!(
+      ok &&
+      e instanceof ApiError &&
+      e.code === "rate_limited" &&
+      (await isTrustedPair(c.env, "login:backoff", ip && `${body.email}|${ip}`))
+    )) {
+      throw e;
+    }
   }
+  if (!ok || !u) throw new ApiError("unauthorized", "invalid recovery key");
   const { o, setup } = await opaqueServer(c.env);
   const { registrationResponse } = o.createRegistrationResponse({
     serverSetup: setup,
     userIdentifier: u.id,
     registrationRequest: body.registrationRequest,
   });
-  const ticket = await sealTicket(c.env, "recover", { uid: u.id }, 10 * 60_000);
+  const rh = await credentialsTag(u.opaque_record, u.recovery_verifier);
+  const ticket = await sealTicket(c.env, "recover", { uid: u.id, rh } satisfies RecoverTicket, 10 * 60_000);
   return c.json({
     userId: u.id,
     registrationResponse,
@@ -88,15 +112,18 @@ recovery.post("/start", async (c) => {
 recovery.post("/finish", async (c) => {
   await enforce(c.env, "recover-finish:ip", ipKey(c.req.raw), LIMITS.registerIp, { req: c.req.raw, userId: null });
   const body = await json(c.req.raw, Finish);
-  const t = await openTicket<{ uid: string }>(c.env, "recover", body.ticket);
+  const t = await openTicket<RecoverTicket>(c.env, "recover", body.ticket);
   const user = await c.env.DB.prepare(
-    "SELECT id, email, role, wrapped_private_keys, enc_pk, sign_pk, self_sig FROM users WHERE id = ? AND disabled_at IS NULL",
+    `SELECT id, email, role, opaque_record, recovery_verifier, wrapped_private_keys, enc_pk, sign_pk, self_sig
+     FROM users WHERE id = ? AND disabled_at IS NULL`,
   )
     .bind(t.uid)
     .first<{
       id: string;
       email: string;
       role: "owner" | "admin" | "member";
+      opaque_record: string;
+      recovery_verifier: string | null;
       wrapped_private_keys: string;
       enc_pk: string;
       sign_pk: string;
@@ -104,12 +131,20 @@ recovery.post("/finish", async (c) => {
     }>();
   if (!user || !verifyPublicKeys(user.id, { encPk: user.enc_pk, signPk: user.sign_pk, selfSig: user.self_sig }))
     throw new ApiError("unauthorized", "invalid ticket");
+  // Dead after a password change, a new Recovery Kit, or its own use (which replaces the record).
+  if ((await credentialsTag(user.opaque_record, user.recovery_verifier)) !== t.rh) {
+    throw new ApiError("unauthorized", "invalid or expired ticket");
+  }
   const ts = now();
   const db = c.env.DB;
   const deviceId = crypto.randomUUID();
   const jkt = await jwkThumbprint(body.device.jwk);
   const { stmt, issued } = await newSession(c.env, { userId: user.id, deviceId, role: user.role, jwk: body.device.jwk });
-  await db.batch([
+  const stmts = [
+    // Single use: a concurrent finish with the same ticket finds the record already replaced.
+    db
+      .prepare("INSERT INTO batch_guard (ok) SELECT 1 WHERE (SELECT opaque_record FROM users WHERE id = ?) IS NOT ?")
+      .bind(user.id, user.opaque_record),
     db
       .prepare(
         "UPDATE users SET opaque_record = ?, wrapped_ak = ?, wrapped_ak_recovery = ?, recovery_verifier = ?, updated_at = ? WHERE id = ?",
@@ -124,8 +159,15 @@ recovery.post("/finish", async (c) => {
       .bind(deviceId, user.id, body.device.name, jkt, JSON.stringify(body.device.jwk), ts, ts),
     stmt,
     await auditStmt(c.env, c.req.raw, { userId: user.id, event: "recovery.used", deviceId }),
-  ]);
+  ];
+  try {
+    await auditBatch(c.env, stmts);
+  } catch (e) {
+    if (isGuardAbort(e)) throw new ApiError("unauthorized", "invalid or expired ticket");
+    throw e;
+  }
   alertUser(c, { email: user.email }, "recovered");
+  disconnectSockets(c, user.id, { all: true, exceptSession: issued.sessionId });
   return c.json({
     userId: user.id,
     email: user.email,

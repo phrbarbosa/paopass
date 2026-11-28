@@ -194,7 +194,7 @@ before publishing.
 - Per-user activity log of authentication, session, recovery, 2FA, sharing, alias, Send,
   attachment and admin events with time, device, IP, country and user agent; admin actions logged
   in both the admin's and the target's log.
-- Tamper evidence: SHA-256 hash chain, conditional inserts (no forks), device-side pin.
+- Tamper evidence: SHA-256 hash chain, a trigger that aborts any insert not on the chain head (no forks, no dropped events; the writer retries), device-side pin with back-paging to the pinned row.
 - E-mail alerts for sensitive changes and suspected token theft.
 - First rate-limit refusal per key and window is logged (no log flooding).
 - No secrets in logs (`console.log` banned on the server).

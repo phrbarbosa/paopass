@@ -9,6 +9,7 @@
  */
 import { concat, lp } from "@paopass/core";
 import { ApiError } from "./errors.ts";
+import { isAttachmentUpload } from "./guards.ts";
 import { fromB64u, sha256b64u } from "./util.ts";
 
 export const PROOF_MAX_SKEW_S = 30;
@@ -27,7 +28,7 @@ export async function proofMessage(method: string, url: string, iat: number, tok
 
 /** Hash of the request body for the proof. Streamed attachment uploads sign "stream". */
 export async function requestBodyHash(req: Request): Promise<string> {
-  if (/\/attachments\//.test(new URL(req.url).pathname) && req.method === "PUT") return "stream";
+  if (isAttachmentUpload(req.method, new URL(req.url).pathname)) return "stream";
   return sha256b64u(new Uint8Array(await req.clone().arrayBuffer()));
 }
 
@@ -75,15 +76,45 @@ export async function verifyProof(req: Request, token: string, jwk: { x: string;
   if (!ok) throw new ApiError("unauthorized", "invalid proof");
 }
 
+/** Order of the P-256 group. */
+const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+
 /**
- * Single use for proofs of state-changing requests: the hash of the signature is recorded until
- * the proof would be stale anyway, so a captured request can't be replayed within the skew window.
+ * Canonical form of a raw (IEEE P1363) P-256 signature: r ‖ min(s, n − s). ECDSA signatures are
+ * malleable, (r, s) and (r, n − s) both verify, and base64url can spell the same bytes more than
+ * one way, so the replay cache must not be keyed on the header text.
+ */
+export function canonicalSignature(sig: Uint8Array): Uint8Array {
+  if (sig.length !== 64) return sig;
+  let s = 0n;
+  for (const b of sig.subarray(32)) s = (s << 8n) | BigInt(b);
+  const low = s > P256_N / 2n ? P256_N - s : s;
+  const out = new Uint8Array(64);
+  out.set(sig.subarray(0, 32));
+  let x = low;
+  for (let i = 63; i >= 32; i--) {
+    out[i] = Number(x & 0xffn);
+    x >>= 8n;
+  }
+  return out;
+}
+
+/**
+ * Single use for proofs of state-changing requests: the canonical signature is recorded until
+ * the proof would be stale anyway, so a captured request can't be replayed within the skew
+ * window, not even with the signature's malleable twin. Call after verifyProof.
  */
 export async function consumeProof(db: D1Database, req: Request): Promise<void> {
   const header = req.headers.get("PP-Proof") ?? "";
   const dot = header.indexOf(".");
   const iat = Number(header.slice(0, dot));
-  const jti = await sha256b64u(header.slice(dot + 1));
+  let sig: Uint8Array;
+  try {
+    sig = fromB64u(header.slice(dot + 1));
+  } catch {
+    throw new ApiError("unauthorized", "malformed proof");
+  }
+  const jti = await sha256b64u(concat(lp("paopass/v1/proof-jti"), canonicalSignature(sig)));
   if (!(await consumeOnce(db, jti, (iat + PROOF_MAX_SKEW_S + 1) * 1000))) throw new ApiError("unauthorized", "replayed request");
 }
 

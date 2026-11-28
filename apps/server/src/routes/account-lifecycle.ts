@@ -11,9 +11,9 @@ import * as v from "valibot";
 import type { HonoEnv } from "../env.ts";
 import { assertDeletable, deleteAccountStatements, isGuardAbort, sharedVaultOwners } from "../lib/account-deletion.ts";
 import { alertUser } from "../lib/alerts.ts";
-import { AuditLog } from "../lib/audit.ts";
+import { auditBatch, AuditLog } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
-import { notifyUsers } from "../lib/notify.ts";
+import { disconnectSockets, notifyUsers } from "../lib/notify.ts";
 import { opaqueServer } from "../lib/opaque.ts";
 import { b64u, json } from "../lib/schema.ts";
 import { openTicket, sealTicket } from "../lib/tokens.ts";
@@ -60,7 +60,7 @@ accountLifecycle.post("/password/finish", async (c) => {
   const ts = now();
   const log = new AuditLog(c.env, c.req.raw);
   try {
-    await db.batch([
+    await auditBatch(c.env, [
       db
         .prepare("INSERT INTO batch_guard (ok) SELECT 1 WHERE (SELECT wrapped_ak FROM users WHERE id = ?) IS NOT ?")
         .bind(userId, body.previousWrappedAk),
@@ -75,6 +75,7 @@ accountLifecycle.post("/password/finish", async (c) => {
     throw e;
   }
   alertUser(c, { userId }, "password_changed");
+  disconnectSockets(c, userId, { all: true, exceptSession: sessionId });
   return c.body(null, 204);
 });
 
@@ -84,7 +85,8 @@ accountLifecycle.delete("/", async (c) => {
   await requireFreshAuth(c);
   if (role === "owner") throw new ApiError("forbidden", "the instance owner's account can't be deleted");
   const owners = await deleteAccount(c.env, c.req.raw, userId);
-  notifyUsers(c, [userId, ...owners], "account-deleted");
+  notifyUsers(c, owners, "account-deleted");
+  disconnectSockets(c, userId, { all: true }, "account-deleted");
   return c.body(null, 204);
 });
 
@@ -100,7 +102,7 @@ export async function deleteAccount(env: HonoEnv["Bindings"], req: Request, user
   stmts.push(await log.stmt({ userId: null, event: "account.deleted", detail: { user: userId, ...(actor ? { by: actor } : {}) } }));
   if (actor) stmts.push(await log.stmt({ userId: actor, event: "admin.user_deleted", detail: { target: userId } }));
   try {
-    await env.DB.batch(stmts);
+    await auditBatch(env, stmts);
   } catch (e) {
     if (isGuardAbort(e)) throw new ApiError("owns_shared_vault", "this account owns a vault shared with others");
     throw e;

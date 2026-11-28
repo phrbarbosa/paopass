@@ -97,9 +97,9 @@ Vars in `wrangler.production.jsonc`:
 | `INSTANCE_ORIGIN`  | set by the setup script                  | Must be `https://…` (the API refuses to run otherwise, but localhost). |
 
 Rotating `TOKEN_KEY`: set the old value as the secret `TOKEN_KEY_PREVIOUS`, put a new
-`TOKEN_KEY`, deploy, and delete `TOKEN_KEY_PREVIOUS` after a day or two (old access tokens last
-5 minutes; TOTP seeds are re-encrypted under the new key when used, so keep the old key until
-two-factor users have logged in, or ask them to re-enrol).
+`TOKEN_KEY`, deploy, and delete `TOKEN_KEY_PREVIOUS` only after the daily cron has logged
+`totp re-seal: … pass complete` (old access tokens last 5 minutes; the cron re-encrypts TOTP seeds
+under the new key, see [key-management.md](security/key-management.md#totp-seeds-during-a-rotation)).
 
 ## Updating
 
@@ -124,8 +124,37 @@ pnpm --filter @paopass/server run deploy
 | Worker requests | 100,000 / day                              | a few hundred per device per day (sync every minute while the vault is visible) |
 | Worker CPU      | 10 ms / request                            | heaviest request (OPAQUE login) ≈ 1–2 ms of server CPU                          |
 | D1              | 5 GB total, 5 M reads + 100 k writes / day | well below                                                                      |
-| Durable Objects | 100,000 requests / day                     | rate limiting on login only                                                     |
+| Durable Objects | 100,000 requests / day                     | rate limiting on login, recovery and a few creation routes; realtime hub        |
 | Email Routing   | unlimited inbound                          | —                                                                               |
+
+## Rate-limit the auth endpoints at the edge (recommended)
+
+PaoPass rate-limits logins itself, with Durable Objects: every unauthenticated `login/start`
+costs 2 Durable Object requests (per-IP ceiling and per-(e-mail, IP) backoff) and every
+`login/finish` 1 or 2 (single-use ticket and per-account failure count), on top of the Worker
+request. Those limits protect accounts, not your free-tier quota: a script hammering
+`/api/v1/auth/*` still spends Worker requests (100,000 / day) and Durable Object requests
+(100,000 / day) and can make the instance unavailable for the day. A Cloudflare WAF
+rate-limiting rule stops such traffic before it reaches the Worker and costs nothing. The free
+plan allows one rule; use it here.
+
+Cloudflare dashboard → your zone → **Security → WAF → Rate limiting rules → Create rule**:
+
+| Field                      | Value                                                                                                                               |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| If incoming requests match | URI Path **starts with** (or **contains**) `/api/v1/auth/` (and Hostname equals your instance host, if the zone serves other sites) |
+| With the same              | IP (the only characteristic on the free plan)                                                                                       |
+| When rate exceeds          | **20 requests per 10 seconds** (the free plan's only period)                                                                        |
+| Then                       | **Block** for 10 seconds (the free plan's only duration)                                                                            |
+
+Why these numbers: a sign-in is 2–3 requests (start, finish, maybe the second factor), and each
+device refreshes its session through `/api/v1/auth/refresh` about every 5 minutes, so even a
+household of a dozen devices behind one address stays far below 20 per 10 seconds, while a
+guessing or flooding script is cut to about 2 requests per second per IP. On a paid plan, prefer
+a longer period (for example **60 requests per minute**, block for 10 minutes). The in-app limits
+still apply behind the rule; the rule only keeps cheap floods off your quota. Check the
+Security → Events log after enabling it, and raise the threshold if legitimate sign-ins are
+blocked (for instance many users behind one carrier-grade NAT).
 
 ## Troubleshooting
 

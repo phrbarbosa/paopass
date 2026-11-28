@@ -67,8 +67,8 @@ export const originGuard: MiddlewareHandler<HonoEnv> = async (c, next) => {
   await next();
 };
 
-/** PUT /api/v1/vaults/:vid/attachments/:aid streams ciphertext, not JSON. */
-function isAttachmentUpload(method: string, path: string): boolean {
+/** PUT /api/v1/vaults/:vid/attachments/:aid streams ciphertext, not JSON (and skips the JSON body limit). */
+export function isAttachmentUpload(method: string, path: string): boolean {
   const p = path.split("/");
   return (
     method === "PUT" && p.length === 7 && p[1] === "api" && p[2] === "v1" && p[3] === "vaults" && p[5] === "attachments" && !!p[4] && !!p[6]

@@ -1,5 +1,5 @@
 import type { AppEnv } from "../env.ts";
-import type { LimitResult } from "../do/rate-limiter.ts";
+import type { FailureResult, LimitResult } from "../do/rate-limiter.ts";
 import { writeAudit } from "./audit.ts";
 import { ApiError } from "./errors.ts";
 
@@ -14,13 +14,18 @@ export interface Rule {
 
 export const LIMITS = {
   loginIp: { limit: 30, windowMs: 15 * MIN },
-  /** Per e-mail across all IPs: high, so a third party can't lock the owner out; backoff does the real work. */
-  loginEmail: { limit: 300, windowMs: 15 * MIN },
+  /**
+   * Failed login finishes per account across all IPs. Only failures count (a refused or abandoned
+   * login/start costs nothing), it is high, and (e-mail, IP) pairs that signed in recently are
+   * exempt, so a third party can't lock the owner out; the per-pair backoff does the real work.
+   */
+  loginFailures: { limit: 300, windowMs: 15 * MIN },
   secondFactor: { limit: 10, windowMs: 15 * MIN },
   twoFactorManage: { limit: 10, windowMs: 15 * MIN },
   reauth: { limit: 10, windowMs: 15 * MIN },
   registerIp: { limit: 10, windowMs: HOUR },
-  recoverAccount: { limit: 5, windowMs: HOUR },
+  /** Wrong recovery keys per e-mail (only failures count; trusted pairs exempt). */
+  recoverFailures: { limit: 20, windowMs: HOUR },
   refresh: { limit: 120, windowMs: HOUR },
   aliasCreate: { limit: 30, windowMs: HOUR },
   sendCreate: { limit: 30, windowMs: HOUR },
@@ -34,6 +39,8 @@ export const LIMITS = {
 
 /** Exponential delay per (e-mail, IP/64) after a few unanswered login attempts; cleared on success. */
 export const LOGIN_BACKOFF = { freeAttempts: 5, baseMs: 2_000, maxMs: 15 * MIN, idleResetMs: HOUR } as const;
+/** An (e-mail, IP/64) pair that signed in is exempt from the per-account ceilings for this long. */
+export const LOGIN_TRUST_MS = 30 * 24 * HOUR;
 
 function stub(env: AppEnv, key: string) {
   const ns = env.RATE_LIMITER;
@@ -80,10 +87,21 @@ async function refuse(env: AppEnv, name: string, r: LimitResult, audit: LimitAud
   throw new ApiError("rate_limited", "too many attempts, try again later", { retryAfter: r.retryAfterS });
 }
 
-/** Counts one hit on `name:subject`; a null subject (unknown client IP) is not limited. */
-export async function enforce(env: AppEnv, name: string, subject: string | null, rule: Rule, audit?: LimitAudit): Promise<void> {
+/**
+ * Counts one hit on `name:subject`; a null subject (unknown client IP) is not limited. With
+ * `jti`, a one-time value already recorded on this key (consumeOnceAt) is refused as replayed.
+ */
+export async function enforce(
+  env: AppEnv,
+  name: string,
+  subject: string | null,
+  rule: Rule,
+  audit?: LimitAudit,
+  jti?: string,
+): Promise<void> {
   if (subject === null) return;
-  const r = await stub(env, `${name}:${subject}`).hit(rule.limit, rule.windowMs, { lockMs: rule.lockMs });
+  const r = await stub(env, `${name}:${subject}`).hit(rule.limit, rule.windowMs, { lockMs: rule.lockMs, jti });
+  if (r.replayed) throw new ApiError("unauthorized", "invalid or expired ticket");
   if (!r.allowed) await refuse(env, name, r, audit);
 }
 
@@ -100,15 +118,50 @@ export async function enforceFailures(
   if (!r.allowed) await refuse(env, name, r, audit);
 }
 
-export async function enforceBackoff(env: AppEnv, name: string, subject: string | null, audit?: LimitAudit): Promise<void> {
-  if (subject === null) return;
+/** Login backoff per (e-mail, IP/64); says whether the pair is trusted (signed in recently). */
+export async function enforceBackoff(env: AppEnv, name: string, subject: string | null, audit?: LimitAudit): Promise<{ trusted: boolean }> {
+  if (subject === null) return { trusted: false };
   const b = LOGIN_BACKOFF;
   const r = await stub(env, `${name}:${subject}`).backoff(b.freeAttempts, b.baseMs, b.maxMs, b.idleResetMs);
   if (!r.allowed) await refuse(env, name, r, audit);
+  return { trusted: r.trusted };
 }
 
-export async function resetLimit(env: AppEnv, name: string, subject: string | null): Promise<void> {
-  if (subject !== null) await stub(env, `${name}:${subject}`).reset();
+/** Successful sign-in: clears the pair's backoff and trusts it for LOGIN_TRUST_MS. */
+export async function trustPair(env: AppEnv, name: string, subject: string | null): Promise<void> {
+  if (subject !== null) await stub(env, `${name}:${subject}`).trust(Date.now() + LOGIN_TRUST_MS);
+}
+
+export async function isTrustedPair(env: AppEnv, name: string, subject: string | null): Promise<boolean> {
+  return subject !== null && (await stub(env, `${name}:${subject}`).trusted());
+}
+
+/**
+ * Spends a login ticket (by hash) and applies the per-account failure ceiling, in one call to
+ * the account's limiter. A replayed ticket is refused like an expired one.
+ */
+export async function beginLogin(
+  env: AppEnv,
+  userId: string,
+  jti: string,
+  exp: number,
+  trusted: boolean,
+  audit: LimitAudit,
+): Promise<void> {
+  const rule = LIMITS.loginFailures;
+  const r = await stub(env, `login:user:${userId}`).loginAttempt(jti, exp, rule.limit, rule.windowMs, trusted);
+  if (r.replayed) throw new ApiError("unauthorized", "invalid or expired ticket");
+  if (!r.allowed) await refuse(env, "login:user", r, audit);
+}
+
+/** Counts a failed login; only the first failure of a window gets its own activity row. */
+export function loginFailed(env: AppEnv, userId: string): Promise<FailureResult> {
+  return stub(env, `login:user:${userId}`).loginFailure(LIMITS.loginFailures.windowMs);
+}
+
+/** Records a one-time value under `name:subject` until `exp`; false if it was used before. */
+export function consumeOnceAt(env: AppEnv, name: string, subject: string, jti: string, exp: number): Promise<boolean> {
+  return stub(env, `${name}:${subject}`).consume(jti, exp);
 }
 
 /** General per-account ceiling on authenticated routes, on the Workers rate-limit binding (no DO cost). */

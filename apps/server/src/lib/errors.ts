@@ -13,6 +13,7 @@ export type ErrorCode =
   | "not_found"
   | "conflict"
   | "owns_shared_vault"
+  | "twofa_reseal_needed"
   | "payload_too_large"
   | "unsupported_media_type"
   | "rate_limited"
@@ -28,6 +29,7 @@ const STATUS: Record<ErrorCode, number> = {
   not_found: 404,
   conflict: 409,
   owns_shared_vault: 409,
+  twofa_reseal_needed: 409,
   payload_too_large: 413,
   unsupported_media_type: 415,
   rate_limited: 429,
