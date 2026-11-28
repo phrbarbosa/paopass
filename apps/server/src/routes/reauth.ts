@@ -5,6 +5,7 @@
 import { Hono, type Context } from "hono";
 import * as v from "valibot";
 import type { HonoEnv } from "../env.ts";
+import { auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { identifiers, opaqueServer } from "../lib/opaque.ts";
 import { LIMITS, enforce } from "../lib/ratelimit.ts";
@@ -41,7 +42,7 @@ reauth.post("/start", async (c) => {
 });
 
 reauth.post("/finish", async (c) => {
-  const { userId, sessionId } = c.get("auth");
+  const { userId, sessionId, deviceId } = c.get("auth");
   await enforce(c.env, "reauth:finish", userId, LIMITS.reauth, { req: c.req.raw, userId });
   const body = await json(c.req.raw, v.strictObject({ ticket: b64u(2000), finishLoginRequest: b64u(200) }));
   const t = await openTicket<{ uid: string; sid: string; st: string }>(c.env, "reauth", body.ticket);
@@ -52,6 +53,9 @@ reauth.post("/finish", async (c) => {
   } catch {
     throw new ApiError("unauthorized", "invalid credentials");
   }
-  await c.env.DB.prepare("UPDATE sessions SET reauth_at = ? WHERE id = ?").bind(now(), sessionId).run();
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE sessions SET reauth_at = ? WHERE id = ?").bind(now(), sessionId),
+    await auditStmt(c.env, c.req.raw, { userId, event: "reauth", deviceId }),
+  ]);
   return c.json({ freshUntil: now() + FRESH_MS });
 });

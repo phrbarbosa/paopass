@@ -457,6 +457,7 @@ auth.post("/refresh", async (c) => {
       .first<{ id: string; user_id: string; device_id: string }>();
     if (stolen) {
       await writeAudit(c.env, c.req.raw, { userId: stolen.user_id, event: "session.refresh_reuse", deviceId: stolen.device_id });
+      alertUser(c, { userId: stolen.user_id }, "refresh_reuse");
     }
     throw new ApiError("unauthorized", "invalid refresh token");
   }

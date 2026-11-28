@@ -4,7 +4,7 @@ import * as v from "valibot";
 import { base32Decode, hotp } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
 import { alertUser } from "../lib/alerts.ts";
-import { auditStmt } from "../lib/audit.ts";
+import { AuditLog, auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { LIMITS, enforce } from "../lib/ratelimit.ts";
 import { b64u, json } from "../lib/schema.ts";
@@ -140,10 +140,13 @@ twofa.post("/disable", async (c) => {
   await requireFreshAuth(c);
   await enforce(c.env, "2fa:manage", userId, LIMITS.twoFactorManage, { req: c.req.raw, userId });
   const body = await json(c.req.raw, Disable);
-  if (!(await verifySecondFactor(c.env, userId, body.code))) throw new ApiError("unauthorized", "invalid code");
+  const kind = await verifySecondFactor(c.env, userId, body.code);
+  if (!kind) throw new ApiError("unauthorized", "invalid code");
+  const log = new AuditLog(c.env, c.req.raw);
   await c.env.DB.batch([
+    ...(kind === "recovery" ? [await log.stmt({ userId, event: "twofa.recovery_code_used", deviceId })] : []),
     c.env.DB.prepare("DELETE FROM twofa WHERE user_id = ?").bind(userId),
-    await auditStmt(c.env, c.req.raw, { userId, event: "2fa.disabled", deviceId }),
+    await log.stmt({ userId, event: "2fa.disabled", deviceId }),
   ]);
   alertUser(c, { userId }, "twofa_disabled");
   return c.body(null, 204);

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import * as v from "valibot";
 import type { AppEnv, HonoEnv } from "../env.ts";
+import { writeAudit } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { uuid } from "../lib/schema.ts";
 import { now } from "../lib/util.ts";
@@ -65,6 +66,7 @@ attachments.put("/:vid/attachments/:aid", async (c) => {
     ]);
     throw e;
   }
+  await writeAudit(c.env, c.req.raw, { userId, event: "attachment.added", detail: { vault: vid, size } });
   return c.json({ id: aid, size }, 201);
 });
 

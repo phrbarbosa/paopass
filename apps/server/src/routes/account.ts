@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import * as v from "valibot";
 import type { HonoEnv } from "../env.ts";
+import { alertUser } from "../lib/alerts.ts";
 import { auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { uuid } from "../lib/schema.ts";
@@ -32,6 +33,8 @@ account.delete("/devices/:id", async (c) => {
     await auditStmt(c.env, c.req.raw, { userId, event: "device.revoked", deviceId: id }),
   ]);
   if (r!.meta.changes !== 1) throw new ApiError("not_found", "device not found");
+  const name = await c.env.DB.prepare("SELECT name FROM devices WHERE id = ?").bind(id).first<string>("name");
+  alertUser(c, { userId }, "device_revoked", { Device: name ?? id });
   return c.body(null, 204);
 });
 

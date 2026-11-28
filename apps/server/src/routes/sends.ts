@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import * as v from "valibot";
 import { equalBytes } from "@paopass/core";
 import type { HonoEnv } from "../env.ts";
+import { writeAudit } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { LIMITS, enforce, enforceFailures, ipKey } from "../lib/ratelimit.ts";
 import { b64u, json, sendId } from "../lib/schema.ts";
@@ -38,6 +39,7 @@ sends.post("/", async (c) => {
     .run()
     .catch(() => null);
   if (!ins) throw new ApiError("conflict", "id already used");
+  await writeAudit(c.env, c.req.raw, { userId, event: "send.created", detail: { maxViews: body.maxViews, hours: body.expiresInHours } });
   return c.json({ id, expiresAt: ts + body.expiresInHours * 3600_000 }, 201);
 });
 

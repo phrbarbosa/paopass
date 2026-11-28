@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import * as v from "valibot";
 import { EFF_LARGE, randomInt } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
+import { writeAudit } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { LIMITS, enforce } from "../lib/ratelimit.ts";
 import { aliasAddress, json } from "../lib/schema.ts";
@@ -62,7 +63,10 @@ aliases.post("/", async (c) => {
       .prepare("INSERT OR IGNORE INTO aliases (address, user_id, destination, created_at) VALUES (?, ?, ?, ?)")
       .bind(address, userId, user!.email, now())
       .run();
-    if (r.meta.changes === 1) return c.json({ address, destination: user!.email, enabled: true }, 201);
+    if (r.meta.changes === 1) {
+      await writeAudit(c.env, c.req.raw, { userId, event: "alias.created", detail: { address } });
+      return c.json({ address, destination: user!.email, enabled: true }, 201);
+    }
   }
   throw new ApiError("conflict", "could not allocate a unique alias, try again");
 });
@@ -83,6 +87,7 @@ aliases.delete("/:address", async (c) => {
   const address = v.parse(aliasAddress, c.req.param("address"));
   const r = await c.env.DB.prepare("DELETE FROM aliases WHERE address = ? AND user_id = ?").bind(address, userId).run();
   if (r.meta.changes !== 1) throw new ApiError("not_found", "alias not found");
+  await writeAudit(c.env, c.req.raw, { userId, event: "alias.deleted", detail: { address } });
   return c.body(null, 204);
 });
 

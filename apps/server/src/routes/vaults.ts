@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import * as v from "valibot";
 import type { HonoEnv } from "../env.ts";
+import { auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { MAX_ITEM_CONTENT, SEALED_KEY_MAX, b64u, json, posInt, uuid } from "../lib/schema.ts";
 import { now } from "../lib/util.ts";
@@ -51,6 +52,7 @@ vaults.post("/", async (c) => {
         )
         .bind(body.id, userId, body.sealedKey, userId, ts),
       db.prepare("UPDATE users SET account_rev = account_rev + 1 WHERE id = ?").bind(userId),
+      await auditStmt(c.env, c.req.raw, { userId, event: "vault.created", detail: { vault: body.id } }),
     ]);
   } catch (e) {
     if (/UNIQUE|constraint/i.test(String(e))) throw new ApiError("conflict", "vault id already exists");
@@ -86,6 +88,7 @@ vaults.delete("/:vid", async (c) => {
     db
       .prepare("UPDATE users SET account_rev = account_rev + 1 WHERE id IN (SELECT user_id FROM vault_members WHERE vault_id = ?)")
       .bind(vid),
+    await auditStmt(c.env, c.req.raw, { userId, event: "vault.deleted", detail: { vault: vid } }),
   ]);
   notifyVault(c, vid);
   return c.body(null, 204);

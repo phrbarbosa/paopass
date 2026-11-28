@@ -49,6 +49,7 @@ recoverySettings.put("/", async (c) => {
     ),
     await auditStmt(c.env, c.req.raw, { userId, event: "recovery.set", deviceId }),
   ]);
+  alertUser(c, { userId }, "recovery_changed");
   return c.body(null, 204);
 });
 
