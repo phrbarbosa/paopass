@@ -134,6 +134,9 @@ importers:
       '@serenity-kit/opaque':
         specifier: ^1.1.0
         version: 1.1.0
+      '@simplewebauthn/browser':
+        specifier: 13.3.0
+        version: 13.3.0
       openpgp:
         specifier: ^6.3.3
         version: 6.3.3
@@ -1403,6 +1406,9 @@ packages:
   '@serenity-kit/opaque@1.1.0':
     resolution: {integrity: sha512-Y6v/+hRMn0MdMEk5+/ArM0vPIiFfFEbdTZc7oAx+cWyvGODGezAQ/sMjXBVogf7NsS9z9EV0Ve5paZCVULuedw==}
     hasBin: true
+
+  '@simplewebauthn/browser@13.3.0':
+    resolution: {integrity: sha512-BE/UWv6FOToAdVk0EokzkqQQDOWtNydYlY6+OrmiZ5SCNmb41VehttboTetUM3T/fr6EAFYVXjz4My2wg230rQ==}
 
   '@simplewebauthn/server@13.3.3':
     resolution: {integrity: sha512-LelX/lcy5cjc15A86i/aNxHhB5eU7dd20QsbP0VLAf9e38+SLlsnqCCyecx3xqfGofhmX05h1J9fKRYWxw+luA==}
@@ -5282,6 +5288,8 @@ snapshots:
   '@sec-ant/readable-stream@0.4.1': {}
 
   '@serenity-kit/opaque@1.1.0': {}
+
+  '@simplewebauthn/browser@13.3.0': {}
 
   '@simplewebauthn/server@13.3.3':
     dependencies:

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { ActivityEvent } from "@paopass/core";
   import { type IconName } from "@paopass/ui";
   import Badge from "@paopass/ui/components/Badge.svelte";
   import Icon from "@paopass/ui/components/Icon.svelte";
@@ -6,42 +7,69 @@
   import Skeleton from "@paopass/ui/components/Skeleton.svelte";
   import { app } from "../../lib/app.svelte.ts";
   import { friendlyError } from "../../lib/errors.ts";
-  import { fmtDate, fmtRelative, t } from "../../lib/i18n.svelte.ts";
+  import { fmtDate, fmtRelative, t, tn } from "../../lib/i18n.svelte.ts";
 
-  type AuditEvent = { at: number; event: string; ip: string | null; country: string | null; ua: string };
   const s = app.session!;
-  let events = $state<AuditEvent[] | null>(null);
+  let events = $state<ActivityEvent[] | null>(null);
   let error = $state("");
-  s.api
-    .request<{ events: AuditEvent[] }>("GET", "/account/audit")
-    .then((r) => (events = r.events))
+  let chain = $state<{ ok: boolean; checked: number; brokenAt?: number } | null>(null);
+  s.activity({ limit: 200 })
+    .then((r) => (events = r))
     .catch((e) => {
       error = friendlyError(e);
       events = [];
     });
+  s.verifyActivityChain()
+    .then((r) => (chain = r))
+    .catch(() => (chain = null));
 
   const LABELS: Record<string, [string, IconName, "neutral" | "warn" | "danger" | "ok"]> = {
+    "account.created": ["Account created", "user", "ok"],
     "login.success": ["Signed in", "unlock", "neutral"],
-    "login.new_device": ["Signed in on a new device", "phone", "warn"],
-    "login.failed": ["Failed sign-in attempt", "warning", "danger"],
-    "login.2fa_failed": ["Wrong two-factor code", "warning", "danger"],
-    logout: ["Signed out", "logout", "neutral"],
+    "login.failure": ["Failed sign-in attempt", "warning", "danger"],
+    "login.2fa_failure": ["Wrong two-factor code", "warning", "danger"],
+    "device.new": ["Signed in on a new device", "phone", "warn"],
     "device.revoked": ["Device signed out", "phone", "warn"],
+    "session.logout": ["Signed out", "logout", "neutral"],
+    "session.revoked_others": ["Other devices signed out", "logout", "warn"],
     "session.refresh_reuse": ["Possible stolen session blocked", "warning", "danger"],
-    "twofa.enabled": ["Two-factor turned on", "shield-check", "ok"],
-    "twofa.disabled": ["Two-factor turned off", "shield", "danger"],
+    reauth: ["Master password confirmed", "key", "neutral"],
+    "2fa.enabled": ["Two-factor turned on", "shield-check", "ok"],
+    "2fa.disabled": ["Two-factor turned off", "shield", "danger"],
     "twofa.recovery_code_used": ["Two-factor recovery code used", "warning", "warn"],
+    "webauthn.added": ["Security key added", "fingerprint", "ok"],
+    "webauthn.removed": ["Security key removed", "fingerprint", "warn"],
     "recovery.set": ["Recovery Kit created", "help", "ok"],
     "recovery.used": ["Master password reset with the Recovery Kit", "warning", "warn"],
     "password.changed": ["Master password changed", "key", "warn"],
-    "account.created": ["Account created", "user", "ok"],
-    "user.disabled": ["An account was disabled", "users", "warn"],
+    "ratelimit.hit": ["Too many attempts blocked", "warning", "warn"],
+    "vault.created": ["Vault created", "folder", "neutral"],
+    "vault.deleted": ["Vault deleted", "trash", "warn"],
+    "vault.rotated": ["Vault key replaced", "key", "neutral"],
+    "member.added": ["Vault shared", "users", "neutral"],
+    "member.removed": ["Removed from a vault", "users", "warn"],
+    "send.created": ["Secure link created", "send", "neutral"],
+    "alias.created": ["E-mail alias created", "at", "neutral"],
+    "alias.deleted": ["E-mail alias deleted", "at", "neutral"],
+    "attachment.added": ["File attached", "paperclip", "neutral"],
     "invite.created": ["Invite created", "mail", "neutral"],
-    export: ["Data exported", "download", "warn"],
-    reauth: ["Master password confirmed", "key", "neutral"],
+    "invite.revoked": ["Invite cancelled", "mail", "neutral"],
+    "user.disabled": ["An account was disabled", "users", "warn"],
+    "user.enabled": ["An account was enabled", "users", "neutral"],
+    "admin.role_changed": ["A role was changed", "users", "warn"],
+    "admin.user_deleted": ["An account was deleted", "users", "warn"],
   };
+
   const label = (e: string) => t(LABELS[e]?.[0] ?? e);
 </script>
+
+{#if chain}
+  <p class="chain" class:bad={!chain.ok} role="status">
+    {#if chain.ok}{tn(chain.checked, "Log integrity verified ({n} event).", "Log integrity verified ({n} events).")}{:else}{t(
+        "activity.chainBroken",
+      )}{/if}
+  </p>
+{/if}
 
 <Section
   title={t("Recent activity")}
@@ -98,6 +126,15 @@
   .ico.danger {
     background: var(--danger-soft);
     color: var(--danger);
+  }
+  .chain {
+    padding: var(--sp-3) var(--sp-4);
+    border-radius: var(--radius);
+    background: var(--ok-soft);
+    font-size: var(--fs-sm);
+  }
+  .chain.bad {
+    background: var(--danger-soft);
   }
   .ev {
     align-items: flex-start;

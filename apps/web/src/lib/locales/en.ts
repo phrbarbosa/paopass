@@ -6,6 +6,12 @@ export const en: Record<string, string> = {
   "2fa.scan": "Open your authenticator app (Google Authenticator, Aegis, 2FAS, Authy…), scan the code and type the 6 digits it shows.",
   "about.license": "Free software under the AGPL-3.0 license.",
   "about.verify": "Every release publishes the hash of each file; compare them with this instance's",
+  "account.deleteWarn":
+    "Your items, aliases, Sends and attachments are deleted from this server. Vaults shared with you stay with their owners. You'll be signed out everywhere.",
+  "activity.chainBroken":
+    "The activity log failed its integrity check: an entry was changed or removed on the server. Tell the administrator.",
+  "admin.deleteWarn":
+    "Their items, aliases, Sends and attachments are deleted. If they own vaults shared with others, deletion is blocked until those are handled.",
   "alias.deleteWarn": "Mail to this address will be rejected from now on. Change it first on the sites that use it.",
   "aliases.disabled": "The administrator needs to set the alias domain and Cloudflare Email Routing (see the self-hosting guide).",
   "aliases.explain":
@@ -49,6 +55,11 @@ export const en: Record<string, string> = {
     "Share a piece of text (Wi-Fi password, code, document number) through a link that expires. The key lives only in the link; the server stores only encrypted data.",
   "send.linkNote": "Copy it now: the full link isn't stored anywhere. If you set a password, send it through another channel.",
   "send.reveal": "It will be decrypted in this browser. Opening it counts as one view.",
+  "setup.explain":
+    "On a device where you're signed in, open Settings → Security → Add a device. Paste or scan the code: it fills in your e-mail and Secret Key. You still type your master password.",
+  "setup.howto":
+    "On the new device, open this server, choose “Use a setup code from another device” and scan the QR code (or paste the code). It contains your e-mail and Secret Key, never your master password.",
+  "setup.showExplain": "The code contains your Secret Key. Show it only where nobody else can see the screen.",
   "share.compare": "Confirm with {email} (in person or on a call) that the number below is the same one they see in Settings → Account.",
   "share.compared": "The numbers match",
   "share.explain": "Each person gets the vault key encrypted just for them. Removing someone replaces the vault key automatically.",
@@ -60,5 +71,8 @@ export const en: Record<string, string> = {
   "signup.recoveryHint": "A printed key that lets you reset the master password if you ever forget it.",
   "signup.secretKeyExplain":
     "We'll create a Secret Key on this device and mix it into your encryption. Even if someone stole the server's database and guessed your master password, they couldn't open your vault without it. You'll save it in an Emergency Kit on the next screen.",
+  "vault.deleteWarn": "All items in this vault are deleted for everyone who has access. This can't be undone.",
   "vault.newExplain": "Use separate vaults to share with different people (e.g. Family, Work).",
+  "webauthn.explain":
+    "A security key (YubiKey, Titan) or a passkey on your phone or computer can replace the 6-digit code when a new device signs in. It can't be phished.",
 };

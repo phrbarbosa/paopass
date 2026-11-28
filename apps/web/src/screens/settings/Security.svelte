@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { confirmAction } from "@paopass/ui";
+  import type { DeviceInfo, WebauthnCredentialInfo } from "@paopass/core";
+  import { confirmAction, showToast } from "@paopass/ui";
+  import { register } from "../../lib/webauthn.ts";
+  import MasterPasswordField from "../../components/MasterPasswordField.svelte";
+  import { withMasterPassword } from "../../lib/reauth.ts";
   import Badge from "@paopass/ui/components/Badge.svelte";
   import Button from "@paopass/ui/components/Button.svelte";
   import IconButton from "@paopass/ui/components/IconButton.svelte";
@@ -18,28 +22,107 @@
   const s = app.session!;
 
   // ---- devices
-  type Device = { id: string; name: string; lastSeenAt: number; createdAt: number; revokedAt: number | null; current: boolean };
-  let devices = $state<Device[] | null>(null);
+  let devices = $state<DeviceInfo[] | null>(null);
+  let devError = $state("");
   async function loadDevices() {
     try {
-      devices = (await s.api.request<{ devices: Device[] }>("GET", "/account/devices")).devices.filter((d) => !d.revokedAt);
+      devices = (await s.devices()).filter((d) => !d.revokedAt);
     } catch (e) {
       devices = [];
       devError = friendlyError(e);
     }
   }
-  let devError = $state("");
   void loadDevices();
-  async function revoke(d: Device) {
+  async function revoke(d: DeviceInfo) {
+    await withMasterPassword(
+      {
+        title: t("Sign out “{name}”?", { name: d.name }),
+        message: t("That device must sign in again with the master password and Secret Key."),
+        confirmLabel: t("Sign out device"),
+        danger: true,
+        ok: t("Device signed out"),
+      },
+      (pw) => s.revokeDevice(d.id, pw),
+    );
+    await loadDevices();
+  }
+  async function revokeOthers() {
     const ok = await confirmAction({
-      title: t("Sign out “{name}”?", { name: d.name }),
-      message: t("That device must sign in again with the master password and Secret Key."),
-      confirmLabel: t("Sign out device"),
+      title: t("Sign out all other devices?"),
+      message: t("Every device except this one must sign in again. Use it if you lost a device or suspect someone else is signed in."),
+      confirmLabel: t("Sign out others"),
       danger: true,
     });
     if (!ok) return;
-    await run(() => s.api.request("DELETE", `/account/devices/${d.id}`), t("Device signed out"));
+    const r = await run(() => s.revokeOtherSessions());
+    if (r) showToast(tn(r.revoked, "{n} device signed out", "{n} devices signed out"), { kind: "success" });
     await loadDevices();
+  }
+
+  // ---- add a device (setup code: origin + e-mail + Secret Key, never the password)
+  let setup = $state("");
+  let setupTimer: ReturnType<typeof setTimeout> | undefined;
+  async function showSetup() {
+    const ok = await withMasterPassword({ title: t("Show the setup code?"), message: t("setup.showExplain") }, (pw) =>
+      s.reauthenticate(pw).then(() => true),
+    );
+    if (!ok) return;
+    setup = s.setupCode();
+    clearTimeout(setupTimer);
+    setupTimer = setTimeout(() => (setup = ""), 120_000);
+  }
+
+  // ---- master password
+  let curPw = $state("");
+  let newPw = $state("");
+  let newPw2 = $state("");
+  let pwBusy = $state(false);
+  let pwError = $state("");
+  let pwBreached = $state<number | null>(null);
+  let pwField = $state<{ checkBreach(): Promise<number> }>();
+  async function changePassword(e: SubmitEvent) {
+    e.preventDefault();
+    pwError = "";
+    if (newPw.length < 12) return (pwError = t("Use at least 12 characters."));
+    if (newPw !== newPw2) return (pwError = t("The passwords don't match."));
+    pwBusy = true;
+    try {
+      if ((await pwField?.checkBreach()) ?? 0) return;
+      await s.changeMasterPassword(curPw, newPw);
+      curPw = newPw = newPw2 = "";
+      showToast(t("Master password changed. Other devices were signed out."), { kind: "success" });
+      await loadDevices();
+    } catch (err) {
+      pwError = friendlyError(err);
+    } finally {
+      pwBusy = false;
+    }
+  }
+
+  // ---- security keys (WebAuthn second factor)
+  let keys = $state<WebauthnCredentialInfo[] | null>(null);
+  let keyName = $state("");
+  const webauthnOk = typeof window.PublicKeyCredential === "function";
+  async function loadKeys() {
+    keys = await s.webauthnCredentials().catch(() => []);
+  }
+  void loadKeys();
+  async function addKey(e: SubmitEvent) {
+    e.preventDefault();
+    const name = keyName.trim() || t("Security key");
+    const r = await withMasterPassword({ title: t("Add a security key"), ok: t("Security key added") }, (pw) =>
+      s.addWebauthnCredential(pw, name, register),
+    );
+    if (r) keyName = "";
+    await loadKeys();
+    await loadTfa();
+  }
+  async function removeKey(k: WebauthnCredentialInfo) {
+    await withMasterPassword(
+      { title: t("Remove “{name}”?", { name: k.name }), danger: true, confirmLabel: t("Remove"), ok: t("Security key removed") },
+      (pw) => s.removeWebauthnCredential(k.id, pw),
+    );
+    await loadKeys();
   }
 
   // ---- recovery kit
@@ -227,6 +310,57 @@
   {/if}
 </Section>
 
+<Section title={t("Security keys and passkeys")} icon="fingerprint" description={t("webauthn.explain")}>
+  {#if keys === null}
+    <Skeleton lines={2} />
+  {:else}
+    {#if keys.length}
+      <ul class="list-plain rows">
+        {#each keys as k (k.id)}
+          <li class="row-item">
+            <div class="grow">
+              <strong>{k.name}</strong>
+              <p class="muted xsmall">
+                {t("Added {when}", { when: fmtRelative(k.createdAt) })}{#if k.lastUsedAt}
+                  · {t("last used {when}", { when: fmtRelative(k.lastUsedAt) })}{/if}
+              </p>
+            </div>
+            <IconButton icon="trash" label={t("Remove {name}", { name: k.name })} onclick={() => removeKey(k)} />
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if webauthnOk}
+      <form class="row" onsubmit={addKey}>
+        <TextField
+          label={t("Name for the key")}
+          bind:value={keyName}
+          placeholder={t("e.g. YubiKey, phone")}
+          maxlength={60}
+          autocomplete="off"
+        />
+        <Button type="submit" icon="plus">{t("Add security key")}</Button>
+      </form>
+    {:else}
+      <p class="muted small">{t("This browser doesn't support security keys.")}</p>
+    {/if}
+  {/if}
+</Section>
+
+<Section
+  title={t("Change master password")}
+  icon="key"
+  description={t("Your data stays as it is; other devices are signed out and will need the new password.")}
+>
+  <form class="stack" onsubmit={changePassword}>
+    <SecretField label={t("Current master password")} bind:value={curPw} autocomplete="current-password" required />
+    <MasterPasswordField label={t("New master password")} bind:value={newPw} bind:breached={pwBreached} bind:this={pwField} />
+    <SecretField label={t("Confirm the new master password")} bind:value={newPw2} autocomplete="new-password" required />
+    {#if pwError}<p class="error-text" role="alert">{pwError}</p>{/if}
+    <div><Button variant="primary" type="submit" loading={pwBusy}>{t("Change master password")}</Button></div>
+  </form>
+</Section>
+
 <Section title={t("Recovery Kit")} icon="help" description={t("recovery.explain")}>
   {#snippet actions()}
     {#if recEnabled}<Badge tone="ok">{t("Ready")}</Badge>{:else if recEnabled === false}<Badge tone="warn">{t("Not set up")}</Badge>{/if}
@@ -257,6 +391,26 @@
     <Skeleton />
   {:else}
     {#if devError}<p class="error-text" role="alert">{devError}</p>{/if}
+    <div class="row">
+      <Button icon="qr" onclick={showSetup}>{t("Add a device")}</Button>
+      {#if devices.length > 1}<Button variant="danger-ghost" icon="logout" onclick={revokeOthers}>
+          {t("Sign out all other devices")}
+        </Button>{/if}
+    </div>
+    {#if setup}
+      <div class="setup">
+        <QrCode value={setup} label={t("Setup code as a QR code")} size={176} />
+        <div class="grow stack-sm">
+          <p class="small">{t("setup.howto")}</p>
+          <p class="secret-code code" data-testid="setup-code">{setup}</p>
+          <div class="row">
+            <Button size="sm" icon="copy" onclick={() => copy(setup, t("Setup code"))}>{t("Copy")}</Button>
+            <Button size="sm" variant="ghost" onclick={() => (setup = "")}>{t("Hide")}</Button>
+          </div>
+          <p class="muted xsmall">{t("Hidden automatically in 2 minutes.")}</p>
+        </div>
+      </div>
+    {/if}
     <ul class="list-plain rows">
       {#each devices as d (d.id)}
         <li class="row-item">
@@ -276,6 +430,19 @@
 </Section>
 
 <style>
+  .setup {
+    display: flex;
+    gap: var(--sp-4);
+    flex-wrap: wrap;
+    align-items: flex-start;
+    padding: var(--sp-4);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+  }
+  .code {
+    font-size: var(--fs-sm);
+    word-break: break-all;
+  }
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));

@@ -48,3 +48,6 @@ export function deviceName(): string {
             : "";
   return `${browser}${os ? " on " + os : ""} (web)`;
 }
+
+/** QR scanning needs the BarcodeDetector API and a camera (Chrome/Edge on Android, ChromeOS, macOS). */
+export const canScanQr = () => "BarcodeDetector" in window && !!navigator.mediaDevices?.getUserMedia;

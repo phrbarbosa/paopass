@@ -1,4 +1,6 @@
 <script lang="ts">
+  import type { AdminInvite, AdminUser } from "@paopass/core";
+  import { withMasterPassword } from "../../lib/reauth.ts";
   import { confirmAction } from "@paopass/ui";
   import Avatar from "@paopass/ui/components/Avatar.svelte";
   import Badge from "@paopass/ui/components/Badge.svelte";
@@ -15,10 +17,11 @@
   import { fmtRelative, t } from "../../lib/i18n.svelte.ts";
 
   const s = $derived(app.session!);
-  type Invite = { id: string; email: string; role: string; expiresAt: number; usedAt: number | null };
-  type User = { id: string; email: string; role: string; disabledAt: number | null; lastSeenAt: number | null };
+  type Invite = AdminInvite;
+  type User = AdminUser;
   let invites = $state<Invite[] | null>(null);
   let users = $state<User[] | null>(null);
+  const isOwner = $derived(s.role === "owner");
   let email = $state("");
   let role = $state<"member" | "admin">("member");
   let inviteLink = $state("");
@@ -27,8 +30,8 @@
 
   async function load() {
     try {
-      invites = (await s.api.request<{ invites: Invite[] }>("GET", "/admin/invites")).invites;
-      users = (await s.api.request<{ users: User[] }>("GET", "/admin/users")).users;
+      invites = await s.adminInvites();
+      users = await s.adminUsers();
     } catch (e) {
       error = friendlyError(e);
       invites ??= [];
@@ -40,7 +43,7 @@
   async function invite(e: SubmitEvent) {
     e.preventDefault();
     busy = true;
-    const r = await run(() => s.api.request<{ code: string; email: string }>("POST", "/admin/invites", { email, role }));
+    const r = await withMasterPassword({ title: t("Create invite for {email}?", { email }) }, (pw) => s.createInvite(email, role, pw));
     busy = false;
     if (!r) return;
     inviteLink = `${location.origin}/#invite=${encodeURIComponent(r.code)}&email=${encodeURIComponent(r.email)}`;
@@ -48,16 +51,40 @@
     await load();
   }
   async function setDisabled(u: User, disabled: boolean) {
-    if (disabled) {
-      const ok = await confirmAction({
-        title: t("Disable {email}?", { email: u.email }),
-        message: t("All their devices are signed out at once. Shared vaults keep working for everyone else."),
-        confirmLabel: t("Disable account"),
-        danger: true,
-      });
-      if (!ok) return;
-    }
-    await run(() => s.api.request("PUT", `/admin/users/${u.id}`, { disabled }), disabled ? t("Account disabled") : t("Account enabled"));
+    await withMasterPassword(
+      {
+        title: disabled ? t("Disable {email}?", { email: u.email }) : t("Enable {email}?", { email: u.email }),
+        message: disabled ? t("All their devices are signed out at once. Shared vaults keep working for everyone else.") : undefined,
+        confirmLabel: disabled ? t("Disable account") : t("Enable"),
+        danger: disabled,
+        ok: disabled ? t("Account disabled") : t("Account enabled"),
+      },
+      (pw) => s.setUserDisabled(u.id, disabled, pw),
+    );
+    await load();
+  }
+  async function setRole(u: User, role: string) {
+    await withMasterPassword({ title: t("Change the role of {email}?", { email: u.email }), ok: t("Role updated") }, (pw) =>
+      s.setUserRole(u.id, role as "admin" | "member", pw),
+    );
+    await load();
+  }
+  async function removeUser(u: User) {
+    const ok = await confirmAction({
+      title: t("Delete the account of {email}?", { email: u.email }),
+      message: t("admin.deleteWarn"),
+      confirmLabel: t("Continue"),
+      danger: true,
+    });
+    if (!ok) return;
+    await withMasterPassword(
+      { title: t("Delete {email} forever", { email: u.email }), confirmLabel: t("Delete account"), danger: true, ok: t("Account deleted") },
+      (pw) => s.deleteUser(u.id, pw),
+    );
+    await load();
+  }
+  async function cancelInvite(i: Invite) {
+    await run(() => s.revokeInvite(i.id), t("Invite cancelled"));
     await load();
   }
   const roleLabel = (r: string) => (r === "owner" ? t("Owner") : r === "admin" ? t("Administrator") : t("Member"));
@@ -109,9 +136,22 @@
             <p class="muted xsmall">{t("Last active {when}", { when: fmtRelative(u.lastSeenAt) })}</p>
           </div>
           {#if u.id !== s.userId && u.role !== "owner"}
+            {#if isOwner}
+              <Select
+                label={t("Role of {email}", { email: u.email })}
+                hideLabel
+                value={u.role}
+                options={[
+                  { value: "member", label: t("Member") },
+                  { value: "admin", label: t("Administrator") },
+                ]}
+                onchange={(v) => setRole(u, v)}
+              />
+            {/if}
             <Button size="sm" variant={u.disabledAt ? "secondary" : "danger-ghost"} onclick={() => setDisabled(u, !u.disabledAt)}>
               {u.disabledAt ? t("Enable") : t("Disable")}
             </Button>
+            <IconButton icon="trash" label={t("Delete the account of {email}", { email: u.email })} onclick={() => removeUser(u)} />
           {/if}
         </li>
       {/each}
@@ -131,7 +171,7 @@
           <span class="grow truncate">{i.email}</span>
           <Badge>{roleLabel(i.role)}</Badge>
           <span class="muted xsmall">{t("expires {when}", { when: fmtRelative(i.expiresAt) })}</span>
-          <IconButton icon="info" label={t("The link is only shown when created. Create a new invite if it was lost.")} />
+          <IconButton icon="x" label={t("Cancel the invite for {email}", { email: i.email })} onclick={() => cancelInvite(i)} />
         </li>
       {/each}
     </ul>

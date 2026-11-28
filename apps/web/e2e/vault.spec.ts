@@ -54,6 +54,31 @@ async function signIn(p: Page, secretKey: string) {
   await p.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
+/** Answer the "confirm with your master password" dialog of a sensitive action. */
+async function stepUp(p: Page, confirmLabel = "Confirm", password = PASSWORD) {
+  const dlg = p.getByRole("dialog");
+  await dlg.getByLabel("Master password", { exact: true }).fill(password);
+  await dlg.getByRole("button", { name: confirmLabel, exact: true }).click();
+  await expect(dlg).toBeHidden();
+}
+
+/** Chrome DevTools virtual authenticator (platform passkey with user verification). */
+async function virtualAuthenticator(p: Page) {
+  const cdp = await p.context().newCDPSession(p);
+  await cdp.send("WebAuthn.enable");
+  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  return { cdp, authenticatorId };
+}
+
 async function openItem(p: Page, query: string, name: RegExp) {
   await p.getByLabel("Search", { exact: true }).fill(query);
   await p.getByRole("link", { name }).first().click();
@@ -194,7 +219,7 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await expect(page.getByText("This device", { exact: true })).toBeVisible();
   await audit(page, "settings-security");
   await section(page, "Signed-in devices").getByRole("button", { name: "Sign out", exact: true }).click();
-  await page.getByRole("button", { name: "Sign out device" }).click();
+  await stepUp(page, "Sign out device");
   await expect(section(page, "Signed-in devices").getByRole("button", { name: "Sign out", exact: true })).toHaveCount(0);
 
   // ---- encrypted export
@@ -210,6 +235,7 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await page.getByRole("link", { name: /^Family & invites/ }).click();
   await page.getByLabel("Their e-mail", { exact: true }).fill("kid@example.com");
   await page.getByRole("button", { name: "Create invite" }).click();
+  await stepUp(page);
   const inviteLink = (await page.getByTestId("invite-link").innerText()).trim();
   expect(inviteLink).toContain("#invite=");
   await audit(page, "settings-family");
@@ -278,6 +304,33 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await waitVault(p3);
   await ctx3.close();
 
+  // ---- security key (WebAuthn) as second factor; a new device signs in with it instead of a code
+  const owner = await virtualAuthenticator(page);
+  await page.getByLabel("Name for the key", { exact: true }).fill("Test key");
+  await page.getByRole("button", { name: "Add security key" }).click();
+  await stepUp(page);
+  await expect(section(page, "Security keys and passkeys").getByText("Test key", { exact: true })).toBeVisible({ timeout: 15_000 });
+  const { credentials } = await owner.cdp.send("WebAuthn.getCredentials", { authenticatorId: owner.authenticatorId });
+  // ---- add a device with the setup code (QR / PPS1-…): no typing of the Secret Key
+  await section(page, "Signed-in devices").getByRole("button", { name: "Add a device" }).click();
+  await stepUp(page);
+  const setupCode = (await page.getByTestId("setup-code").innerText()).trim();
+  expect(setupCode).toMatch(/^PPS1-/);
+  await audit(page, "settings-security-full");
+  const ctx5 = await browser.newContext();
+  const p5 = await newPage(ctx5);
+  const phone = await virtualAuthenticator(p5);
+  for (const c of credentials) await phone.cdp.send("WebAuthn.addCredential", { authenticatorId: phone.authenticatorId, credential: c });
+  await p5.goto("/");
+  await p5.getByRole("button", { name: "Use a setup code from another device" }).click();
+  await p5.getByLabel("Setup code", { exact: true }).fill(setupCode);
+  await p5.getByRole("button", { name: "Use code" }).click();
+  await expect(p5.getByLabel("Secret Key", { exact: true })).toHaveValue(secretKey);
+  await p5.getByLabel("Master password", { exact: true }).fill(PASSWORD);
+  await p5.getByRole("button", { name: "Sign in", exact: true }).click();
+  await waitVault(p5); // the virtual security key answered the second factor; no code was asked
+  await ctx5.close();
+
   // ---- Send: a one-view link opened by someone without an account
   await sidebar(page).getByRole("link", { name: "Secure send" }).click();
   await page.getByLabel("What do you want to share?", { exact: true }).fill("guest wifi: pao-de-queijo");
@@ -297,6 +350,13 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await expect(again.getByText("This link expired or was already used")).toBeVisible();
   await guestCtx.close();
   expect(guestCsp, "CSP violations on the public Send page").toEqual([]);
+
+  // ---- activity log shows events and verifies its hash chain
+  await sidebar(page).getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("link", { name: /^Activity/ }).click();
+  await expect(page.getByText(/^Log integrity verified \(\d+ events\)\.$/)).toBeVisible();
+  await expect(page.getByText("Security key added")).toBeVisible();
+  await audit(page, "settings-activity");
 
   // ---- health page
   await sidebar(page).getByRole("link", { name: "Password health" }).click();
@@ -320,6 +380,27 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "ocean");
   await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
+
+  // ---- change the master password; this device keeps working with the new one
+  await page.getByLabel("Master password", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await waitVault(page);
+  await sidebar(page).getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("link", { name: /^Security/ }).click();
+  const NEW_PASSWORD = "an even longer new master password";
+  const pwSection = section(page, "Change master password");
+  await pwSection.getByLabel("Current master password", { exact: true }).fill(PASSWORD);
+  await pwSection.getByLabel("New master password", { exact: true }).fill(NEW_PASSWORD);
+  await pwSection.getByLabel("Confirm the new master password", { exact: true }).fill(NEW_PASSWORD);
+  await pwSection.getByRole("button", { name: "Change master password" }).click();
+  await expect(page.getByText("Master password changed. Other devices were signed out.")).toBeVisible({ timeout: 60_000 });
+  await sidebar(page).getByRole("button", { name: "Lock" }).click();
+  await page.getByLabel("Master password", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await expect(page.getByText("Wrong master password.")).toBeVisible();
+  await page.getByLabel("Master password", { exact: true }).fill(NEW_PASSWORD);
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await waitVault(page);
 
   // ---- Recovery Kit: reset a "forgotten" master password from a new browser
   const ctx4 = await browser.newContext();

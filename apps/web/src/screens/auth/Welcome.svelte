@@ -1,6 +1,8 @@
 <script lang="ts">
   import brand from "virtual:brand";
-  import { login, recoverAccount, register } from "@paopass/core";
+  import { login, parseSetupCode, recoverAccount, register } from "@paopass/core";
+  import { authenticate } from "../../lib/webauthn.ts";
+  import QrScanner from "../../components/QrScanner.svelte";
   import Button from "@paopass/ui/components/Button.svelte";
   import Checkbox from "@paopass/ui/components/Checkbox.svelte";
   import Icon from "@paopass/ui/components/Icon.svelte";
@@ -11,7 +13,7 @@
   import { app, enterVault, plat } from "../../lib/app.svelte.ts";
   import { friendlyError } from "../../lib/errors.ts";
   import { t } from "../../lib/i18n.svelte.ts";
-  import { deviceName } from "../../lib/platform.ts";
+  import { canScanQr, deviceName } from "../../lib/platform.ts";
   import AuthLayout from "./AuthLayout.svelte";
 
   // Invite links: /#invite=<code>&email=<addr> (the fragment never reaches the server logs).
@@ -49,8 +51,10 @@
     codeReject?.(new DOMException("cancelled", "AbortError"));
   }
 
-  async function doLogin(ev: SubmitEvent) {
-    ev.preventDefault();
+  // Security key first (phishing-resistant); if the person cancels it, offer the code instead.
+  let keyFailed = $state(false);
+  async function doLogin(ev?: SubmitEvent) {
+    ev?.preventDefault();
     busy = true;
     error = "";
     try {
@@ -59,19 +63,52 @@
         password,
         secretKey,
         deviceName: deviceName(),
+        webauthn: keyFailed ? undefined : authenticate,
         twoFactorCode: async () => {
           if (needCode) error = t("That code didn't work. Try the newest code from your app.");
           return askCode();
         },
       });
       password = "";
+      keyFailed = false;
       enterVault(session);
     } catch (e) {
-      // Cancelling the code step simply goes back to the form.
-      if (!(e instanceof DOMException && e.name === "AbortError")) error = friendlyError(e);
+      if (e instanceof DOMException && e.name === "AbortError") {
+        // Cancelled the code step: back to the form.
+      } else if (
+        e instanceof Error &&
+        (e.name === "NotAllowedError" || e.name === "InvalidStateError" || /webauthn|authenticat/i.test(e.message))
+      ) {
+        keyFailed = true;
+        error = t("The security key step was cancelled. Sign in again to use a one-time code instead.");
+      } else error = friendlyError(e);
     } finally {
       busy = false;
       needCode = false;
+    }
+  }
+
+  // ---------------------------------------------------------------- setup code (another device shows it)
+  let setupOpen = $state(false);
+  let setupText = $state("");
+  let setupError = $state("");
+  let scanning = $state(false);
+  function applySetupCode(text: string) {
+    setupError = "";
+    try {
+      const c = parseSetupCode(text.trim());
+      if (c.origin !== location.origin) {
+        setupError = t("This code is for {origin}. Open that address to sign in.", { origin: c.origin });
+        return;
+      }
+      email = c.email;
+      secretKey = c.secretKey;
+      setupOpen = false;
+      scanning = false;
+      setupText = "";
+      queueMicrotask(() => document.getElementById("login-password")?.focus());
+    } catch {
+      setupError = t("That isn't a valid setup code. It starts with PPS1-.");
     }
   }
 
@@ -211,7 +248,7 @@
           <form class="stack" onsubmit={doLogin}>
             <h1 class="sr-only">{t("Sign in to {name}", { name: brand.name })}</h1>
             <TextField label={t("E-mail")} type="email" bind:value={email} autocomplete="username" required />
-            <SecretField label={t("Master password")} bind:value={password} autocomplete="current-password" required />
+            <SecretField id="login-password" label={t("Master password")} bind:value={password} autocomplete="current-password" required />
             <SecretField
               label={t("Secret Key")}
               bind:value={secretKey}
@@ -221,7 +258,36 @@
             />
             {#if error}<p class="error-text" role="alert">{error}</p>{/if}
             <Button variant="primary" type="submit" size="lg" full loading={busy}>{t("Sign in")}</Button>
-            <button type="button" class="linkish" onclick={() => setRecovering(true)}>{t("Forgot your master password?")}</button>
+            <div class="alt">
+              <button type="button" class="linkish" aria-expanded={setupOpen} onclick={() => (setupOpen = !setupOpen)}>
+                {t("Use a setup code from another device")}
+              </button>
+              <button type="button" class="linkish" onclick={() => setRecovering(true)}>{t("Forgot your master password?")}</button>
+            </div>
+            {#if setupOpen}
+              <div class="setup stack-sm">
+                <p class="small muted">{t("setup.explain")}</p>
+                {#if scanning}
+                  <QrScanner onresult={applySetupCode} oncancel={() => (scanning = false)} />
+                {:else}
+                  <TextField
+                    label={t("Setup code")}
+                    bind:value={setupText}
+                    mono
+                    autocomplete="off"
+                    spellcheck={false}
+                    placeholder="PPS1-…"
+                    error={setupError || undefined}
+                  />
+                  <div class="row">
+                    <Button size="sm" onclick={() => applySetupCode(setupText)} disabled={!setupText.trim()}>{t("Use code")}</Button>
+                    {#if canScanQr()}<Button size="sm" variant="ghost" icon="scan" onclick={() => (scanning = true)}>
+                        {t("Scan QR code")}
+                      </Button>{/if}
+                  </div>
+                {/if}
+              </div>
+            {/if}
           </form>
         {:else}
           <form class="stack" onsubmit={nextStep}>
@@ -313,6 +379,17 @@
     font-size: var(--fs-sm);
     padding: var(--sp-2);
     align-self: center;
+  }
+  .alt {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0 var(--sp-3);
+  }
+  .setup {
+    padding: var(--sp-4);
+    border-radius: var(--radius);
+    background: var(--surface-2);
   }
   .steps {
     list-style: none;

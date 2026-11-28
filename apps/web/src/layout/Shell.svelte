@@ -3,7 +3,7 @@
   import Icon from "@paopass/ui/components/Icon.svelte";
   import { app } from "../lib/app.svelte.ts";
   import { t } from "../lib/i18n.svelte.ts";
-  import { route } from "../lib/router.svelte.ts";
+  import { link, route } from "../lib/router.svelte.ts";
   import BottomNav from "./BottomNav.svelte";
   import Sidebar from "./Sidebar.svelte";
 
@@ -11,6 +11,10 @@
   let drawer = $state(false);
   let drawerEl = $state<HTMLDivElement>();
   let main: HTMLElement;
+  const needs2fa = $derived.by(() => {
+    void app.rev;
+    return app.session?.twofaRequired ?? false;
+  });
   const warnings = $derived.by(() => {
     void app.rev;
     return app.session?.warnings.length ?? 0;
@@ -63,6 +67,12 @@
     {#if app.offline}
       <div class="banner" role="status">
         <Icon name="globe" size={16} />{t("Offline — showing the copy saved on this device. Changes need a connection.")}
+      </div>
+    {/if}
+    {#if needs2fa}
+      <div class="banner warn" role="alert">
+        <Icon name="shield" size={16} />{t("Your administrator requires two-factor sign-in. Changes are blocked until you turn it on.")}
+        <a href="/settings/security" onclick={link}>{t("Turn it on")}</a>
       </div>
     {/if}
     {#if warnings}

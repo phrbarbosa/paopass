@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { withMasterPassword } from "../lib/reauth.ts";
   import type { DirectoryUser, ManifestMember } from "@paopass/core";
   import { confirmAction } from "@paopass/ui";
   import Avatar from "@paopass/ui/components/Avatar.svelte";
@@ -60,6 +61,26 @@
     await load();
     busy = false;
   }
+  async function deleteVault() {
+    const ok = await confirmAction({
+      title: t("Delete the vault “{name}”?", { name: vault?.name ?? "" }),
+      message: t("vault.deleteWarn"),
+      confirmLabel: t("Continue"),
+      danger: true,
+    });
+    if (!ok) return;
+    const done = await withMasterPassword(
+      {
+        title: t("Delete “{name}” forever", { name: vault?.name ?? "" }),
+        confirmLabel: t("Delete vault"),
+        danger: true,
+        ok: t("Vault deleted"),
+      },
+      (pw) => s.deleteVault(vaultId, pw).then(() => true),
+    );
+    if (done) void navigate("/items", { replace: true });
+  }
+
   async function remove(m: ManifestMember & { email: string }) {
     const ok = await confirmAction({
       title: t("Remove {email}?", { email: m.email }),
@@ -158,6 +179,11 @@
             </div>
           {/if}
         {/if}
+      </Section>
+    {/if}
+    {#if isOwner}
+      <Section title={t("Delete vault")} icon="trash" tone="danger" description={t("vault.deleteWarn")}>
+        <div><Button variant="danger-ghost" icon="trash" onclick={deleteVault}>{t("Delete this vault")}</Button></div>
       </Section>
     {/if}
   {/if}
