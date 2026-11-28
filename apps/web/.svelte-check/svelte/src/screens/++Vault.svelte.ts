@@ -68,7 +68,12 @@ function $$render() {
   }
 
   function newItem() {
-    const target = filter.kind === "vault" ? filter.id : (s.personalVaultId ?? vaults[0]?.id ?? "");
+    // Never fall back to an arbitrary vault: if the personal vault is unavailable, ask.
+    const target = filter.kind === "vault" ? filter.id : s.personalVaultId;
+    if (!target) {
+      toast(t("Choose a vault in the sidebar first."));
+      return;
+    }
     editing = { isNew: true, payload: blank("login"), vaultId: target };
     selectedId = null;
     view = "items";

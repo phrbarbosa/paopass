@@ -216,6 +216,7 @@ const pt: Record<string, string> = {
   "send.explain": "Compartilhe um texto (senha do Wi-Fi, código, documento) por um link que expira. A chave fica só no link; o servidor guarda apenas o conteúdo criptografado.",
   "Text": "Texto",
   "Attachments": "Anexos",
+  "Choose a vault in the sidebar first.": "Escolha um cofre na barra lateral primeiro.",
   "Attach file": "Anexar arquivo",
   "Download": "Baixar",
   "Expires in": "Expira em",

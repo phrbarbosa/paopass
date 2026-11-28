@@ -27,6 +27,8 @@ const AddMember = v.strictObject({
 const ChangeRole = v.strictObject({ role: Role, manifest: Manifest, manifestVersion: posInt });
 const Rotate = v.strictObject({
   removeUserId: v.optional(uuid),
+  /** Vault rev the client based this rotation on: any write since then aborts the rotation. */
+  expectedRev: posInt,
   keyVersion: posInt,
   meta: b64u(4000),
   members: v.pipe(v.array(v.strictObject({ userId: uuid, sealedKey: b64u(SEALED_KEY_MAX) })), v.minLength(1), v.maxLength(100)),
@@ -135,6 +137,9 @@ members.post("/:vid/rotate", async (c) => {
 
   const ts = now();
   const stmts: D1PreparedStatement[] = [
+    // Atomic precondition: if anything in the vault changed since the client's snapshot (an edit
+    // with a fresh item key, a new item), abort the whole batch instead of overwriting it.
+    db.prepare("INSERT INTO batch_guard (ok) SELECT 1 WHERE (SELECT rev FROM vaults WHERE id = ?) != ?").bind(vid, body.expectedRev),
     db
       .prepare(
         `UPDATE vaults SET key_version = ?, meta = ?, manifest = ?, manifest_version = ?, rev = rev + 1, updated_at = ?
@@ -167,8 +172,14 @@ members.post("/:vid/rotate", async (c) => {
   }
   // Old versions were wrapped under the retired key; a removed member may have kept it.
   stmts.push(db.prepare(`DELETE FROM item_history WHERE item_id IN (SELECT id FROM items WHERE vault_id = ?) AND ${mine}`).bind(vid, vid, body.meta));
-  const res = await db.batch(stmts);
-  if (res[0]!.meta.changes !== 1) throw new ApiError("conflict", "vault changed, sync and retry");
+  let res: D1Result[];
+  try {
+    res = await db.batch(stmts);
+  } catch (e) {
+    if (/CHECK constraint/i.test(String(e))) throw new ApiError("conflict", "vault changed during rotation, sync and retry");
+    throw e;
+  }
+  if (res[1]!.meta.changes !== 1) throw new ApiError("conflict", "vault changed, sync and retry");
   notifyVault(c, vid);
   if (body.removeUserId) notifyUsers(c, [body.removeUserId], "vault-removed");
   return c.body(null, 204);

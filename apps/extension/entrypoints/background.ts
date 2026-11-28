@@ -96,6 +96,12 @@ export default defineBackground({
       return session;
     }
 
+    function personalVault(s: Session): string {
+      const id = s.personalVaultId;
+      if (!id) throw new Error("Your personal vault failed verification. Open the web vault and check Settings → Activity.");
+      return id;
+    }
+
     function summary(id: string, p: ItemPayload, tabUrl?: string): ItemSummary {
       const sub =
         p.type === "login" ? (p.username ?? p.email ?? "") : p.type === "card" ? (p.number ? `•••• ${p.number.slice(-4)}` : "") : p.type === "alias" ? p.address : "";
@@ -209,7 +215,7 @@ export default defineBackground({
           } else {
             const host = new URL(ps.url).hostname.replace(/^www\./, "");
             const now = Date.now();
-            await s.createItem(s.personalVaultId!, { type: "login", title: host, username: ps.username || undefined, password: ps.password, urls: [{ url: new URL(ps.url).origin }], createdAt: now, updatedAt: now });
+            await s.createItem(personalVault(s), { type: "login", title: host, username: ps.username || undefined, password: ps.password, urls: [{ url: new URL(ps.url).origin }], createdAt: now, updatedAt: now });
           }
           pending.delete(m.tabId);
           await chrome.action.setBadgeText({ tabId: m.tabId, text: "" });
@@ -228,7 +234,7 @@ export default defineBackground({
         }
         case "createLogin": {
           const s = need();
-          return s.createItem(s.personalVaultId!, m.payload);
+          return s.createItem(personalVault(s), m.payload);
         }
       }
     }

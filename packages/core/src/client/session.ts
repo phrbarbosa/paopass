@@ -151,6 +151,8 @@ interface DeviceState {
   manifestSeen?: Record<string, number>;
   /** Trust-on-first-use pins of each vault's owner and kind: a later change makes the vault untrusted. */
   vaultPins?: Record<string, { ownerId: string; kind: "personal" | "shared" }>;
+  /** Highest vault key version accepted per vault: a server can't roll a vault back to a retired key. */
+  keySeen?: Record<string, number>;
 }
 
 const STATE_KEY = "paopass:state";
@@ -379,6 +381,8 @@ export async function login(
     bundle: res.account,
     local: await persistLocalUnlock(p.localKdf ?? defaultLocalKdf, pw, ak, res.userId),
     vaultIds: sameUser ? existing!.vaultIds : [],
+    // Trust-on-first-use state survives re-logins of the same user (a server can force a re-login).
+    ...(sameUser ? { pins: existing!.pins, vaultPins: existing!.vaultPins, manifestSeen: existing!.manifestSeen, keySeen: existing!.keySeen } : {}),
   };
   ak.fill(0);
   if (existing && !sameUser) await wipeDevice(p.kv, existing);
@@ -433,8 +437,10 @@ export async function recoverAccount(
   });
   const account = await unlockAccount(kek, res.userId, res.account);
   const existing = await p.kv.get<DeviceState>(STATE_KEY);
+  const keep = existing?.userId === res.userId ? { pins: existing.pins, vaultPins: existing.vaultPins, manifestSeen: existing.manifestSeen, keySeen: existing.keySeen } : {};
   if (existing) await wipeDevice(p.kv, existing);
   const state: DeviceState = {
+    ...keep,
     v: 1,
     baseUrl: p.baseUrl,
     userId: res.userId,
@@ -628,7 +634,7 @@ export class Session {
         role: c.role,
         itemCount: [...this.index.values()].filter((i) => i.vaultId === c.id && !i.trashed).length,
         ownerId: c.ownerId,
-        memberCount: parseManifest(c.manifest)?.m.members.length ?? 1,
+        memberCount: this.untrusted.has(c.id) ? 0 : (parseManifest(c.manifest)?.m.members.length ?? 1),
       }))
       .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "personal" ? -1 : 1));
   }
@@ -903,7 +909,10 @@ export class Session {
       return null;
     };
     if (pin && (pin.ownerId !== c.ownerId || pin.kind !== c.kind)) return fail("owner_changed");
-    if (c.kind === "personal" && (c.id !== this.account.personalVaultId || c.ownerId !== this.userId)) return fail("vault_key_invalid");
+    // The personal vault is identified by the id inside the AK-encrypted bundle, both ways.
+    const isMyPersonalId = c.id === this.account.personalVaultId;
+    if ((c.kind === "personal") !== isMyPersonalId || (isMyPersonalId && c.ownerId !== this.userId)) return fail("vault_key_invalid");
+    if (c.keyVersion < (this.st.keySeen?.[c.id] ?? 0)) return fail("vault_key_invalid");
     const cached = this.vaultKeys.get(c.id);
     if (cached && cached.keyVersion === c.keyVersion) return cached;
     let vk: VaultKey;
@@ -922,8 +931,10 @@ export class Session {
       const sm = await this.manifestValid(c);
       if (!sm || sm.m.keyCommit !== (await vaultKeyCommitment(vk))) return fail("manifest_invalid");
     }
-    if (!pin) {
+    this.st.keySeen ??= {};
+    if (!pin || (this.st.keySeen[c.id] ?? 0) < c.keyVersion) {
       this.st.vaultPins[c.id] = { ownerId: c.ownerId, kind: c.kind };
+      this.st.keySeen[c.id] = c.keyVersion;
       await this.p.kv.set(STATE_KEY, this.st);
     }
     return vk;
@@ -933,7 +944,8 @@ export class Session {
   async members(vaultId: string): Promise<(ManifestMember & { email: string })[]> {
     const c = this.vaultCaches.get(vaultId);
     if (!c) throw new Error("unknown vault");
-    const sm = parseManifest(c.manifest);
+    const sm = c.kind === "shared" ? await this.manifestValid(c) : null;
+    if (c.kind === "shared" && !sm) throw new Error("this vault's membership record failed verification");
     const dir = await this.directory();
     const list = sm?.m.members ?? [{ userId: this.userId, role: "owner" as const, fingerprint: publicKeyFingerprint(this.userId, this.account.publicKeys) }];
     return list.map((m) => ({ ...m, email: dir.find((d) => d.id === m.userId)?.email ?? "?" }));
@@ -1033,6 +1045,7 @@ export class Session {
     const next = nextManifest(cur, remaining, { keyVersion: newVk.keyVersion, keyCommit: await vaultKeyCommitment(newVk) });
     await this.api.request("POST", `/vaults/${vaultId}/rotate`, {
       ...(removeUserId ? { removeUserId } : {}),
+      expectedRev: c.cursor,
       keyVersion: newVk.keyVersion,
       meta: await encryptMeta(newVk, { name }),
       members,
@@ -1192,6 +1205,10 @@ export class Session {
       sealedKey: await selfWrapVaultKey(this.account, vk),
       manifest: JSON.stringify(signManifest(m1, this.account.signSk)),
     });
+    // Pin it now, so the next sync can't present it as someone else's vault.
+    this.st.vaultPins = { ...(this.st.vaultPins ?? {}), [id]: { ownerId: this.userId, kind: "shared" } };
+    this.st.keySeen = { ...(this.st.keySeen ?? {}), [id]: vk.keyVersion };
+    await this.p.kv.set(STATE_KEY, this.st);
     await this.sync();
     return id;
   }
@@ -1353,7 +1370,9 @@ export class Session {
   async createAlias(o: { mode: "random" | "custom"; prefix?: string; note?: string; vaultId?: string }): Promise<{ address: string; itemId: string }> {
     const a = await this.api.request<{ address: string }>("POST", "/aliases", { mode: o.mode, ...(o.prefix ? { prefix: o.prefix } : {}) });
     const now = Date.now();
-    const itemId = await this.createItem(o.vaultId ?? this.personalVaultId!, { type: "alias", title: o.prefix || a.address.split("@")[0]!, address: a.address, note: o.note, createdAt: now, updatedAt: now });
+    const target = o.vaultId ?? this.personalVaultId;
+    if (!target) throw new Error("personal vault unavailable (failed verification)");
+    const itemId = await this.createItem(target, { type: "alias", title: o.prefix || a.address.split("@")[0]!, address: a.address, note: o.note, createdAt: now, updatedAt: now });
     return { address: a.address, itemId };
   }
 
@@ -1382,9 +1401,13 @@ export class Session {
       if (!v.items.length) continue;
       // In "separate" mode, a source vault whose name matches one of ours (e.g. Proton's
       // "Personal") goes into that vault instead of creating a duplicate.
-      const sameName = this.vaults().find((x) => x.role !== "read" && x.name.trim().toLowerCase() === v.name.trim().toLowerCase());
+      const sameName = this.vaults().find(
+        (x) => x.ownerId === this.userId && !this.untrusted.has(x.id) && x.name.trim().toLowerCase() === v.name.trim().toLowerCase(),
+      );
       const vaultId =
-        opts.mode === "merge" ? (opts.targetVaultId ?? this.personalVaultId!) : (sameName?.id ?? (await this.createVault(v.name)));
+        opts.mode === "merge"
+          ? (opts.targetVaultId ?? this.personalVaultId ?? (() => { throw new Error("personal vault unavailable (failed verification)"); })())
+          : (sameName?.id ?? (await this.createVault(v.name)));
       const clean = v.items.map((i) => ({ ...i, tags: i.tags?.filter((t) => t !== TRASHED_TAG) }));
       const ids = await this.createItems(vaultId, clean, (n) => opts.onProgress?.(done + n, total));
       done += v.items.length;

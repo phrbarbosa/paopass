@@ -99,14 +99,20 @@ Unknown, disabled or suspended aliases are rejected at SMTP time; nothing is sto
   vault-key substitution by a malicious server (critical), owner signing unverified manifests
   (high), recovery-kit takeover from a stolen logged-in device and item-key reuse after member
   removal (medium), plus proof/body binding, batch races and a 2FA skip via public device keys
-  (low). Each fix has a regression test. This is not a substitute for an external audit.
+  (low). A second independent pass verified the fixes and found remaining gaps (personal vault
+  relabeled as shared, owner key rollback, trust pins reset on re-login, new vaults unpinned,
+  unsafe fallbacks, and a rotation race that could clobber a concurrent edit); all fixed with
+  regression tests. This is not a substitute for an external audit.
 
 ## Known limitations
 
-- First login on a brand-new device trusts the server's claim of who owns each *shared* vault
-  (trust on first use). A server could present one of your shared vaults as owned by an
-  account it controls; your existing items there would then fail to decrypt (visible), and only
-  new items written to it would be exposed. Your personal vault is not affected.
+- Trust on first use: on a *brand-new* device (no local state), the client learns each shared
+  vault's owner, the other users' signing keys, and the latest manifest/key versions from the
+  server. A malicious server could, at that moment only, present one of your shared vaults as
+  owned by an account it controls, or an older (but genuinely signed) state of a vault. Your
+  existing items there would fail to decrypt (visible warnings). Your personal vault is not
+  affected (its id is inside your encrypted account bundle), and once seen, owners, keys and
+  versions are pinned on that device across re-logins.
 
 - No external audit yet.
 - JavaScript cannot guarantee secret erasure from memory.

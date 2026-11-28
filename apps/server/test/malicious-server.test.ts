@@ -102,4 +102,77 @@ describe("malicious server vs vault keys", () => {
     const v4 = await owner.createVault("Shared D");
     await expect(owner.shareVault(v4, m.userId, "read", await fp().then(() => "11111 11111 11111 11111 11111 11111 11111 11111"))).rejects.toThrow(/safety number/);
   });
+
+  it("closes the gaps found in verification: personal relabel, key rollback, re-login pins, rotation race", async () => {
+    const kvA = new MemoryKV();
+    const pA = { ...platform(), kv: kvA };
+    const inv = await victim!.api.request<{ code: string }>("POST", "/admin/invites", { email: "alice2@example.com", role: "admin" });
+    const reg = await register(pA, { email: "alice2@example.com", password: "alice2 password", invite: inv.code, deviceName: "a" });
+    let a = reg.session;
+    const inv2 = await a.api.request<{ code: string }>("POST", "/admin/invites", { email: "bob2@example.com", role: "member" });
+    const { session: b } = await register(platform(), { email: "bob2@example.com", password: "bob2 password", invite: inv2.code, deviceName: "b" });
+
+    // (1) the real personal vault relabeled as a "shared" vault owned by bob with a bob-signed manifest
+    const pv = a.personalVaultId!;
+    const fake = await createVaultKey(pv, 1);
+    const { vaultKeyCommitment, publicKeyFingerprint } = await import("@paopass/core");
+    const bobSignSk = (b as unknown as { account: { signSk: Uint8Array } }).account.signSk;
+    const m = { vaultId: pv, version: 1, ownerId: b.userId, prevHash: "", keyVersion: 1, keyCommit: await vaultKeyCommitment(fake), members: [{ userId: b.userId, role: "owner" as const, fingerprint: "x" }, { userId: a.userId, role: "write" as const, fingerprint: publicKeyFingerprint(a.userId, a.publicKeys) }] };
+    const snapshot = await DB().prepare("SELECT owner_id, kind, manifest, manifest_version FROM vaults WHERE id = ?").bind(pv).first();
+    const snapMember = await DB().prepare("SELECT sealed_key FROM vault_members WHERE vault_id = ?").bind(pv).first<{ sealed_key: string }>();
+    await DB().batch([
+      DB().prepare("UPDATE vaults SET owner_id = ?, kind = 'shared', manifest = ?, manifest_version = 1, rev = rev + 1 WHERE id = ?").bind(b.userId, JSON.stringify(signManifest(m, bobSignSk)), pv),
+      DB().prepare("UPDATE vault_members SET sealed_key = ? WHERE vault_id = ? AND user_id = ?").bind(await sealVaultKey(fake, a.userId, a.publicKeys.encPk), pv, a.userId),
+    ]);
+    const fresh = (await login(platform(), { email: "alice2@example.com", password: "alice2 password", secretKey: reg.secretKey, deviceName: "fresh" })).session;
+    expect(fresh.personalVaultId).toBeUndefined();
+    expect(fresh.warnings.some((w) => w.vaultId === pv)).toBe(true);
+    await DB().batch([
+      DB().prepare("UPDATE vaults SET owner_id = ?, kind = ?, manifest = ?, manifest_version = ?, rev = rev + 1 WHERE id = ?").bind(snapshot!.owner_id, snapshot!.kind, snapshot!.manifest, snapshot!.manifest_version, pv),
+      DB().prepare("UPDATE vault_members SET sealed_key = ? WHERE vault_id = ? AND user_id = ?").bind(snapMember!.sealed_key, pv, a.userId),
+    ]);
+
+    // (2) owner key rollback after a rotation is refused
+    const v = await a.createVault("Rollback target");
+    const fp = (await a.directory(true)).find((u) => u.id === b.userId)!.fingerprint;
+    await a.shareVault(v, b.userId, "write", fp);
+    const old = await DB().prepare("SELECT sealed_key FROM vault_members WHERE vault_id = ? AND user_id = ?").bind(v, a.userId).first<{ sealed_key: string }>();
+    await a.rotateVaultKey(v);
+    await DB().batch([
+      DB().prepare("UPDATE vault_members SET sealed_key = ?, key_version = 1 WHERE vault_id = ? AND user_id = ?").bind(old!.sealed_key, v, a.userId),
+      DB().prepare("UPDATE vaults SET key_version = 1, rev = rev + 1 WHERE id = ?").bind(v),
+    ]);
+    await a.sync();
+    await expect(a.createItem(v, { type: "note", title: "under old key?", createdAt: 0, updatedAt: 0 })).rejects.toThrow(/verification|unknown vault/);
+
+    // (3) pins survive a forced re-login of the same user on the same device
+    a = (await login(pA, { email: "alice2@example.com", password: "alice2 password", secretKey: reg.secretKey, deviceName: "a" })).session;
+    expect(a.warnings.some((w) => w.vaultId === v)).toBe(true); // still refuses the rolled-back key
+
+    // (4) a member's edit landing during the owner's rotation aborts the rotation instead of being clobbered
+    const v2 = await a.createVault("Race target");
+    await a.shareVault(v2, b.userId, "write", fp);
+    const itemId = await a.createItem(v2, { type: "note", title: "v1", createdAt: 0, updatedAt: 0 });
+    await b.sync();
+    const worker = (exports as unknown as { default: Fetcher }).default;
+    let raced = false;
+    const racing: Platform = {
+      ...platform(),
+      kv: pA.kv,
+      fetch: (async (i: RequestInfo | URL, init?: RequestInit) => {
+        if (!raced && String(i).endsWith(`/vaults/${v2}/rotate`)) {
+          raced = true;
+          await b.updateItem(itemId, { ...b.item(itemId)!.payload, title: "edited by bob mid-rotation" });
+        }
+        return worker.fetch(i as string, init);
+      }) as typeof fetch,
+    };
+    const a2 = (await login(racing, { email: "alice2@example.com", password: "alice2 password", secretKey: reg.secretKey, deviceName: "a" })).session;
+    await expect(a2.rotateVaultKey(v2)).rejects.toMatchObject({ status: 409 });
+    await a2.sync();
+    expect(a2.item(itemId)!.payload.title).toBe("edited by bob mid-rotation");
+    await a2.rotateVaultKey(v2); // and a clean retry succeeds
+    await b.sync();
+    expect(b.item(itemId)!.payload.title).toBe("edited by bob mid-rotation");
+  });
 });
