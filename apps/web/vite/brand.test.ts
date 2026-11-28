@@ -58,3 +58,11 @@ describe("brand.json validation", () => {
     ["not an object", ["x"]],
   ])("rejects %s", (_n, raw) => expect(() => parseBrand(raw)).toThrow(/\[brand\]/));
 });
+
+describe("SVG allowlist: encoded payloads", () => {
+  it("rejects numeric character references (they can hide url( or javascript:)", () => {
+    const hidden = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="&#117;rl(https://evil.example/#g)"/></svg>';
+    expect(() => assertSafeSvg(hidden, "x.svg")).toThrow(/\[brand\]/);
+    expect(() => assertSafeSvg('<svg xmlns="http://www.w3.org/2000/svg"><title>A &amp; B</title></svg>', "ok.svg")).not.toThrow();
+  });
+});

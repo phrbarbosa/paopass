@@ -75,8 +75,13 @@ export function match(pattern: string, path = route.path): Record<string, string
   if (a.length !== b.length) return null;
   const params: Record<string, string> = {};
   for (let i = 0; i < a.length; i++) {
-    if (a[i]!.startsWith(":")) params[a[i]!.slice(1)] = decodeURIComponent(b[i]!);
-    else if (a[i] !== b[i]) return null;
+    if (a[i]!.startsWith(":")) {
+      try {
+        params[a[i]!.slice(1)] = decodeURIComponent(b[i]!);
+      } catch {
+        return null; // malformed escape in a crafted link: treat as "no match" (404 page)
+      }
+    } else if (a[i] !== b[i]) return null;
   }
   return params;
 }

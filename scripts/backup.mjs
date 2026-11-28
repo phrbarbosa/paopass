@@ -63,6 +63,12 @@ if ((await askHidden("Repeat it: ")) !== pw) throw new Error("passphrases don't 
 mkdirSync(join(root, "backups"), { recursive: true });
 const stamp = new Date().toISOString().slice(0, 10);
 const tmp = join(root, "backups", `.export-${randomBytes(6).toString("hex")}.sql`);
+process.umask(0o077); // the temporary plaintext export (and anything wrangler writes) is owner-only
+for (const sig of ["SIGINT", "SIGTERM"])
+  process.on(sig, () => {
+    rmSync(tmp, { force: true });
+    process.exit(130);
+  });
 try {
   execFileSync("npx", ["wrangler", "d1", "export", db, "--remote", "--output", tmp, "-c", cfg], { cwd: server, stdio: "inherit" });
   const salt = randomBytes(16);

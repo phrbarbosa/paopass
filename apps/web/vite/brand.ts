@@ -149,8 +149,8 @@ const SVG_ATTR =
 export function assertSafeSvg(svg: string, file: string): string {
   if (svg.length > 64 * 1024) fail(`${file}: larger than 64 KiB`);
   const body = svg.replace(/^\uFEFF?\s*<\?xml[^?]*\?>\s*/, "");
-  if (/<!|<\?|&(?!(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);)/i.test(body))
-    fail(`${file}: DOCTYPE, entities, comments or processing instructions are not allowed`);
+  if (/<!|<\?|&(?!(amp|lt|gt|quot|apos);)/i.test(body))
+    fail(`${file}: DOCTYPE, character references, comments or processing instructions are not allowed`);
   if (/javascript:|data:|url\(\s*['"]?(?!#)/i.test(body)) fail(`${file}: external or script URLs are not allowed`);
   const tags = [...body.matchAll(/<\/?\s*([a-zA-Z][\w:.-]*)([^>]*)>/g)];
   if (!tags.length || tags[0]![1]!.toLowerCase() !== "svg") fail(`${file}: must start with <svg>`);
