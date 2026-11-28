@@ -60,7 +60,16 @@ export async function verifySecondFactor(env: AppEnv, userId: string, raw: strin
   if (!row) return null;
   const code = raw.replace(/\s/g, "");
   if (/^\d{6}$/.test(code)) {
-    const opened = await openAtRest(env, "totp", row.totp_secret);
+    let opened: { data: Uint8Array; stale: boolean };
+    try {
+      opened = await openAtRest(env, "totp", row.totp_secret);
+    } catch {
+      // Sealed under a TOKEN_KEY that is no longer configured (TOKEN_KEY_PREVIOUS removed too early).
+      throw new ApiError(
+        "twofa_reseal_needed",
+        "this server can no longer check authenticator-app codes for this account: use a recovery code or a security key, then turn two-factor off and set it up again",
+      );
+    }
     const step = await totpMatches(new TextDecoder().decode(opened.data), code, row.last_step);
     if (step === null) return null;
     const box = opened.stale ? await sealAtRest(env, "totp", opened.data) : row.totp_secret;

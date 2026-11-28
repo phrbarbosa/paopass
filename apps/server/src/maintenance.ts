@@ -1,4 +1,5 @@
 import type { AppEnv } from "./env.ts";
+import { openAtRest, sealAtRest } from "./lib/tokens.ts";
 import { filesBucket } from "./routes/attachments.ts";
 
 const DAY = 24 * 3600 * 1000;
@@ -7,6 +8,7 @@ export const DELETED_VAULT_DAYS = 30;
 export const TOMBSTONE_DAYS = 90;
 const R2_BATCH = 500;
 const R2_ORPHAN_GRACE_MS = 3600_000;
+const TOTP_RESEAL_BATCH = 200;
 
 type Step = (env: AppEnv, t: number) => Promise<void>;
 
@@ -20,6 +22,12 @@ export async function runMaintenance(env: AppEnv): Promise<void> {
     ["tombstones", purgeTombstones],
     ["r2 deletion queue", drainR2Deletions],
     ["r2 reconciliation", (e) => reconcileR2(e)],
+    [
+      "totp re-seal",
+      async (e) => {
+        await resealTotpSeeds(e);
+      },
+    ],
   ];
   for (const [name, step] of steps) {
     try {
@@ -148,4 +156,55 @@ export async function reconcileR2(env: AppEnv, graceMs = R2_ORPHAN_GRACE_MS): Pr
         .bind(page.cursor)
         .run()
     : db.prepare("DELETE FROM maintenance_state WHERE k = 'r2_cursor'").run());
+}
+
+/**
+ * During a TOKEN_KEY rotation, re-seals TOTP seeds still sealed under TOKEN_KEY_PREVIOUS (a seed
+ * is otherwise re-sealed only when its owner next uses a code), walking the table a bounded page
+ * per run with a cursor in D1: reads, plus one write per stale seed and one for the cursor. Only
+ * runs while TOKEN_KEY_PREVIOUS is set; it can go once a pass that started after the rotation has
+ * logged "pass complete" (docs/security/key-management.md).
+ */
+export async function resealTotpSeeds(
+  env: AppEnv,
+  batch = TOTP_RESEAL_BATCH,
+): Promise<{ resealed: number; unreadable: number; done: boolean }> {
+  const out = { resealed: 0, unreadable: 0, done: false };
+  if (!env.TOKEN_KEY_PREVIOUS?.trim()) return out;
+  const db = env.DB;
+  const cursor = (await db.prepare("SELECT v FROM maintenance_state WHERE k = 'totp_reseal_cursor'").first<string>("v")) ?? "";
+  const { results } = await db
+    .prepare("SELECT user_id, totp_secret FROM twofa WHERE user_id > ? ORDER BY user_id LIMIT ?")
+    .bind(cursor, batch)
+    .all<{ user_id: string; totp_secret: string }>();
+  const updates: D1PreparedStatement[] = [];
+  for (const r of results) {
+    try {
+      const opened = await openAtRest(env, "totp", r.totp_secret);
+      if (!opened.stale) continue;
+      const box = await sealAtRest(env, "totp", opened.data);
+      updates.push(
+        db.prepare("UPDATE twofa SET totp_secret = ? WHERE user_id = ? AND totp_secret = ?").bind(box, r.user_id, r.totp_secret),
+      );
+    } catch {
+      out.unreadable++;
+    }
+  }
+  out.resealed = updates.length;
+  out.done = results.length < batch;
+  const last = results[results.length - 1]?.user_id;
+  updates.push(
+    out.done || !last
+      ? db.prepare("DELETE FROM maintenance_state WHERE k = 'totp_reseal_cursor'")
+      : db
+          .prepare("INSERT INTO maintenance_state (k, v) VALUES ('totp_reseal_cursor', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v")
+          .bind(last),
+  );
+  await db.batch(updates);
+  if (out.resealed || out.unreadable || out.done) {
+    console.warn(
+      `totp re-seal: ${out.resealed} re-sealed, ${out.unreadable} unreadable with either key${out.done ? "; pass complete" : ""}`,
+    );
+  }
+  return out;
 }

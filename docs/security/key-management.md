@@ -84,7 +84,8 @@ Secret changes deploy a new Worker version immediately. The previous key is acce
 verifying and decrypting, never for issuing (test "accepts tokens, tickets and sealed secrets made
 with TOKEN_KEY_PREVIOUS, for reading only").
 
-**Caveat on TOTP seeds.** Seeds are re-sealed only when used. Deleting `TOKEN_KEY_PREVIOUS` while
+**Caveat on TOTP seeds** (superseded by [TOTP seeds during a rotation](#totp-seeds-during-a-rotation)
+below). Seeds are re-sealed only when used. Deleting `TOKEN_KEY_PREVIOUS` while
 some seeds are still sealed under it makes `verifySecondFactor` throw and those users get a 500 on
 TOTP login from a new device (`apps/server/src/routes/twofa.ts`); recovery codes still work
 (they are hashes). There is no bulk re-seal tool. Either keep `TOKEN_KEY_PREVIOUS` until every TOTP
@@ -109,6 +110,26 @@ and ask TOTP users to re-enrol even if you kept the seeds: the old seeds were re
 Only present during a rotation. Verification and decryption only. Not checked by the
 configuration guard: a malformed or short value makes token handling throw (500 on authenticated
 requests) instead of a clear `misconfigured` error. Delete it when the rotation is complete.
+
+### TOTP seeds during a rotation
+
+**Rule: keep `TOKEN_KEY_PREVIOUS` until no TOTP seed remains sealed under it.**
+
+- While `TOKEN_KEY_PREVIOUS` is set, the daily cron re-seals TOTP seeds still sealed under it, up to
+  200 per run, walking the `twofa` table with a cursor in `maintenance_state`
+  (`resealTotpSeeds` in `apps/server/src/maintenance.ts`; one D1 write per stale seed). A seed is
+  also re-sealed whenever its owner passes a TOTP check.
+- Each run logs `totp re-seal: N re-sealed, M unreadable with either key`, and `; pass complete`
+  when it reached the end of the table. Once a pass that **started after** you set the new
+  `TOKEN_KEY` has logged `pass complete` (for a family instance, normally the first cron run after
+  the rotation: `npx wrangler tail` or the Workers logs), every seed is under the new key and
+  `TOKEN_KEY_PREVIOUS` can be deleted. `M unreadable` > 0 means some seeds were sealed under a key
+  that is already gone; those users are in the state below.
+- If `TOKEN_KEY_PREVIOUS` was removed too early, a TOTP code for an affected account gets
+  `409 twofa_reseal_needed` (no longer a 500). The user signs in with a recovery code or a security
+  key, then turns two-factor off with a recovery code (`POST /account/2fa/disable` accepts one in
+  this state) and enrols again. Test: "a seed no key opens: 409 twofa_reseal_needed for codes,
+  recovery codes still sign in and disable, then re-enrol".
 
 ### BOOTSTRAP_TOKEN
 
