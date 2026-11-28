@@ -4,6 +4,7 @@ import type { HonoEnv } from "../env.ts";
 import { requireAdmin } from "../lib/auth.ts";
 import { auditStmt, writeAudit } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
+import { LIMITS, enforce } from "../lib/ratelimit.ts";
 import { email, json, sha256Id, uuid } from "../lib/schema.ts";
 import { now, randomToken, sha256b64u } from "../lib/util.ts";
 
@@ -17,6 +18,7 @@ admin.use(requireAdmin);
 admin.post("/invites", async (c) => {
   const { userId, role } = c.get("auth");
   const body = await json(c.req.raw, CreateInvite);
+  await enforce(c.env, "invite:create", userId, LIMITS.inviteCreate, { req: c.req.raw, userId });
   if (body.role === "admin" && role !== "owner") throw new ApiError("forbidden", "only the owner can invite admins");
   const exists = await c.env.DB.prepare("SELECT 1 AS x FROM users WHERE email = ?").bind(body.email).first();
   if (exists) throw new ApiError("conflict", "e-mail already registered");

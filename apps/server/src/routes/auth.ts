@@ -7,24 +7,13 @@ import { AuditLog, auditStmt, writeAudit } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { identifiers, opaqueServer } from "../lib/opaque.ts";
 import { requestBodyHash, verifyProof } from "../lib/proof.ts";
-import { LIMITS, enforce, resetLimit } from "../lib/ratelimit.ts";
+import { LIMITS, enforce, enforceBackoff, ipKey, resetLimit } from "../lib/ratelimit.ts";
 import { SEALED_KEY_MAX, b64u, deviceName, email, json, p256Jwk, publicKeys, uuid } from "../lib/schema.ts";
 import { newSession } from "../lib/sessions.ts";
 import { sendAlert } from "../lib/mail.ts";
 import { hasTwoFactor, verifySecondFactor } from "./twofa.ts";
 import { ACCESS_TTL_S, REFRESH_TTL_MS, issueAccessToken, keys, openTicket, sealTicket } from "../lib/tokens.ts";
-import {
-  clientIp,
-  fromB64u,
-  hmac,
-  hmacKey,
-  jwkThumbprint,
-  now,
-  randomToken,
-  sha256b64u,
-  timingSafeEqual,
-  uuidFromBytes,
-} from "../lib/util.ts";
+import { fromB64u, hmac, hmacKey, jwkThumbprint, now, randomToken, sha256b64u, timingSafeEqual, uuidFromBytes } from "../lib/util.ts";
 
 type Role = "owner" | "admin" | "member";
 
@@ -98,7 +87,7 @@ export const auth = new Hono<HonoEnv>();
 
 auth.post("/register/start", async (c) => {
   const body = await json(c.req.raw, RegisterStart);
-  await enforce(c.env, `register:ip:${clientIp(c.req.raw)}`, LIMITS.registerIp);
+  await enforce(c.env, "register:ip", ipKey(c.req.raw), LIMITS.registerIp, { req: c.req.raw, userId: null });
 
   let role: Role;
   let inviteHash: string | null = null;
@@ -135,6 +124,7 @@ auth.post("/register/start", async (c) => {
 });
 
 auth.post("/register/finish", async (c) => {
+  await enforce(c.env, "register-finish:ip", ipKey(c.req.raw), LIMITS.registerIp, { req: c.req.raw, userId: null });
   const body = await json(c.req.raw, RegisterFinish);
   const t = await openTicket<RegisterTicket>(c.env, "register", body.ticket);
   if (!verifyPublicKeys(t.uid, body.account.publicKeys)) throw new ApiError("bad_request", "public keys are not self-signed");
@@ -224,8 +214,11 @@ auth.post("/register/finish", async (c) => {
 
 auth.post("/login/start", async (c) => {
   const body = await json(c.req.raw, LoginStart);
-  await enforce(c.env, `login:ip:${clientIp(c.req.raw)}`, LIMITS.loginIp);
-  await enforce(c.env, `login:acct:${body.email}`, LIMITS.loginAccount);
+  const ip = ipKey(c.req.raw);
+  const audit = { req: c.req.raw, userId: null };
+  await enforce(c.env, "login:ip", ip, LIMITS.loginIp, audit);
+  await enforce(c.env, "login:email", body.email, LIMITS.loginEmail, audit);
+  await enforceBackoff(c.env, "login:backoff", ip && `${body.email}|${ip}`, audit);
 
   const user = await c.env.DB.prepare("SELECT id, opaque_record FROM users WHERE email = ? AND disabled_at IS NULL")
     .bind(body.email)
@@ -322,7 +315,7 @@ const LoginTwoFactor = v.strictObject({ ticket: b64u(2000), code: v.pipe(v.strin
 auth.post("/login/2fa", async (c) => {
   const body = await json(c.req.raw, LoginTwoFactor);
   const t = await openTicket<TwoFactorTicket>(c.env, "login-2fa", body.ticket);
-  await enforce(c.env, `2fa:acct:${t.uid}`, LIMITS.loginAccount);
+  await enforce(c.env, "login:2fa", t.uid, LIMITS.secondFactor, { req: c.req.raw, userId: t.uid });
   if (!(await verifySecondFactor(c.env, t.uid, body.code))) {
     await writeAudit(c.env, c.req.raw, { userId: t.uid, event: "login.2fa_failure" });
     throw new ApiError("unauthorized", "invalid code");
@@ -376,7 +369,8 @@ async function completeLogin(
   const { stmt, issued } = await newSession(c.env, { userId: user.id, deviceId, role: user.role, jwk: device.jwk });
   stmts.push(stmt, await log.stmt({ userId: user.id, event: "login.success", deviceId }));
   await db.batch(stmts);
-  await resetLimit(c.env, `login:acct:${user.email}`);
+  const ip = ipKey(c.req.raw);
+  await resetLimit(c.env, "login:backoff", ip && `${user.email}|${ip}`);
   if (!existingId) {
     const cf = (c.req.raw as Request & { cf?: { country?: string; city?: string } }).cf;
     const where = [cf?.city, cf?.country].filter(Boolean).join(", ") || "unknown location";
@@ -408,7 +402,7 @@ async function completeLogin(
 auth.post("/refresh", async (c) => {
   const bodyHash = await requestBodyHash(c.req.raw);
   const body = await json(c.req.raw, Refresh);
-  await enforce(c.env, `refresh:ip:${clientIp(c.req.raw)}`, LIMITS.refresh);
+  await enforce(c.env, "refresh:ip", ipKey(c.req.raw), LIMITS.refresh);
   const db = c.env.DB;
   const hash = await sha256b64u(body.refreshToken);
   const row = await db

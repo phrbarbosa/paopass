@@ -3,6 +3,7 @@ import * as v from "valibot";
 import { EFF_LARGE, randomInt } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
 import { ApiError } from "../lib/errors.ts";
+import { LIMITS, enforce } from "../lib/ratelimit.ts";
 import { aliasAddress, json } from "../lib/schema.ts";
 import { now } from "../lib/util.ts";
 
@@ -49,6 +50,7 @@ aliases.post("/", async (c) => {
   const domain = aliasDomain(c.env);
   if (!domain) throw new ApiError("forbidden", "aliases are not enabled on this server");
   const body = await json(c.req.raw, CreateAlias);
+  await enforce(c.env, "alias:create", userId, LIMITS.aliasCreate, { req: c.req.raw, userId });
   const max = Number(c.env.ALIAS_MAX_PER_USER ?? 500);
   const db = c.env.DB;
   const n = await db.prepare("SELECT COUNT(*) AS n FROM aliases WHERE user_id = ?").bind(userId).first<number>("n");

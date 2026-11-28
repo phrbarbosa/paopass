@@ -3,9 +3,9 @@ import * as v from "valibot";
 import { equalBytes } from "@paopass/core";
 import type { HonoEnv } from "../env.ts";
 import { ApiError } from "../lib/errors.ts";
-import { enforce } from "../lib/ratelimit.ts";
+import { LIMITS, enforce, enforceFailures, ipKey } from "../lib/ratelimit.ts";
 import { b64u, json, sendId } from "../lib/schema.ts";
-import { clientIp, fromB64u, now, sha256b64u, utf8 } from "../lib/util.ts";
+import { fromB64u, now, sha256b64u, utf8 } from "../lib/util.ts";
 
 const Create = v.strictObject({
   /** 16 random bytes chosen by the client (bound into the AEAD associated data). */
@@ -24,6 +24,7 @@ export const sends = new Hono<HonoEnv>();
 sends.post("/", async (c) => {
   const { userId } = c.get("auth");
   const body = await json(c.req.raw, Create);
+  await enforce(c.env, "send:create", userId, LIMITS.sendCreate, { req: c.req.raw, userId });
   const n = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM sends WHERE user_id = ? AND expires_at > ?")
     .bind(userId, now())
     .first<number>("n");
@@ -63,7 +64,7 @@ export const publicSends = new Hono<HonoEnv>();
 /** Step 1: is there such a send, and does it need a password (salt)? Doesn't count a view. */
 publicSends.post("/:id/info", async (c) => {
   const id = v.parse(sendId, c.req.param("id"));
-  await enforce(c.env, `send:ip:${clientIp(c.req.raw)}`, { limit: 60, windowMs: 10 * 60_000 });
+  await enforce(c.env, "send:ip", ipKey(c.req.raw), LIMITS.sendIp, { req: c.req.raw, userId: null });
   const s = await c.env.DB.prepare("SELECT password_salt FROM sends WHERE id = ? AND views < max_views AND expires_at > ?")
     .bind(id, now())
     .first<{ password_salt: string | null }>();
@@ -73,14 +74,16 @@ publicSends.post("/:id/info", async (c) => {
 
 /** Step 2: prove you hold the key (and password); only then is a view counted. */
 publicSends.post("/:id/open", async (c) => {
-  await enforce(c.env, `send:ip:${clientIp(c.req.raw)}`, { limit: 60, windowMs: 10 * 60_000 });
-  const body = await json(c.req.raw, Open);
   const id = v.parse(sendId, c.req.param("id"));
+  await enforce(c.env, "send:ip", ipKey(c.req.raw), LIMITS.sendIp, { req: c.req.raw, userId: null });
+  const body = await json(c.req.raw, Open);
   const s = await c.env.DB.prepare("SELECT auth_hash FROM sends WHERE id = ? AND views < max_views AND expires_at > ?")
     .bind(id, now())
     .first<{ auth_hash: string }>();
   if (!s) throw new ApiError("not_found", "this link has expired or was already used");
-  if (!equalBytes(utf8(await sha256b64u(fromB64u(body.auth))), utf8(s.auth_hash))) throw new ApiError("unauthorized", "wrong password");
+  const ok = equalBytes(utf8(await sha256b64u(fromB64u(body.auth))), utf8(s.auth_hash));
+  await enforceFailures(c.env, "send:id", id, LIMITS.sendId, !ok, { req: c.req.raw, userId: null });
+  if (!ok) throw new ApiError("unauthorized", "wrong password");
   const r = await c.env.DB.prepare(
     "UPDATE sends SET views = views + 1 WHERE id = ? AND views < max_views AND expires_at > ? RETURNING ciphertext, max_views - views AS remaining",
   )

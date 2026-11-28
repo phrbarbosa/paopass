@@ -5,6 +5,7 @@ import { base32Decode, hotp } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
 import { auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
+import { LIMITS, enforce } from "../lib/ratelimit.ts";
 import { b64u, json } from "../lib/schema.ts";
 import { openAtRest, openTicket, sealAtRest, sealTicket } from "../lib/tokens.ts";
 import { now, sha256b64u, timingSafeEqual, utf8 } from "../lib/util.ts";
@@ -93,6 +94,7 @@ const Confirm = v.strictObject({ ticket: b64u(2000), code: v.pipe(v.string(), v.
 
 twofa.post("/totp/confirm", async (c) => {
   const { userId, deviceId } = c.get("auth");
+  await enforce(c.env, "2fa:manage", userId, LIMITS.twoFactorManage, { req: c.req.raw, userId });
   const body = await json(c.req.raw, Confirm);
   const t = await openTicket<{ uid: string; secret: string }>(c.env, "2fa-enroll", body.ticket);
   if (t.uid !== userId) throw new ApiError("forbidden", "ticket belongs to another user");
@@ -122,6 +124,7 @@ const Disable = v.strictObject({ code: v.pipe(v.string(), v.maxLength(32)) });
 twofa.post("/disable", async (c) => {
   const { userId, deviceId } = c.get("auth");
   await requireFreshAuth(c);
+  await enforce(c.env, "2fa:manage", userId, LIMITS.twoFactorManage, { req: c.req.raw, userId });
   const body = await json(c.req.raw, Disable);
   if (!(await verifySecondFactor(c.env, userId, body.code))) throw new ApiError("unauthorized", "invalid code");
   await c.env.DB.batch([

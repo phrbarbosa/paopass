@@ -162,13 +162,15 @@ export async function login(
   password: string,
   secretKey: Uint8Array,
   device: Device,
+  opts: { ip?: string } = {},
 ): Promise<{ status: number; body: any; user?: TestUser }> {
   await opaque.ready;
   const pw = opaquePassword(password, secretKey);
   const { clientLoginState, startLoginRequest } = opaque.client.startLogin({ password: pw });
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...(opts.ip ? { "CF-Connecting-IP": opts.ip } : {}) };
   const r1 = await call("/auth/login/start", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({ email: emailAddr, startLoginRequest }),
   });
   if (r1.status !== 200) return { status: r1.status, body: await r1.json() };
@@ -187,7 +189,7 @@ export async function login(
   );
   const r2 = await call("/auth/login/finish", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({
       ticket: s.ticket,
       finishLoginRequest: fin.finishLoginRequest,

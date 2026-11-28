@@ -390,7 +390,7 @@ describe("vaults, items and sync", () => {
 });
 
 describe("rate limiting", () => {
-  it("throttles login attempts per account", async () => {
+  it("throttles repeated login attempts for one account from one client", async () => {
     const opaque = await import("../src/vendor/opaque/index.js");
     await opaque.ready;
     let last = 0;
@@ -398,7 +398,7 @@ describe("rate limiting", () => {
       const { startLoginRequest } = opaque.client.startLogin({ password: "x" });
       const r = await call("/auth/login/start", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.10" },
         body: JSON.stringify({ email: "target@example.com", startLoginRequest }),
       });
       last = r.status;

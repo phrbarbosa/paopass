@@ -3,6 +3,7 @@ import type { HonoEnv } from "../env.ts";
 import { requireAuth } from "../lib/auth.ts";
 import { ApiError } from "../lib/errors.ts";
 import { hub } from "../lib/notify.ts";
+import { LIMITS, enforce } from "../lib/ratelimit.ts";
 import { openTicket, sealTicket } from "../lib/tokens.ts";
 
 /**
@@ -13,6 +14,7 @@ export const realtime = new Hono<HonoEnv>();
 
 realtime.post("/ticket", requireAuth, async (c) => {
   const a = c.get("auth");
+  await enforce(c.env, "realtime:ticket", a.userId, LIMITS.realtimeTicket, { req: c.req.raw, userId: a.userId });
   return c.json({ ticket: await sealTicket(c.env, "realtime", { uid: a.userId, did: a.deviceId }, 60_000) });
 });
 

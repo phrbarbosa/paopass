@@ -12,11 +12,11 @@ import { ApiError } from "../lib/errors.ts";
 import { sendAlert } from "../lib/mail.ts";
 import { opaqueServer } from "../lib/opaque.ts";
 import { requireFreshAuth } from "./reauth.ts";
-import { LIMITS, enforce } from "../lib/ratelimit.ts";
+import { LIMITS, enforce, ipKey } from "../lib/ratelimit.ts";
 import { b64u, deviceName, email, json, p256Jwk } from "../lib/schema.ts";
 import { newSession } from "../lib/sessions.ts";
 import { openTicket, sealTicket } from "../lib/tokens.ts";
-import { clientIp, fromB64u, jwkThumbprint, now, sha256b64u, utf8 } from "../lib/util.ts";
+import { fromB64u, jwkThumbprint, now, sha256b64u, utf8 } from "../lib/util.ts";
 
 const SetRecovery = v.strictObject({ wrappedAkRecovery: b64u(200), verifier: b64u(43) });
 const Start = v.strictObject({ email, recoveryAuth: b64u(43), registrationRequest: b64u(200) });
@@ -57,8 +57,9 @@ export const recovery = new Hono<HonoEnv>();
 
 recovery.post("/start", async (c) => {
   const body = await json(c.req.raw, Start);
-  await enforce(c.env, `recover:ip:${clientIp(c.req.raw)}`, LIMITS.registerIp);
-  await enforce(c.env, `recover:acct:${body.email}`, { limit: 5, windowMs: 60 * 60_000 });
+  const audit = { req: c.req.raw, userId: null };
+  await enforce(c.env, "recover:ip", ipKey(c.req.raw), LIMITS.registerIp, audit);
+  await enforce(c.env, "recover:email", body.email, LIMITS.recoverAccount, audit);
   const u = await c.env.DB.prepare("SELECT id, wrapped_ak_recovery, recovery_verifier FROM users WHERE email = ? AND disabled_at IS NULL")
     .bind(body.email)
     .first<{ id: string; wrapped_ak_recovery: string | null; recovery_verifier: string | null }>();
@@ -84,6 +85,7 @@ recovery.post("/start", async (c) => {
 });
 
 recovery.post("/finish", async (c) => {
+  await enforce(c.env, "recover-finish:ip", ipKey(c.req.raw), LIMITS.registerIp, { req: c.req.raw, userId: null });
   const body = await json(c.req.raw, Finish);
   const t = await openTicket<{ uid: string }>(c.env, "recover", body.ticket);
   const user = await c.env.DB.prepare(

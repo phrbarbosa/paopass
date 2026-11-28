@@ -2,6 +2,7 @@ import type { MiddlewareHandler } from "hono";
 import type { HonoEnv } from "../env.ts";
 import { ApiError } from "./errors.ts";
 import { verifyProof } from "./proof.ts";
+import { enforceAccount } from "./ratelimit.ts";
 import { type AccessClaims, verifyAccessToken } from "./tokens.ts";
 
 /** Requires `Authorization: PP <access token>` plus a valid `PP-Proof` from the bound device. */
@@ -11,6 +12,7 @@ export const requireAuth: MiddlewareHandler<HonoEnv> = async (c, next) => {
   const token = h.slice(3);
   const claims = await verifyAccessToken(c.env, token);
   await verifyProof(c.req.raw, token, claims);
+  await enforceAccount(c.env, claims.sub);
   // Revocation (device revoked, logout, recovery, account disabled) takes effect immediately,
   // not when the 5-minute access token expires. One indexed read per request.
   const live = await c.env.DB.prepare(

@@ -26,7 +26,7 @@ export const reauth = new Hono<HonoEnv>();
 reauth.post("/start", async (c) => {
   const { userId, sessionId } = c.get("auth");
   const body = await json(c.req.raw, v.strictObject({ startLoginRequest: b64u(200) }));
-  await enforce(c.env, `reauth:acct:${userId}`, LIMITS.loginAccount);
+  await enforce(c.env, "reauth:start", userId, LIMITS.reauth, { req: c.req.raw, userId });
   const rec = await c.env.DB.prepare("SELECT opaque_record FROM users WHERE id = ?").bind(userId).first<{ opaque_record: string }>();
   const { o, setup } = await opaqueServer(c.env);
   const { serverLoginState, loginResponse } = o.startLogin({
@@ -42,6 +42,7 @@ reauth.post("/start", async (c) => {
 
 reauth.post("/finish", async (c) => {
   const { userId, sessionId } = c.get("auth");
+  await enforce(c.env, "reauth:finish", userId, LIMITS.reauth, { req: c.req.raw, userId });
   const body = await json(c.req.raw, v.strictObject({ ticket: b64u(2000), finishLoginRequest: b64u(200) }));
   const t = await openTicket<{ uid: string; sid: string; st: string }>(c.env, "reauth", body.ticket);
   if (t.uid !== userId || t.sid !== sessionId) throw new ApiError("forbidden", "ticket belongs to another session");
