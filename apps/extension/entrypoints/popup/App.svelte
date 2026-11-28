@@ -4,6 +4,7 @@
   import { copy, rpc } from "../../lib/rpc.ts";
   import { currentLang, errorText, t, type Key } from "../../lib/i18n.ts";
   import { TYPE_ICON } from "../../lib/icons.ts";
+  import { displayUsername } from "../../lib/instance.ts";
   import { AUTOLOCK, DEFAULT_SETTINGS, LANGS, MODES, THEMES, type Settings } from "../../lib/settings.ts";
   import Icon from "../../lib/ui/Icon.svelte";
 
@@ -518,7 +519,7 @@
                 {pendingSave.existingId
                   ? t("pending.update", { host: new URL(pendingSave.url).hostname })
                   : t("pending.new", { host: new URL(pendingSave.url).hostname })}
-                {#if pendingSave.username}<b>{pendingSave.username}</b>{/if}
+                {#if pendingSave.username}<b class="mono">“{displayUsername(pendingSave.username)}”</b>{/if}
               </span>
               <div class="row">
                 <button

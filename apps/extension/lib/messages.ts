@@ -12,7 +12,7 @@
  * message with the guards below before handling it.
  */
 import type { ItemType } from "@paopass/core";
-import { bool, dict, int, lit, opt, shape, str, union } from "./guard.ts";
+import { arr, bool, dict, int, lit, opt, shape, str, union } from "./guard.ts";
 import { FIELD_KEYS, MENU_KINDS, type FieldKey, type MenuKind } from "./fields.ts";
 import type { ConfirmReason } from "./policy.ts";
 import { isSettingsPatch, type Settings } from "./settings.ts";
@@ -130,7 +130,11 @@ export const isPopupRequest = union<PopupRequest>({
 /** Content script → background. The page URL always comes from `sender.url`. */
 export type ContentRequest =
   | { t: "submitted"; username: string; password: string }
-  | { t: "inline.open"; kind: InlineKind; email: boolean }
+  /**
+   * `fields`: for card / identity menus, the keys of the visible fields near the focused one
+   * (lib/forms.ts `planByKey`). The menu lists them and the fill sends no other values.
+   */
+  | { t: "inline.open"; kind: InlineKind; email: boolean; fields?: FieldKey[] }
   | { t: "inline.closed"; token: string }
   | { t: "pendingPrompt" };
 
@@ -138,7 +142,12 @@ const token = str(64, 16);
 
 export const isContentRequest = union<ContentRequest>({
   submitted: shape({ t: lit("submitted"), username: str(1024), password: str(1024, 1) }),
-  "inline.open": shape({ t: lit("inline.open"), kind: lit(...MENU_KINDS, "save"), email: bool }),
+  "inline.open": shape({
+    t: lit("inline.open"),
+    kind: lit(...MENU_KINDS, "save"),
+    email: bool,
+    fields: opt(arr(lit(...FIELD_KEYS), FIELD_KEYS.length)),
+  }),
   "inline.closed": shape({ t: lit("inline.closed"), token }),
   pendingPrompt: shape({ t: lit("pendingPrompt") }),
 });
@@ -151,6 +160,8 @@ export interface InlineItem {
   type: ItemType;
   title: string;
   subtitle: string;
+  /** Card / identity: the keys this item would fill in the form (shown as "Fills: …"). */
+  fills?: FieldKey[];
 }
 
 export type InlineState =
@@ -193,6 +204,13 @@ export const isInlineRequest = union<InlineRequest>({
 export type InlineFillResult = { filled: true } | { filled: false; confirm: ConfirmInfo };
 
 export type FillValues = Partial<Record<FieldKey, string>>;
+
+/** Content script's answer to `probe`. */
+export interface ProbeResult {
+  hasLogin: boolean;
+  /** The frame's focused element is a login / one-time-code field. */
+  focused: boolean;
+}
 
 /** Background → content script (sent to one frame with `frameId`). */
 export type ContentCommand =

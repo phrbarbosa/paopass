@@ -10,7 +10,14 @@
  */
 import { t } from "../lib/i18n.ts";
 import { InlineHost } from "../lib/inline-host.ts";
-import { isContentCommand, type ContentCommand, type ContentRequest, type InlineKind, type Reply } from "../lib/messages.ts";
+import {
+  isContentCommand,
+  type ContentCommand,
+  type ContentRequest,
+  type InlineKind,
+  type ProbeResult,
+  type Reply,
+} from "../lib/messages.ts";
 import {
   capture,
   fillByKey,
@@ -20,10 +27,19 @@ import {
   fillOtp,
   lonelyUsernameField,
   menuFor,
+  noteUserInput,
+  otpField,
   passwordFields,
+  planByKey,
   setIgnoredHosts,
+  typedByUser,
+  type FillPlan,
 } from "../lib/forms.ts";
 import { parseSettings } from "../lib/settings.ts";
+import { tracksVisibility } from "../lib/visibility.ts";
+
+/** How long after a click or key press the user counts as active (Chrome's transient activation is 5 s). */
+const GESTURE_MS = 5_000;
 
 async function send<T>(m: ContentRequest): Promise<T | undefined> {
   try {
@@ -48,14 +64,34 @@ export default defineContentScript({
       }
     });
 
+    // Without IntersectionObserver v2 a subframe cannot tell whether the page that embeds it
+    // fades, blurs or covers it, so it shows no in-page UI there (lib/visibility.ts).
+    const inlineHere = window === window.top || tracksVisibility();
+
+    /** Card / identity menus: the fields chosen when the menu opened, by session token. */
+    const plans = new Map<string, FillPlan>();
+
     const ui = new InlineHost({
       iconLabel: t("inline.iconLabel"),
-      open: async (kind: InlineKind, email: boolean) => (await send<{ token: string }>({ t: "inline.open", kind, email }))?.token,
+      open: async (kind: InlineKind, email: boolean, field: HTMLElement | undefined) => {
+        let plan: FillPlan | undefined;
+        if ((kind === "card" || kind === "identity") && field) {
+          setIgnoredHosts(ui.hosts); // the icon sits inside the field
+          plan = planByKey(field);
+        }
+        const token = (await send<{ token: string }>({ t: "inline.open", kind, email, ...(plan ? { fields: plan.keys } : {}) }))?.token;
+        plans.clear();
+        if (token && plan) plans.set(token, plan);
+        return token;
+      },
       closed: (token) => void send({ t: "inline.closed", token }),
     });
 
     function fill(msg: Extract<ContentCommand, { t: "fill" }>): boolean {
-      const anchor = msg.token && ui.token === msg.token ? ui.anchor : undefined;
+      const ours = !!msg.token && ui.token === msg.token;
+      const anchor = ours ? ui.anchor : undefined;
+      const plan = ours ? plans.get(msg.token!) : undefined;
+      plans.clear();
       // Our own UI must never sit over a field while its visibility is checked.
       ui.hideAll();
       setIgnoredHosts(ui.hosts);
@@ -74,8 +110,33 @@ export default defineContentScript({
         }
         case "card":
         case "identity":
-          return fillByKey(v, anchor) || (v.email ? fillEmail(v.email, anchor) : false);
+          // Only the fields planned (and listed in the menu) when the user opened it.
+          return plan ? fillByKey(v, plan.fields) : false;
       }
+    }
+
+    /** Is the focused element of this frame a field we can fill a login or code into? */
+    function loginFocused(): boolean {
+      const el = document.activeElement;
+      if (!(el instanceof HTMLInputElement)) return false;
+      const m = menuFor(el);
+      return m?.kind === "login" || m?.kind === "otp";
+    }
+
+    // ---- user activation: a gesture in the last few seconds
+    let lastGesture = 0;
+    for (const type of ["pointerdown", "keydown"] as const)
+      document.addEventListener(
+        type,
+        (e) => {
+          if (e.isTrusted) lastGesture = Date.now();
+        },
+        { capture: true, passive: true },
+      );
+    function userActive(): boolean {
+      const recent = Date.now() - lastGesture < GESTURE_MS;
+      const ua = (navigator as Navigator & { userActivation?: { isActive: boolean; hasBeenActive: boolean } }).userActivation;
+      return ua ? ua.isActive || (ua.hasBeenActive && recent) : recent;
     }
 
     chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
@@ -83,7 +144,10 @@ export default defineContentScript({
       const msg = raw;
       switch (msg.t) {
         case "probe":
-          reply({ hasLogin: passwordFields().length > 0 || !!lonelyUsernameField() });
+          reply({
+            hasLogin: passwordFields().length > 0 || !!lonelyUsernameField() || !!otpField(),
+            focused: loginFocused(),
+          } satisfies ProbeResult);
           return;
         case "fill":
           if (msg.expectedOrigin !== location.origin) return;
@@ -96,7 +160,8 @@ export default defineContentScript({
           ui.resize(msg.token, msg.height);
           return;
         case "offerSave":
-          if (window === window.top && inlineMenu && !ui.isOpen("save")) void ui.openMenu(undefined, "save", false);
+          // Only right after the user's own gesture; otherwise the toolbar badge is the offer.
+          if (window === window.top && inlineMenu && userActive() && !ui.isOpen("save")) void ui.openMenu(undefined, "save", false);
           return;
       }
     });
@@ -106,7 +171,7 @@ export default defineContentScript({
     document.addEventListener(
       "focusin",
       (e) => {
-        if (!inlineMenu || !e.isTrusted) return;
+        if (!inlineMenu || !inlineHere || !e.isTrusted) return;
         const el = target(e);
         if (!el || ui.hosts.includes(el)) return;
         const m = menuFor(el);
@@ -165,10 +230,24 @@ export default defineContentScript({
       });
 
     // ---- submitted credentials → background decides whether to offer saving them
+    //
+    // A page could otherwise test password guesses: write a guess into the field, submit it
+    // from script, and see whether a save prompt appears (it does not when the guess is the
+    // stored password). So a submission is reported only when the event is trusted, comes with
+    // a fresh user gesture, and the password is the one the user typed (or PaoPass filled);
+    // the background also limits reports per tab.
+    document.addEventListener(
+      "input",
+      (e) => {
+        if (e.isTrusted) noteUserInput(target(e));
+      },
+      true,
+    );
     let last = "";
-    const report = (pw?: HTMLInputElement) => {
+    const report = (e: Event, pw?: HTMLInputElement) => {
+      if (!e.isTrusted || !userActive()) return;
       const c = capture(pw);
-      if (!c) return;
+      if (!c || !typedByUser(c.field)) return;
       const key = `${c.username}\u0000${c.password}`;
       if (key === last) return;
       last = key;
@@ -181,7 +260,7 @@ export default defineContentScript({
       (e) => {
         const form = e.target as HTMLFormElement;
         const pw = passwordFields(form)[0];
-        if (pw) report(pw);
+        if (pw) report(e, pw);
       },
       true,
     );
@@ -190,18 +269,19 @@ export default defineContentScript({
       "keydown",
       (e) => {
         const el = target(e);
-        if (e.key === "Enter" && el instanceof HTMLInputElement && el.type === "password") report(el);
+        if (e.key === "Enter" && el instanceof HTMLInputElement && el.type === "password") report(e, el);
       },
       true,
     );
     document.addEventListener(
       "click",
       (e) => {
+        if (!e.isTrusted) return;
         const b = target(e)?.closest?.("button, input[type=submit], [role=button]");
         if (!b) return;
         const scope = (b as HTMLButtonElement).form ?? b.closest("form") ?? document;
         const pw = passwordFields(scope)[0];
-        if (pw?.value) report(pw);
+        if (pw?.value) report(e, pw);
       },
       true,
     );

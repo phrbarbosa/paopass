@@ -1,10 +1,12 @@
 <script lang="ts">
   import { generatePassword } from "@paopass/core";
+  import type { FieldKey } from "../../lib/fields.ts";
   import type { ConfirmInfo, InlineFillResult, InlineItem, InlineState, SaveAction } from "../../lib/messages.ts";
   import { rpc } from "../../lib/rpc.ts";
-  import { errorText, t } from "../../lib/i18n.ts";
+  import { FIELD_LABEL, errorText, t } from "../../lib/i18n.ts";
   import { TYPE_ICON } from "../../lib/icons.ts";
   import Icon from "../../lib/ui/Icon.svelte";
+  import { tracksVisibility } from "../../lib/visibility.ts";
 
   let { nextToken }: { nextToken: () => Promise<string> } = $props();
 
@@ -26,12 +28,18 @@
   let readyTimer: ReturnType<typeof setTimeout> | undefined;
   function visible(v: boolean) {
     clearTimeout(readyTimer);
-    if (!v) ready = false;
-    else readyTimer = setTimeout(() => (ready = true), 400);
+    ready = false;
+    if (v) readyTimer = setTimeout(() => (ready = true), 400);
   }
+  const supported = tracksVisibility();
+  /**
+   * Without IntersectionObserver v2 we cannot see what the page does to this frame, so a card
+   * or identity is filled only after a second click on a separate confirmation (which again
+   * waits for the readiness delay).
+   */
+  let pending = $state<InlineItem | null>(null);
   $effect(() => {
     if (!root) return;
-    const supported = typeof IntersectionObserverEntry !== "undefined" && "isVisible" in IntersectionObserverEntry.prototype;
     if (!supported) {
       visible(true);
       return;
@@ -93,10 +101,21 @@
     }
   }
 
-  async function choose(it: InlineItem, confirmed = false, e?: Event) {
+  async function choose(it: InlineItem, confirmed = false, e?: Event, second = false) {
     if (e && !e.isTrusted) return;
+    if (it.fills && !supported && !second) {
+      pending = it;
+      visible(true); // re-arm the delay: the confirmation cannot take the same click
+      return;
+    }
+    pending = null;
     const r = await act(() => rpc<InlineFillResult>({ t: "inline.fill", token, id: it.id, ...(confirmed ? { confirm: true } : {}) }));
     if (r && !r.filled) confirm = { id: it.id, info: r.confirm };
+  }
+
+  /** "Name, e-mail, phone": what a card / identity would fill, in form order. */
+  function fillsText(keys: readonly FieldKey[]): string {
+    return [...new Set(keys.map((k) => t(FIELD_LABEL[k])))].join(", ");
   }
 
   function close() {
@@ -167,7 +186,10 @@
         </button>
       </div>
       {#if st.save}
-        <p class="msg"><b>{st.save.host}</b>{st.save.username ? ` · ${st.save.username}` : ""}</p>
+        <p class="msg">
+          <b>{st.save.host}</b>{#if st.save.username}
+            · <span class="data mono" title={t("inline.username")}>“{st.save.username}”</span>{/if}
+        </p>
         <div class="actions">
           <button class="primary" data-opt disabled={!ready || busy} onclick={(e) => save("save", e)}>
             {st.save.update ? t("update") : t("save")}
@@ -205,6 +227,17 @@
             <button data-opt onclick={() => (confirm = null)}>{t("cancel")}</button>
           </div>
         </div>
+      {:else if pending}
+        {@const it = pending}
+        <div class="stack" role="alertdialog" aria-labelledby="second-text" style="padding:.3rem .5rem .5rem">
+          <p id="second-text" class="small" style="margin:0">
+            {t("inline.confirmFill", { item: it.title, fields: fillsText(it.fills ?? []) })}
+          </p>
+          <div class="row">
+            <button class="primary" data-opt disabled={!ready || busy} onclick={(e) => choose(it, false, e, true)}>{t("fill")}</button>
+            <button data-opt onclick={() => (pending = null)}>{t("cancel")}</button>
+          </div>
+        </div>
       {:else}
         {#if st.kind === "signup"}
           <div class="row">
@@ -229,9 +262,22 @@
           </div>
         {/if}
         {#each st.items as it (it.id)}
-          <button class="opt" role="menuitem" data-opt disabled={!ready || busy} onclick={(e) => choose(it, false, e)}>
+          <button
+            class="opt"
+            role="menuitem"
+            data-opt
+            disabled={!ready || busy || (!!it.fills && !it.fills.length)}
+            onclick={(e) => choose(it, false, e)}
+          >
             <span class="ticon"><Icon name={TYPE_ICON[it.type] ?? "box"} /></span>
-            <span class="txt"><span class="ellipsis">{it.title}</span><span class="t2 ellipsis">{it.subtitle}</span></span>
+            <span class="txt">
+              <span class="ellipsis">{it.title}</span><span class="t2 ellipsis">{it.subtitle}</span>
+              {#if it.fills}
+                <span class="t2 ellipsis" data-fills>
+                  {it.fills.length ? t("inline.fills", { fields: fillsText(it.fills) }) : t("inline.fillsNone")}
+                </span>
+              {/if}
+            </span>
           </button>
         {/each}
         {#if !st.items.length && st.kind !== "signup"}<p class="msg muted">{emptyText}</p>{/if}

@@ -41,6 +41,12 @@ export function shape(spec: Record<string, Check>): Check {
   };
 }
 
+/** An array of at most `max` valid elements, without duplicates. */
+export const arr =
+  (item: Check, max: number): Check =>
+  (v) =>
+    Array.isArray(v) && v.length <= max && new Set(v).size === v.length && v.every((x) => item(x));
+
 /** A record of string values with keys from a fixed set. */
 export const dict =
   (keys: readonly string[], value: Check): Check =>
