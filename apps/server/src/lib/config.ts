@@ -34,7 +34,7 @@ export function configProblem(env: AppEnv): string | null {
   const origin = env.INSTANCE_ORIGIN ?? "";
   const setup = env.OPAQUE_SERVER_SETUP ?? "";
   const tokenKey = env.TOKEN_KEY ?? "";
-  const key = `${origin}\n${setup.length}\n${tokenKey.length}\n${base64urlBytes(tokenKey)}`;
+  const key = `${origin}\n${setup.length}\n${tokenKey.length}\n${base64urlBytes(tokenKey)}\n${env.TOKEN_KEY_PREVIOUS?.length ?? 0}`;
   if (checked?.key === key) return checked.problem;
   let problem: string | null = null;
   if (!isHttpsOrigin(origin) && !isLocalOrigin(origin)) {
@@ -43,6 +43,8 @@ export function configProblem(env: AppEnv): string | null {
     problem = "The OPAQUE_SERVER_SETUP secret is missing or too short. Generate it with the setup script.";
   } else if (base64urlBytes(tokenKey) < MIN_TOKEN_KEY_BYTES) {
     problem = "The TOKEN_KEY secret is missing or shorter than 32 bytes (base64url). Generate it with the setup script.";
+  } else if (env.TOKEN_KEY_PREVIOUS?.trim() && base64urlBytes(env.TOKEN_KEY_PREVIOUS.trim()) < MIN_TOKEN_KEY_BYTES) {
+    problem = "TOKEN_KEY_PREVIOUS is set but shorter than 32 bytes (base64url). Set it to the old TOKEN_KEY or delete it.";
   }
   checked = { key, problem };
   return problem;

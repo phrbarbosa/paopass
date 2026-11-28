@@ -25,6 +25,13 @@ jobs:
           node-version: 22
           package-manager-cache: false # never restore a cache into a release build (cache poisoning)
       - run: pnpm install --frozen-lockfile
+      - name: Full security pipeline must pass for a release
+        env:
+          PW_CHANNEL: chromium
+        run: |
+          pnpm --filter @paopass/web exec playwright install --with-deps chromium
+          pnpm --silent --filter @paopass/server run gen-secrets > apps/server/.dev.vars
+          pnpm run ci:full
       - name: Build twice and compare (reproducibility check)
         run: pnpm run repro
       - name: Package artifacts

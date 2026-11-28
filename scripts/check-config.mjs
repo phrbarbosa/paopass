@@ -54,6 +54,7 @@ const forbidden = [
   /(^|\/)\.dev\.vars$/,
   /wrangler\.production\.jsonc$/,
   /(^|\/)\.secrets-.*\.json$/,
+  /instance-secrets-.*\.json$/,
   /(^|\/)\.env(\..+)?$/,
   /\.pem$/,
   /\.p12$/,
@@ -89,8 +90,26 @@ if (existsSync(join(root, "osv-scanner.toml"))) {
   }
 }
 if (existsSync(join(root, ".trivyignore.yaml"))) {
-  for (const m of read(".trivyignore.yaml").matchAll(/expired_at:\s*([0-9-]{10})/g))
-    if (m[1] < today) fail(`.trivyignore.yaml: exception expired on ${m[1]}`);
+  const entries = read(".trivyignore.yaml")
+    .split(/\n(?=\s*- id:)/)
+    .filter((b) => /- id:/.test(b));
+  for (const b of entries) {
+    const id = b.match(/- id:\s*(\S+)/)?.[1];
+    const until = b.match(/expired_at:\s*([0-9-]{10})/)?.[1];
+    if (!/statement:\s*\S.{9,}/.test(b)) fail(`.trivyignore.yaml: ${id} needs a statement (why it is safe to ignore)`);
+    if (!until || until < today) fail(`.trivyignore.yaml: ${id} exception expired or has no expired_at`);
+  }
+}
+if (existsSync(join(root, ".zap/rules.tsv"))) {
+  read(".zap/rules.tsv")
+    .split("\n")
+    .filter((l) => l.trim() && !l.startsWith("#"))
+    .forEach((l, i) => {
+      const [id, action, why] = l.split("\t");
+      if (!/^\d+$/.test(id ?? "") || !["IGNORE", "WARN", "FAIL"].includes(action ?? ""))
+        fail(`.zap/rules.tsv:${i + 1}: expected "<plugin id> TAB <IGNORE|WARN|FAIL> TAB <justification>"`);
+      else if ((why ?? "").trim().length < 20) fail(`.zap/rules.tsv: rule ${id} needs a justification`);
+    });
 }
 
 if (problems.length) {

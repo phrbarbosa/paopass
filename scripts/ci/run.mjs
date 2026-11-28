@@ -39,7 +39,8 @@ const sevOf = (s) => {
   if (v === "low") return "low";
   return "info";
 };
-const cvssSev = (score) => (score >= 9 ? "critical" : score >= 7 ? "high" : score >= 4 ? "medium" : score > 0 ? "low" : "medium");
+// No score (NaN/0) fails closed: an unscored advisory blocks until it is reviewed.
+const cvssSev = (score) => (!(score > 0) ? "high" : score >= 9 ? "critical" : score >= 7 ? "high" : score >= 4 ? "medium" : "low");
 
 function sh(cmd, args, { id, cwd = root, env = {}, allowFail = true, input } = {}) {
   const r = spawnSync(cmd, args, { cwd, env: { ...process.env, ...env, FORCE_COLOR: "0" }, encoding: "utf8", maxBuffer: 1 << 28, input });
@@ -214,7 +215,7 @@ const steps = [
       const f = zero();
       for (const r of d.results ?? [])
         for (const p of r.packages ?? []) {
-          for (const g of p.groups ?? []) f[cvssSev(Number(g.max_severity || 5))]++;
+          for (const g of p.groups ?? []) f[cvssSev(Number(g.max_severity))]++;
         }
       const scanned = readFileSync(join(logs, "osv.log"), "utf8").match(/found (\d+) packages/)?.[1];
       return result(f, { metric: `${f.critical + f.high + f.medium + f.low} vulns in ${scanned ?? "?"} packages` });

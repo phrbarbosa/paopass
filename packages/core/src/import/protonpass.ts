@@ -52,13 +52,25 @@ async function decrypt(data: Uint8Array, opts: ProtonImportOptions): Promise<str
 }
 
 async function fromZip(bytes: Uint8Array, opts: ProtonImportOptions): Promise<ImportResult> {
+  // Only data.json / data.pgp are decompressed (attachments are just counted), with a size cap:
+  // a crafted ZIP can't exhaust the tab's memory.
+  const MAX_DATA = 256 * 1024 * 1024;
   let files: Record<string, Uint8Array>;
+  const names: string[] = [];
+  let tooBig = false;
   try {
-    files = unzipSync(bytes);
+    files = unzipSync(bytes, {
+      filter: (f) => {
+        names.push(f.name);
+        const wanted = /(^|\/)data\.(json|pgp)$/i.test(f.name);
+        if (wanted && f.originalSize > MAX_DATA) tooBig = true;
+        return wanted && !tooBig;
+      },
+    });
   } catch {
     throw new ImportError("The file is not a valid ZIP archive.", "corrupt");
   }
-  const names = Object.keys(files);
+  if (tooBig) throw new ImportError("The export is larger than 256 MB once decompressed.", "corrupt");
   const json = names.find((n) => /(^|\/)data\.json$/i.test(n));
   const pgp = names.find((n) => /(^|\/)data\.pgp$/i.test(n));
   const attachments = names.filter((n) => /(^|\/)files\/.+/i.test(n) && !n.endsWith("/")).length;

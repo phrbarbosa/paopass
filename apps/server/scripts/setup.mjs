@@ -117,6 +117,27 @@ if (!existing.includes("OPAQUE_SERVER_SETUP")) {
   } finally {
     rmSync(tmp, { force: true });
   }
+  // Cloudflare secrets can't be read back. Without OPAQUE_SERVER_SETUP nobody can log in again
+  // (e.g. after re-creating the Worker), and TOKEN_KEY is needed to rotate keys without breaking
+  // two-factor. Keep a copy offline (docs/security/key-management.md).
+  const keep = join(root, `instance-secrets-${host}.json`);
+  writeFileSync(
+    keep,
+    JSON.stringify(
+      {
+        instance: `https://${host}`,
+        createdAt: new Date().toISOString(),
+        OPAQUE_SERVER_SETUP: secrets.OPAQUE_SERVER_SETUP,
+        TOKEN_KEY: secrets.TOKEN_KEY,
+      },
+      null,
+      2,
+    ) + "\n",
+    { mode: 0o600 },
+  );
+  console.log(`\n⚠ Saved the instance secrets to ${keep} (readable only by you, gitignored).`);
+  console.log("  Move this file to an offline backup (e.g. a secure note in another password manager, or an encrypted USB stick)");
+  console.log("  and then delete it from this computer. You need it to restore the instance; it can't be downloaded from Cloudflare.");
 } else {
   console.log("\nSecrets already exist; keeping them (rotating OPAQUE_SERVER_SETUP would lock everyone out).");
 }
