@@ -27,6 +27,8 @@ import { type Manifest, type ManifestMember, type ManifestRole, type SignedManif
 import { KEY_STRETCHING, opaquePassword } from "../crypto/opaque-input.ts";
 import { formatSecretKey, generateSecretKey, parseSecretKey } from "../crypto/secret-key.ts";
 import { sealSend } from "../crypto/send.ts";
+import { decryptFile, encryptFile } from "../crypto/attachment.ts";
+import type { Attachment } from "../items/model.ts";
 import { formatRecoveryKey, generateRecoveryKey, parseRecoveryKey, recoveryAuth, recoveryVerifier, unwrapAkWithRecovery, wrapAkForRecovery } from "../crypto/recovery.ts";
 import type { ImportResult } from "../import/types.ts";
 import type { ExportFile } from "../import/paopass.ts";
@@ -1043,7 +1045,13 @@ export class Session {
       if (payload) await this.updateItem(id, payload);
       return id;
     }
-    const newId = await this.createItem(toVaultId, { ...(payload ?? cur.payload), updatedAt: Date.now() });
+    const { attachments, ...rest } = payload ?? cur.payload;
+    const newId = await this.createItem(toVaultId, { ...(rest as ItemPayload), updatedAt: Date.now() });
+    // Attachments are stored per vault: copy each one (re-encrypted under a new id).
+    for (const a of attachments ?? []) {
+      const f = await this.getAttachment(id, a.id);
+      await this.addAttachment(newId, f);
+    }
     await this.deleteItem(id);
     return newId;
   }
@@ -1109,6 +1117,38 @@ export class Session {
           .map((i) => (i.trashed ? { ...i.payload, trashed: true } : i.payload)),
       })),
     };
+  }
+
+  // ----- attachments -----
+
+  /** Encrypt and upload a file, then record it (with its key) inside the encrypted item. */
+  async addAttachment(itemId: string, file: { name: string; mime: string; bytes: Uint8Array }): Promise<Attachment> {
+    const cur = this.index.get(itemId);
+    if (!cur) throw new Error("item not found");
+    const aid = crypto.randomUUID();
+    const fk = randomBytes(32);
+    const blob = await encryptFile(fk, aid, file.bytes);
+    await this.api.binary("PUT", `/vaults/${cur.vaultId}/attachments/${aid}`, blob, { "X-Item-Id": itemId });
+    const att: Attachment = { id: aid, name: file.name.slice(0, 255), size: file.bytes.length, mime: file.mime || "application/octet-stream", key: b64u(fk), chunks: 0 };
+    fk.fill(0);
+    const latest = this.index.get(itemId)!;
+    await this.updateItem(itemId, { ...latest.payload, attachments: [...(latest.payload.attachments ?? []), att] });
+    return att;
+  }
+
+  async getAttachment(itemId: string, aid: string): Promise<{ name: string; mime: string; bytes: Uint8Array }> {
+    const cur = this.index.get(itemId);
+    const att = cur?.payload.attachments?.find((a) => a.id === aid);
+    if (!cur || !att) throw new Error("attachment not found");
+    const blob = await this.api.binary("GET", `/vaults/${cur.vaultId}/attachments/${aid}`);
+    return { name: att.name, mime: att.mime, bytes: await decryptFile(fromB64u(att.key), aid, blob) };
+  }
+
+  async removeAttachment(itemId: string, aid: string): Promise<void> {
+    const cur = this.index.get(itemId);
+    if (!cur) throw new Error("item not found");
+    await this.updateItem(itemId, { ...cur.payload, attachments: (cur.payload.attachments ?? []).filter((a) => a.id !== aid) });
+    await this.api.request("DELETE", `/vaults/${cur.vaultId}/attachments/${aid}`).catch(() => {});
   }
 
   // ----- send -----

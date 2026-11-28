@@ -66,6 +66,15 @@ test("create account, import Proton Pass, use items, lock/unlock, second device 
   await page.getByRole("button", { name: "Copy" }).first().click();
   await expect(page.getByRole("status")).toContainText("Copied");
 
+  // ---- attach a file to the item and download it back
+  await page.locator('input[type="file"]').setInputFiles({ name: "recovery-codes.txt", mimeType: "text/plain", buffer: Buffer.from("code-1\ncode-2\n") });
+  await expect(page.getByText("recovery-codes.txt")).toBeVisible({ timeout: 15_000 });
+  const att = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  const attFile = await att;
+  expect(attFile.suggestedFilename()).toBe("recovery-codes.txt");
+  expect((await (await import("node:fs/promises")).readFile((await attFile.path())!)).toString()).toBe("code-1\ncode-2\n");
+
   // ---- create a new login with a generated password
   await page.getByRole("button", { name: "+ New item" }).click();
   await page.getByLabel("Title").fill("My Bank");

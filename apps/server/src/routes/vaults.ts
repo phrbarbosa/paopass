@@ -6,6 +6,7 @@ import { MAX_ITEM_CONTENT, SEALED_KEY_MAX, b64u, json, posInt, uuid } from "../l
 import { now } from "../lib/util.ts";
 import { requireVaultRole } from "../lib/vault-access.ts";
 import { notifyUsers, notifyVault } from "../lib/notify.ts";
+import { deleteItemAttachments } from "./attachments.ts";
 
 const HISTORY_KEEP = 10;
 const MAX_BATCH = 100;
@@ -194,6 +195,7 @@ vaults.delete("/:vid/items/:iid", async (c) => {
   ]);
   const deleted = res[1]!.results[0] as { rev: number } | undefined;
   if (!deleted) throw new ApiError("conflict", "item changed or already deleted");
+  c.executionCtx.waitUntil(deleteItemAttachments(c.env, vid, iid).catch(() => {}));
   notifyVault(c, vid, deleted.rev);
   return c.json({ rev: deleted.rev });
 });

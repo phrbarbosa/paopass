@@ -61,7 +61,14 @@ Aliases are created in the web vault (**E-mail aliases**) or from the extension 
 Replying *from* an alias needs Email Sending to arbitrary recipients, which is a paid
 Workers feature; PaoPass does not do it on the free plan.
 
-## 5. Browser extension
+## 5. Attachments (optional)
+
+Attachments are encrypted in the browser and stored in an R2 bucket (`paopass-files`,
+10 GB free). The setup script creates it; if R2 isn't enabled on your account (Cloudflare may
+ask for a payment method even for the free tier), the script removes the binding and the
+server reports attachments as disabled. Per-user quota: `ATTACHMENT_QUOTA_MB` (default 1024).
+
+## 6. Browser extension
 
 Until the extension is published in the stores, build and load it unpacked:
 

@@ -40,7 +40,8 @@ export function lp(s: string | Uint8Array): Bytes {
 
 export function randomBytes(n: number): Bytes {
   const b = new Uint8Array(n);
-  crypto.getRandomValues(b);
+  // getRandomValues is capped at 65,536 bytes per call.
+  for (let i = 0; i < n; i += 65536) crypto.getRandomValues(b.subarray(i, Math.min(n, i + 65536)));
   return b;
 }
 

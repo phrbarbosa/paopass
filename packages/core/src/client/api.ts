@@ -76,6 +76,33 @@ export class Api {
     return this.parse<T>(res);
   }
 
+  /** Authenticated binary request (attachments). Returns the raw response. */
+  async binary(method: string, path: string, body?: Uint8Array, headers: Record<string, string> = {}): Promise<Uint8Array> {
+    if (!this.tokens || !this.device) throw new ApiError(401, "unauthorized", "not logged in");
+    if (this.tokens.accessExpiresAt - Date.now() < 20_000) await this.refresh();
+    const url = this.baseUrl + path;
+    const send = async () => {
+      const token = this.tokens!.accessToken;
+      return this.f(url, {
+        method,
+        headers: {
+          ...headers,
+          Authorization: `PP ${token}`,
+          "PP-Proof": await signProof(this.device!, method, url, token),
+          ...(body ? { "Content-Type": "application/octet-stream" } : {}),
+        },
+        body: body as BodyInit | undefined,
+      });
+    };
+    let res = await send();
+    if (res.status === 401) {
+      await this.refresh();
+      res = await send();
+    }
+    if (!res.ok) await this.parse(res);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
   private async authed(method: string, path: string, body: unknown): Promise<Response> {
     const url = this.baseUrl + path;
     const token = this.tokens!.accessToken;

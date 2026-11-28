@@ -16,8 +16,12 @@
     "ALIAS_MAX_PER_USER": "500",
     // Sender for security alerts (new device sign-ins). Must be an address on a domain with
     // Email Routing enabled. Empty = no alerts. Free plan: recipients must be verified.
-    "ALERT_FROM": ""
+    "ALERT_FROM": "",
+    "ATTACHMENT_QUOTA_MB": "1024"
   },
+  // Attachments (optional). R2's free tier is 10 GB; enabling R2 may require a payment method
+  // on the account. Without this binding the server simply reports attachments as disabled.
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "paopass-files" }],
   "send_email": [{ "name": "MAILER" }],
   // Web vault (apps/web/dist). /api/* always reaches the Worker; everything else is a static asset.
   "assets": {

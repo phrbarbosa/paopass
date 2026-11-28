@@ -4,6 +4,37 @@
   import TotpCode from "./TotpCode.svelte";
   import { fmtDate, t } from "../lib/i18n.ts";
   import { TYPE_ICON, TYPE_LABEL, safeHref } from "../lib/types.ts";
+  import { app, toast } from "../lib/app.svelte.ts";
+
+  let uploading = $state(false);
+  async function attach(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const f = input.files?.[0];
+    if (!f) return;
+    uploading = true;
+    try {
+      await app.session!.addAttachment(item.id, { name: f.name, mime: f.type, bytes: new Uint8Array(await f.arrayBuffer()) });
+    } catch (err) {
+      toast(String((err as Error).message ?? err));
+    } finally {
+      uploading = false;
+      input.value = "";
+    }
+  }
+  async function download(aid: string) {
+    try {
+      const f = await app.session!.getAttachment(item.id, aid);
+      // Always download, never render inline in this origin (an HTML/SVG file could run script).
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([f.bytes as Uint8Array<ArrayBuffer>], { type: "application/octet-stream" }));
+      a.download = f.name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    } catch (err) {
+      toast(String((err as Error).message ?? err));
+    }
+  }
+  const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
   let { item, onedit, ontrash, onrestore, ondelete, readonly = false }: {
     item: DecryptedItem;
@@ -112,6 +143,23 @@
         <div class="row wrap small">
           <span class="mono">{pk.rpId}</span><span class="muted">{pk.userName}</span>
           {#if !pk.privateKey}<span class="badge warn">{t("passkey.reference")}</span>{/if}
+        </div>
+      {/each}
+    </section>
+  {/if}
+
+  {#if (p.attachments ?? []).length || (!readonly && !item.trashed)}
+    <section class="card stack">
+      <div class="row"><h3 style="margin:0">{t("Attachments")}</h3><span class="spacer"></span>
+        {#if !readonly && !item.trashed}
+          <label class="btn small" class:disabled={uploading}>{uploading ? t("Working…") : `+ ${t("Attach file")}`}<input type="file" hidden disabled={uploading} onchange={attach} /></label>
+        {/if}
+      </div>
+      {#each p.attachments ?? [] as a (a.id)}
+        <div class="row small">
+          <span>📎</span><span class="spacer" style="overflow-wrap:anywhere">{a.name}</span><span class="muted">{fmtSize(a.size)}</span>
+          <button class="small" onclick={() => download(a.id)}>{t("Download")}</button>
+          {#if !readonly}<button class="small danger" onclick={() => confirm(`${t("Delete")} ${a.name}?`) && app.session!.removeAttachment(item.id, a.id).catch((e) => toast(String(e.message ?? e)))}>✕</button>{/if}
         </div>
       {/each}
     </section>

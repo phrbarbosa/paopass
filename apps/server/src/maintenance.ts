@@ -1,4 +1,5 @@
 import type { AppEnv } from "./env.ts";
+import { filesBucket } from "./routes/attachments.ts";
 
 const DAY = 24 * 3600 * 1000;
 
@@ -22,4 +23,13 @@ export async function runMaintenance(env: AppEnv): Promise<void> {
     db.prepare("DELETE FROM audit_log WHERE at < ?").bind(t - 365 * DAY),
     db.prepare("DELETE FROM sends WHERE expires_at < ? OR views >= max_views").bind(t),
   ]);
+  // Attachments of items that were deleted (or purged from the trash): remove from R2.
+  const bucket = filesBucket(env);
+  const { results } = await db
+    .prepare("SELECT a.id, a.vault_id FROM attachments a JOIN items i ON i.id = a.item_id WHERE i.deleted_at IS NOT NULL LIMIT 500")
+    .all<{ id: string; vault_id: string }>();
+  if (results.length) {
+    if (bucket) await bucket.delete(results.map((r) => `v/${r.vault_id}/${r.id}`));
+    await db.batch(results.map((r) => db.prepare("DELETE FROM attachments WHERE id = ?").bind(r.id)));
+  }
 }

@@ -5,6 +5,7 @@ import CopyField from "./CopyField.svelte";
 import TotpCode from "./TotpCode.svelte";
 import { fmtDate, t } from "../lib/i18n.ts";
 import { TYPE_ICON, TYPE_LABEL, safeHref } from "../lib/types.ts";
+import { app, toast } from "../lib/app.svelte.ts";
 ;
 
   type Row = { label: string; value?: string; secret?: boolean; mono?: boolean; href?: string };;
@@ -22,6 +23,37 @@ import { TYPE_ICON, TYPE_LABEL, safeHref } from "../lib/types.ts";
   
   
   
+  
+
+  let uploading = $state(false);
+  async function attach(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const f = input.files?.[0];
+    if (!f) return;
+    uploading = true;
+    try {
+      await app.session!.addAttachment(item.id, { name: f.name, mime: f.type, bytes: new Uint8Array(await f.arrayBuffer()) });
+    } catch (err) {
+      toast(String((err as Error).message ?? err));
+    } finally {
+      uploading = false;
+      input.value = "";
+    }
+  }
+  async function download(aid: string) {
+    try {
+      const f = await app.session!.getAttachment(item.id, aid);
+      // Always download, never render inline in this origin (an HTML/SVG file could run script).
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([f.bytes as Uint8Array<ArrayBuffer>], { type: "application/octet-stream" }));
+      a.download = f.name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    } catch (err) {
+      toast(String((err as Error).message ?? err));
+    }
+  }
+  const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
   let { item, onedit, ontrash, onrestore, ondelete, readonly = false }:/*Ωignore_startΩ*/$$ComponentProps/*Ωignore_endΩ*/ = $props();
   const p = $derived(item.payload);
@@ -123,6 +155,23 @@ async () => {
          { svelteHTML.createElement("div", { "class":`row wrap small`,});
            { svelteHTML.createElement("span", { "class":`mono`,});pk.rpId; } { svelteHTML.createElement("span", { "class":`muted`,});pk.userName; }
           if(!pk.privateKey){ { svelteHTML.createElement("span", { "class":`badge warn`,});t("passkey.reference"); }}
+         }
+      }
+     }
+  }
+
+  if((p.attachments ?? []).length || (!readonly && !item.trashed)){
+     { svelteHTML.createElement("section", { "class":`card stack`,});
+       { svelteHTML.createElement("div", { "class":`row`,}); { svelteHTML.createElement("h3", { "style":`margin:0`,});t("Attachments"); } { svelteHTML.createElement("span", { "class":`spacer`,}); }
+        if(!readonly && !item.trashed){
+           { svelteHTML.createElement("label", {  "class":`btn small`,});uploading;uploading ? t("Working…") : `+ ${t("Attach file")}`; { svelteHTML.createElement("input", {      "type":`file`,"hidden":true,"disabled":uploading,"onchange":attach,});} }
+        }
+       }
+         for(let a of __sveltets_2_ensureArray(p.attachments ?? [])){a.id;
+         { svelteHTML.createElement("div", { "class":`row small`,});
+           { svelteHTML.createElement("span", {});  } { svelteHTML.createElement("span", {   "class":`spacer`,"style":`overflow-wrap:anywhere`,});a.name; } { svelteHTML.createElement("span", { "class":`muted`,});fmtSize(a.size); }
+           { svelteHTML.createElement("button", {   "class":`small`,"onclick":() => download(a.id),});t("Download"); }
+          if(!readonly){ { svelteHTML.createElement("button", {   "class":`small danger`,"onclick":() => confirm(`${t("Delete")} ${a.name}?`) && app.session!.removeAttachment(item.id, a.id).catch((e) => toast(String(e.message ?? e))),});  }}
          }
       }
      }

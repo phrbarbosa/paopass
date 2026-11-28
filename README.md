@@ -19,7 +19,7 @@ modern cryptographic design: no Bitwarden code, no Bitwarden protocol.
 | Ciphertexts bound to vault, item and version (server can't swap or roll back silently) | **yes** | not documented | issues shown by Scarlata et al. (USENIX Security 2025)[^1] |
 | Device-bound sessions (a copied token is useless) | **yes**, DPoP-style request proofs | not documented | no |
 | E-mail aliases | **unlimited, on your own domain** | 10 on Free, unlimited on paid plans | via third-party services |
-| TOTP, item history, breach check (attachments: in progress) | **included** | paid plans | premium on Bitwarden cloud, free on vaultwarden |
+| TOTP, attachments, breach check, Send links | **included** | paid plans | premium on Bitwarden cloud, free on vaultwarden |
 | Import from Proton Pass | **ZIP, PGP-encrypted ZIP, JSON or CSV**, incl. aliases, identities, Wi-Fi, SSH keys, custom items | — | ZIP/JSON (passkeys, attachments and alias metadata are dropped) |
 
 [^1]: M. Scarlata, M. Torrisi, M. Backendal, K. G. Paterson, "Zero Knowledge (About) Encryption: A Comparative Security Analysis of Three Cloud-based Password Managers", USENIX Security 2025. The paper analyses Bitwarden, LastPass and Dashlane.

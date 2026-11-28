@@ -51,6 +51,16 @@ if (!db) {
   db = JSON.parse(wr(["d1", "list", "--json"], { capture: true })).find((d) => d.name === dbName);
 }
 cfg.d1_databases[0].database_id = db.uuid;
+// Attachments need an R2 bucket; R2 may require a payment method on the account.
+const bucket = cfg.r2_buckets?.[0]?.bucket_name;
+if (bucket) {
+  const buckets = wr(["r2", "bucket", "list"], { capture: true, allowFail: true });
+  const ok = buckets.includes(bucket) || (console.log(""), spawnSync("npx", ["wrangler", "r2", "bucket", "create", bucket], { cwd: root, stdio: "inherit" }).status === 0);
+  if (!ok) {
+    console.log("\n⚠ Could not create the R2 bucket (is R2 enabled on your account?). Attachments will be disabled.");
+    delete cfg.r2_buckets;
+  }
+}
 const prodCfg = join(root, "wrangler.production.jsonc");
 writeFileSync(prodCfg, JSON.stringify(cfg, null, 2));
 console.log(`\nwrote ${prodCfg}`);

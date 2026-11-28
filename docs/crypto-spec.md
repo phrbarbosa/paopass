@@ -183,9 +183,11 @@ timestamps and the vault an item belongs to.
 
 ### 4.3 Attachments
 
-Attachment key `FK` (32 bytes) is stored inside the item payload. The file is split into 64 KiB
-chunks; chunk *i* is `enc(FK, chunk_i, aad("attachment", item_id, attachment_id, str(i), last?"1":"0"))`.
-The `last` flag prevents truncation attacks.
+Attachment key `FK` (32 bytes, one per file) is stored inside the item payload. The file is
+split into 64 KiB segments; segment *i* is `enc(FK, seg_i, aad("attachment", attachment_id, str(i), last?"1":"0"))`
+and the stored object is the concatenation. The `last` flag prevents truncation; the index
+prevents reordering; the attachment id prevents splicing between files. Moving an item to
+another vault re-encrypts its attachments under new ids.
 
 ### 4.4 Vault membership manifest (shared vaults)
 

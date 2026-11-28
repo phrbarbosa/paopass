@@ -13,6 +13,7 @@ import { twofa } from "./routes/twofa.ts";
 import { members } from "./routes/members.ts";
 import { recovery, recoverySettings } from "./routes/recovery.ts";
 import { publicSends, sends } from "./routes/sends.ts";
+import { attachments } from "./routes/attachments.ts";
 import { vaults } from "./routes/vaults.ts";
 import { runMaintenance } from "./maintenance.ts";
 
@@ -31,7 +32,9 @@ app.use("/api/*", async (c, next) => {
   c.header("Referrer-Policy", "no-referrer");
   c.header("Cross-Origin-Resource-Policy", "same-origin");
 });
-app.use("/api/*", bodyLimit({ maxSize: 4 * 1024 * 1024, onError: () => { throw new ApiError("payload_too_large", "request body too large"); } }));
+const jsonLimit = bodyLimit({ maxSize: 4 * 1024 * 1024, onError: () => { throw new ApiError("payload_too_large", "request body too large"); } });
+// Attachment uploads stream to R2 and enforce their own size limit.
+app.use("/api/*", (c, next) => (/\/attachments\//.test(c.req.path) ? next() : jsonLimit(c, next)));
 
 const api = new Hono<HonoEnv>();
 api.get("/health", (c) => c.json({ ok: true, origin: c.env.INSTANCE_ORIGIN, version: "0.1.0" }));
@@ -46,6 +49,7 @@ api.use("/aliases", requireAuth);
 api.use("/sends/*", requireAuth);
 api.use("/sends", requireAuth);
 api.route("/sync", sync);
+api.route("/vaults", attachments);
 api.route("/vaults", members);
 api.route("/vaults", vaults);
 api.route("/account/2fa", twofa);

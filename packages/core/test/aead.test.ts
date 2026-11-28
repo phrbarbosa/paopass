@@ -51,3 +51,29 @@ describe("AES-256-GCM sealed box", () => {
     await expect(importKey(randomBytes(16))).rejects.toThrow();
   });
 });
+
+import { decryptFile, encryptFile, encryptedSize, SEGMENT } from "../src/crypto/attachment.ts";
+
+describe("attachments", () => {
+  it("round-trips files of many sizes and rejects truncation, reordering and swaps", async () => {
+    const fk = randomBytes(32);
+    for (const size of [0, 1, SEGMENT - 1, SEGMENT, SEGMENT + 1, 3 * SEGMENT + 7]) {
+      const data = randomBytes(size);
+      const enc = await encryptFile(fk, "a1", data);
+      expect(enc.length).toBe(encryptedSize(size));
+      expect(await decryptFile(fk, "a1", enc)).toEqual(data);
+    }
+    const data = randomBytes(3 * SEGMENT);
+    const enc = await encryptFile(fk, "a1", data);
+    const seg = SEGMENT + 29;
+    // truncate to the first two segments: the new "last" segment wasn't sealed as last
+    await expect(decryptFile(fk, "a1", enc.subarray(0, 2 * seg))).rejects.toBeInstanceOf(DecryptError);
+    // swap segments 0 and 1
+    const swapped = new Uint8Array(enc);
+    swapped.set(enc.subarray(seg, 2 * seg), 0);
+    swapped.set(enc.subarray(0, seg), seg);
+    await expect(decryptFile(fk, "a1", swapped)).rejects.toBeInstanceOf(DecryptError);
+    // same key, different attachment id
+    await expect(decryptFile(fk, "a2", enc)).rejects.toBeInstanceOf(DecryptError);
+  });
+});

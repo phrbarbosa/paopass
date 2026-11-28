@@ -1,0 +1,77 @@
+import { Hono } from "hono";
+import * as v from "valibot";
+import type { AppEnv, HonoEnv } from "../env.ts";
+import { ApiError } from "../lib/errors.ts";
+import { uuid } from "../lib/schema.ts";
+import { now } from "../lib/util.ts";
+import { requireVaultRole } from "../lib/vault-access.ts";
+
+/** Upper bound per file: the Workers request body limit on the free plan is 100 MB. */
+const MAX_FILE = 95 * 1024 * 1024;
+
+export function filesBucket(env: AppEnv): R2Bucket | null {
+  return ((env as unknown as { FILES?: R2Bucket }).FILES as R2Bucket | undefined) ?? null;
+}
+const keyOf = (vaultId: string, aid: string) => `v/${vaultId}/${aid}`;
+
+export async function deleteItemAttachments(env: AppEnv, vaultId: string, itemId: string): Promise<void> {
+  const bucket = filesBucket(env);
+  const { results } = await env.DB.prepare("SELECT id FROM attachments WHERE item_id = ? AND vault_id = ?").bind(itemId, vaultId).all<{ id: string }>();
+  if (!results.length) return;
+  if (bucket) await bucket.delete(results.map((r) => keyOf(vaultId, r.id)));
+  await env.DB.prepare("DELETE FROM attachments WHERE item_id = ? AND vault_id = ?").bind(itemId, vaultId).run();
+}
+
+export const attachments = new Hono<HonoEnv>();
+
+attachments.use(async (c, next) => {
+  if (!filesBucket(c.env)) throw new ApiError("forbidden", "attachments are not enabled on this server (no R2 bucket)");
+  await next();
+});
+
+attachments.put("/:vid/attachments/:aid", async (c) => {
+  const { userId } = c.get("auth");
+  const vid = v.parse(uuid, c.req.param("vid"));
+  const aid = v.parse(uuid, c.req.param("aid"));
+  const itemId = v.parse(uuid, c.req.header("X-Item-Id"));
+  await requireVaultRole(c.env, vid, userId, "write");
+  const size = Number(c.req.header("Content-Length"));
+  if (!Number.isSafeInteger(size) || size <= 0) throw new ApiError("bad_request", "Content-Length required");
+  if (size > MAX_FILE) throw new ApiError("payload_too_large", "file too large");
+  const quota = Number(c.env.ATTACHMENT_QUOTA_MB ?? 1024) * 1024 * 1024;
+  const used = (await c.env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS n FROM attachments WHERE user_id = ?").bind(userId).first<number>("n")) ?? 0;
+  if (used + size > quota) throw new ApiError("forbidden", "attachment quota exceeded");
+  const item = await c.env.DB.prepare("SELECT 1 AS x FROM items WHERE id = ? AND vault_id = ? AND deleted_at IS NULL").bind(itemId, vid).first();
+  if (!item) throw new ApiError("not_found", "item not found");
+  const ins = await c.env.DB.prepare("INSERT OR IGNORE INTO attachments (id, vault_id, item_id, user_id, size, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(aid, vid, itemId, userId, size, now())
+    .run();
+  if (ins.meta.changes !== 1) throw new ApiError("conflict", "attachment id already used");
+  try {
+    // Stream straight to R2; the Worker never buffers the file.
+    await filesBucket(c.env)!.put(keyOf(vid, aid), c.req.raw.body, { customMetadata: { itemId } });
+  } catch (e) {
+    await c.env.DB.prepare("DELETE FROM attachments WHERE id = ?").bind(aid).run();
+    throw e;
+  }
+  return c.json({ id: aid, size }, 201);
+});
+
+attachments.get("/:vid/attachments/:aid", async (c) => {
+  const vid = v.parse(uuid, c.req.param("vid"));
+  const aid = v.parse(uuid, c.req.param("aid"));
+  await requireVaultRole(c.env, vid, c.get("auth").userId, "read");
+  const obj = await filesBucket(c.env)!.get(keyOf(vid, aid));
+  if (!obj) throw new ApiError("not_found", "attachment not found");
+  return new Response(obj.body, { headers: { "Content-Type": "application/octet-stream", "Content-Length": String(obj.size), "Cache-Control": "no-store" } });
+});
+
+attachments.delete("/:vid/attachments/:aid", async (c) => {
+  const vid = v.parse(uuid, c.req.param("vid"));
+  const aid = v.parse(uuid, c.req.param("aid"));
+  await requireVaultRole(c.env, vid, c.get("auth").userId, "write");
+  const r = await c.env.DB.prepare("DELETE FROM attachments WHERE id = ? AND vault_id = ?").bind(aid, vid).run();
+  if (r.meta.changes !== 1) throw new ApiError("not_found", "attachment not found");
+  await filesBucket(c.env)!.delete(keyOf(vid, aid));
+  return c.body(null, 204);
+});
