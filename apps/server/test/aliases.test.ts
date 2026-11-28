@@ -22,7 +22,7 @@ function mail(to: string) {
 }
 
 const deliver = (m: ForwardableEmailMessage) =>
-  worker.email!(m, env as never, { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext);
+  worker.email!(m, env as never);
 
 let ownerSk: Uint8Array | undefined;
 

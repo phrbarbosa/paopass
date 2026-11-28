@@ -25,9 +25,15 @@
     { "binding": "DB", "database_name": "paopass", "migrations_dir": "./migrations" }
   ],
   "durable_objects": {
-    "bindings": [{ "name": "RATE_LIMITER", "class_name": "RateLimiter" }]
+    "bindings": [
+      { "name": "RATE_LIMITER", "class_name": "RateLimiter" },
+      { "name": "SYNC_HUB", "class_name": "SyncHub" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RateLimiter"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["RateLimiter"] },
+    { "tag": "v2", "new_sqlite_classes": ["SyncHub"] }
+  ],
   "triggers": { "crons": ["17 3 * * *"] }
   // Secrets (wrangler secret put): OPAQUE_SERVER_SETUP, TOKEN_KEY, BOOTSTRAP_TOKEN
 }

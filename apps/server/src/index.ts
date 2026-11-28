@@ -8,10 +8,12 @@ import { aliases, handleEmail } from "./routes/aliases.ts";
 import { admin } from "./routes/admin.ts";
 import { auth } from "./routes/auth.ts";
 import { sync } from "./routes/sync.ts";
+import { realtime } from "./routes/realtime.ts";
 import { vaults } from "./routes/vaults.ts";
 import { runMaintenance } from "./maintenance.ts";
 
 export { RateLimiter } from "./do/rate-limiter.ts";
+export { SyncHub } from "./do/sync-hub.ts";
 
 export const app = new Hono<HonoEnv>();
 
@@ -41,6 +43,7 @@ api.route("/vaults", vaults);
 api.route("/account", account);
 api.route("/admin", admin);
 api.route("/aliases", aliases);
+api.route("/realtime", realtime);
 app.route("/api/v1", api);
 
 export default {

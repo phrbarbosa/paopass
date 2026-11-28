@@ -460,6 +460,7 @@ export class Session {
 
   /** Drop every key and decrypted item from memory. */
   lock(): LockedDevice {
+    this.stopRealtime?.();
     this.index.clear();
     this.vaultKeys.clear();
     this.vaultNames.clear();
@@ -525,9 +526,74 @@ export class Session {
     this.emit();
   }
 
+  private resyncRequested = false;
+
+  /**
+   * Pull changes. Concurrent calls share one request; a call that arrives while a sync is
+   * in flight schedules exactly one more round, so no change notification is lost.
+   */
   sync(): Promise<void> {
-    this.syncing ??= this.doSync().finally(() => (this.syncing = undefined));
+    if (this.syncing) {
+      this.resyncRequested = true;
+      return this.syncing;
+    }
+    this.syncing = this.doSync().finally(() => {
+      this.syncing = undefined;
+      if (this.resyncRequested) {
+        this.resyncRequested = false;
+        void this.sync().catch(() => {});
+      }
+    });
     return this.syncing;
+  }
+
+  private stopRealtime: (() => void) | undefined;
+
+  /**
+   * Keep a WebSocket to the server's per-user hub; every "changed" hint triggers a sync.
+   * Reconnects with exponential backoff. Returns a stop function (also called by lock()).
+   */
+  startRealtime(WS: typeof WebSocket = WebSocket): () => void {
+    this.stopRealtime?.();
+    let stopped = false;
+    let ws: WebSocket | undefined;
+    let ping: ReturnType<typeof setInterval> | undefined;
+    let retry = 1000;
+    const again = () => {
+      if (stopped) return;
+      setTimeout(connect, retry);
+      retry = Math.min(retry * 2, 60_000);
+    };
+    const connect = async () => {
+      if (stopped) return;
+      try {
+        const { ticket } = await this.api.request<{ ticket: string }>("POST", "/realtime/ticket");
+        const sock = new WS(`${this.api.baseUrl.replace(/^http/, "ws")}/realtime/connect?ticket=${encodeURIComponent(ticket)}`);
+        ws = sock;
+        sock.addEventListener("open", () => {
+          retry = 1000;
+          ping = setInterval(() => sock.readyState === 1 && sock.send("ping"), 30_000);
+          void this.sync().catch(() => {});
+        });
+        sock.addEventListener("message", (e: MessageEvent) => {
+          if (e.data !== "pong") void this.sync().catch(() => {});
+        });
+        sock.addEventListener("close", () => {
+          if (ping !== undefined) clearInterval(ping);
+          again();
+        });
+      } catch {
+        again();
+      }
+    };
+    void connect();
+    this.stopRealtime = () => {
+      stopped = true;
+      if (ping !== undefined) clearInterval(ping);
+      ws?.close();
+      this.stopRealtime = undefined;
+    };
+    return this.stopRealtime;
   }
 
   private async doSync(): Promise<void> {

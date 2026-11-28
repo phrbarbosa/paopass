@@ -50,6 +50,7 @@ export function enterVault(s: Session) {
   app.rev++;
   app.phase = app.pendingSecretKey ? "kit" : "vault";
   void backgroundSync();
+  s.startRealtime();
 }
 
 export async function backgroundSync() {
@@ -79,9 +80,10 @@ for (const ev of ["pointerdown", "keydown", "wheel", "touchstart"]) addEventList
 setInterval(() => {
   if (app.session && Date.now() - last > app.autoLockMin * 60_000) void lockNow();
 }, 15_000);
+// Realtime hints do the work; this is only a safety net if the WebSocket is down.
 setInterval(() => {
   if (app.session && document.visibilityState === "visible") void backgroundSync();
-}, 60_000);
+}, 5 * 60_000);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") void backgroundSync();
 });

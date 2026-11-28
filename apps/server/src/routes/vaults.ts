@@ -5,6 +5,7 @@ import { ApiError } from "../lib/errors.ts";
 import { MAX_ITEM_CONTENT, SEALED_KEY_MAX, b64u, json, posInt, uuid } from "../lib/schema.ts";
 import { now } from "../lib/util.ts";
 import { requireVaultRole } from "../lib/vault-access.ts";
+import { notifyUsers, notifyVault } from "../lib/notify.ts";
 
 const HISTORY_KEEP = 10;
 const MAX_BATCH = 100;
@@ -46,6 +47,7 @@ vaults.post("/", async (c) => {
     if (/UNIQUE|constraint/i.test(String(e))) throw new ApiError("conflict", "vault id already exists");
     throw e;
   }
+  notifyUsers(c, [userId], "vault-created");
   return c.json({ id: body.id, rev: 1 }, 201);
 });
 
@@ -58,6 +60,7 @@ vaults.put("/:vid", async (c) => {
     .bind(body.meta, now(), vid, body.expectedRev)
     .first<{ rev: number }>();
   if (!r) throw new ApiError("conflict", "vault changed, sync and retry");
+  notifyVault(c, vid, r.rev);
   return c.json({ rev: r.rev });
 });
 
@@ -74,6 +77,7 @@ vaults.delete("/:vid", async (c) => {
       .prepare("UPDATE users SET account_rev = account_rev + 1 WHERE id IN (SELECT user_id FROM vault_members WHERE vault_id = ?)")
       .bind(vid),
   ]);
+  notifyVault(c, vid);
   return c.body(null, 204);
 });
 
@@ -104,6 +108,7 @@ vaults.post("/:vid/items", async (c) => {
     throw e;
   }
   const rev = await db.prepare("SELECT rev FROM vaults WHERE id = ?").bind(vid).first<number>("rev");
+  notifyVault(c, vid, rev ?? undefined);
   return c.json({ rev, created: body.items.length }, 201);
 });
 
@@ -164,6 +169,7 @@ vaults.put("/:vid/items/:iid", async (c) => {
     if (!cur || cur.deleted_at) throw new ApiError("not_found", "item not found");
     throw new ApiError("conflict", "item changed on another device", { currentRev: cur.rev, currentVersion: cur.version });
   }
+  notifyVault(c, vid, updated.rev);
   return c.json({ rev: updated.rev });
 });
 
@@ -188,6 +194,7 @@ vaults.delete("/:vid/items/:iid", async (c) => {
   ]);
   const deleted = res[1]!.results[0] as { rev: number } | undefined;
   if (!deleted) throw new ApiError("conflict", "item changed or already deleted");
+  notifyVault(c, vid, deleted.rev);
   return c.json({ rev: deleted.rev });
 });
 

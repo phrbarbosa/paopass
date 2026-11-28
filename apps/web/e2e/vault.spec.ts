@@ -104,9 +104,8 @@ test("create account, import Proton Pass, use items, lock/unlock, second device 
   await p2.getByRole("button", { name: "Save" }).click();
   await expect(p2.getByRole("heading", { name: "My Bank (edited on phone)" })).toBeVisible();
 
-  // device 1 picks it up on focus
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await expect(page.getByRole("button", { name: /My Bank \(edited on phone\)/ })).toBeVisible({ timeout: 15_000 });
+  // device 1 receives the change by realtime push (no reload, no focus event)
+  await expect(page.getByRole("button", { name: /My Bank \(edited on phone\)/ })).toBeVisible({ timeout: 10_000 });
 
   // ---- e-mail aliases
   await page.getByRole("button", { name: "E-mail aliases" }).click();

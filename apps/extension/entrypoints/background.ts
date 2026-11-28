@@ -82,7 +82,10 @@ export default defineBackground({
       const url = await baseUrl();
       if (!url) return { state: "setup" };
       await ensureResumed();
-      if (session) return { state: "unlocked", baseUrl: url, email: session.email };
+      if (session) {
+        session.sync().catch(() => {}); // popup opened: refresh in the background
+        return { state: "unlocked", baseUrl: url, email: session.email };
+      }
       const locked = await LockedDevice.restore(await platform());
       return locked ? { state: "locked", baseUrl: url, email: locked.email } : { state: "login", baseUrl: url };
     }
