@@ -269,7 +269,14 @@ export async function register(
 
 export async function login(
   p: Platform,
-  o: { email: string; password: string; secretKey: string; deviceName: string },
+  o: {
+    email: string;
+    password: string;
+    secretKey: string;
+    deviceName: string;
+    /** Asked when the account has two-factor enabled and this is a new device. */
+    twoFactorCode?: () => Promise<string>;
+  },
 ): Promise<{ session: Session; newDevice: boolean }> {
   await p.opaque.ready;
   const sk = parseSecretKey(o.secretKey);
@@ -295,14 +302,28 @@ export async function login(
   const deviceMac = b64u(
     new Uint8Array(await crypto.subtle.sign("HMAC", macKey, concat(lp("paopass/v1/device-bind"), lp(await jwkThumbprint(device.jwk)), lp(start.userId)))),
   );
-  const res = await api.public<{
+  type LoginOk = {
     userId: string;
     email: string;
     role: DeviceState["role"];
     newDevice: boolean;
     account: AccountBundle;
     session: { accessToken: string; refreshToken: string; expiresIn: number };
-  }>("POST", "/auth/login/finish", { ticket: start.ticket, finishLoginRequest: fin.finishLoginRequest, device: { name: o.deviceName, jwk: device.jwk }, deviceMac });
+  };
+  let res = await api.public<LoginOk | { twoFactorRequired: true; ticket: string }>("POST", "/auth/login/finish", {
+    ticket: start.ticket,
+    finishLoginRequest: fin.finishLoginRequest,
+    device: { name: o.deviceName, jwk: device.jwk },
+    deviceMac,
+  });
+  for (let attempt = 0; "twoFactorRequired" in res; attempt++) {
+    if (!o.twoFactorCode) throw new ApiError(401, "two_factor_required", "two-factor code required");
+    try {
+      res = await api.public<LoginOk>("POST", "/auth/login/2fa", { ticket: res.ticket, code: await o.twoFactorCode() });
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.code !== "unauthorized" || attempt >= 4) throw e;
+    }
+  }
   const kek = await deriveKek(fin.exportKey, res.userId);
   const account = await unlockAccount(kek, res.userId, res.account);
   const ak = await rawAk(kek, res.userId, res.account);
@@ -795,6 +816,21 @@ export class Session {
           .map((i) => (i.trashed ? { ...i.payload, trashed: true } : i.payload)),
       })),
     };
+  }
+
+  // ----- two-factor -----
+
+  twoFactorStatus(): Promise<{ enabled: boolean; enabledAt?: number; recoveryCodesLeft?: number }> {
+    return this.api.request("GET", "/account/2fa");
+  }
+  startTotp(): Promise<{ uri: string; secret: string; ticket: string }> {
+    return this.api.request("POST", "/account/2fa/totp/start");
+  }
+  confirmTotp(ticket: string, code: string): Promise<{ recoveryCodes: string[] }> {
+    return this.api.request("POST", "/account/2fa/totp/confirm", { ticket, code });
+  }
+  disableTwoFactor(code: string): Promise<void> {
+    return this.api.request("POST", "/account/2fa/disable", { code });
   }
 
   // ----- e-mail aliases -----

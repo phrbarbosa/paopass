@@ -1,11 +1,13 @@
 ///<reference types="svelte" />
 ;
 import { encryptExport, publicKeyFingerprint } from "@paopass/core";
+import { renderSVG } from "uqr";
 import CopyField from "../components/CopyField.svelte";
 import { app, toast } from "../lib/app.svelte.ts";
 import { fmtDate, getLang, setLang, t } from "../lib/i18n.ts";
 function $$render() {
 
+  
   
   
   
@@ -75,6 +77,43 @@ function $$render() {
     }
   }
 
+  // ----- two-factor -----
+  let tfa = $state<{ enabled: boolean; recoveryCodesLeft?: number } | null>(null);
+  let enrol = $state<{ uri: string; secret: string; ticket: string } | null>(null);
+  let tfaCode = $state("");
+  let recovery = $state<string[]>([]);
+  async function loadTfa() {
+    tfa = await s.twoFactorStatus();
+  }
+  loadTfa();
+  async function confirmTfa(e: SubmitEvent) {
+    e.preventDefault();
+    try {
+      recovery = (await s.confirmTotp(enrol!.ticket, tfaCode)).recoveryCodes;
+      enrol = null;
+      tfaCode = "";
+      await loadTfa();
+    } catch (err) {
+      toast(String((err as Error).message ?? err));
+    }
+  }
+  async function disableTfa(e: SubmitEvent) {
+    e.preventDefault();
+    try {
+      await s.disableTwoFactor(tfaCode);
+      tfaCode = "";
+      await loadTfa();
+    } catch (err) {
+      toast(String((err as Error).message ?? err));
+    }
+  }
+  function downloadCodes() {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([`PaoPass recovery codes for ${s.email}\n\n${recovery.join("\n")}\n`], { type: "text/plain" }));
+    a.download = "PaoPass-recovery-codes.txt";
+    a.click();
+  }
+
   let exportPw = $state("");
   let exporting = $state(false);
   async function doExport(encrypted: boolean) {
@@ -134,6 +173,33 @@ if(error){ { svelteHTML.createElement("p", { "class":`error`,});error; }}
      { svelteHTML.createElement("span", { "class":`spacer`,}); }
      { svelteHTML.createElement("button", {   "class":`danger`,"onclick":logout,});t("Log out of this device"); }
    }
+ }
+
+ { svelteHTML.createElement("section", {   "class":`card stack`,"style":`margin-top:1rem`,});
+   { svelteHTML.createElement("h2", {});t("Two-factor authentication"); if(tfa?.enabled){ { svelteHTML.createElement("span", { "class":`badge`,});t("Enabled"); }} }
+   { svelteHTML.createElement("p", { "class":`muted small`,});t("2fa.explain"); }
+  if(recovery.length){
+     { svelteHTML.createElement("p", {});t("2fa.recovery"); }
+     { svelteHTML.createElement("pre", {   "class":`secret-key`,"style":`text-align:left`,});recovery.join("\n"); }
+     { svelteHTML.createElement("div", { "class":`row`,}); { svelteHTML.createElement("button", { "onclick":downloadCodes,});t("Download codes"); } { svelteHTML.createElement("button", {   "class":`primary`,"onclick":() => (recovery = []),});t("Done"); } }
+  } else if (enrol){
+     { svelteHTML.createElement("p", { "class":`small`,});t("2fa.scan"); }
+     { svelteHTML.createElement("div", {   "class":`qr`,"style":`width:180px;background:#fff;padding:8px;border-radius:8px`,}); renderSVG(enrol.uri); }
+     { svelteHTML.createElement("div", { "class":`row`,});  { const $$_dleiFypoC2C = __sveltets_2_ensureComponent(CopyField); new $$_dleiFypoC2C({ target: __sveltets_2_any(), props: {  "value":enrol.secret,"mono":true,}});} }
+     { svelteHTML.createElement("form", {   "class":`row`,"onsubmit":confirmTfa,});
+       { svelteHTML.createElement("input", {            "class":`mono`,"inputmode":`numeric`,"autocomplete":`one-time-code`,"placeholder":`123456`,"required":true,"bind:value":tfaCode,"style":`width:10rem`,});/*Ωignore_startΩ*/() => tfaCode = __sveltets_2_any(null);/*Ωignore_endΩ*/}
+       { svelteHTML.createElement("button", { "class":`primary`,});t("Confirm"); }
+       { svelteHTML.createElement("button", {     "type":`button`,"class":`ghost`,"onclick":() => (enrol = null),});t("Cancel"); }
+     }
+  } else if (tfa?.enabled){
+     { svelteHTML.createElement("p", { "class":`small muted`,});tfa.recoveryCodesLeft; t("recovery codes left"); }
+     { svelteHTML.createElement("form", {   "class":`row`,"onsubmit":disableTfa,});
+       { svelteHTML.createElement("input", {        "class":`mono`,"placeholder":t("Code to disable"),"required":true,"bind:value":tfaCode,"style":`width:12rem`,});/*Ωignore_startΩ*/() => tfaCode = __sveltets_2_any(null);/*Ωignore_endΩ*/}
+       { svelteHTML.createElement("button", { "class":`danger`,});t("Disable"); }
+     }
+  } else if (tfa){
+     { svelteHTML.createElement("div", {}); { svelteHTML.createElement("button", {   "class":`primary`,"onclick":async () => (enrol = await s.startTotp()),});t("Enable"); } }
+  }
  }
 
  { svelteHTML.createElement("section", {   "class":`card stack`,"style":`margin-top:1rem`,});

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { encryptExport, publicKeyFingerprint } from "@paopass/core";
+  import { renderSVG } from "uqr";
   import CopyField from "../components/CopyField.svelte";
   import { app, toast } from "../lib/app.svelte.ts";
   import { fmtDate, getLang, setLang, t } from "../lib/i18n.ts";
@@ -68,6 +69,43 @@
     }
   }
 
+  // ----- two-factor -----
+  let tfa = $state<{ enabled: boolean; recoveryCodesLeft?: number } | null>(null);
+  let enrol = $state<{ uri: string; secret: string; ticket: string } | null>(null);
+  let tfaCode = $state("");
+  let recovery = $state<string[]>([]);
+  async function loadTfa() {
+    tfa = await s.twoFactorStatus();
+  }
+  loadTfa();
+  async function confirmTfa(e: SubmitEvent) {
+    e.preventDefault();
+    try {
+      recovery = (await s.confirmTotp(enrol!.ticket, tfaCode)).recoveryCodes;
+      enrol = null;
+      tfaCode = "";
+      await loadTfa();
+    } catch (err) {
+      toast(String((err as Error).message ?? err));
+    }
+  }
+  async function disableTfa(e: SubmitEvent) {
+    e.preventDefault();
+    try {
+      await s.disableTwoFactor(tfaCode);
+      tfaCode = "";
+      await loadTfa();
+    } catch (err) {
+      toast(String((err as Error).message ?? err));
+    }
+  }
+  function downloadCodes() {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([`PaoPass recovery codes for ${s.email}\n\n${recovery.join("\n")}\n`], { type: "text/plain" }));
+    a.download = "PaoPass-recovery-codes.txt";
+    a.click();
+  }
+
   let exportPw = $state("");
   let exporting = $state(false);
   async function doExport(encrypted: boolean) {
@@ -126,6 +164,33 @@
     <span class="spacer"></span>
     <button class="danger" onclick={logout}>{t("Log out of this device")}</button>
   </div>
+</section>
+
+<section class="card stack" style="margin-top:1rem">
+  <h2>{t("Two-factor authentication")} {#if tfa?.enabled}<span class="badge">{t("Enabled")}</span>{/if}</h2>
+  <p class="muted small">{t("2fa.explain")}</p>
+  {#if recovery.length}
+    <p>{t("2fa.recovery")}</p>
+    <pre class="secret-key" style="text-align:left">{recovery.join("\n")}</pre>
+    <div class="row"><button onclick={downloadCodes}>{t("Download codes")}</button><button class="primary" onclick={() => (recovery = [])}>{t("Done")}</button></div>
+  {:else if enrol}
+    <p class="small">{t("2fa.scan")}</p>
+    <div class="qr" style="width:180px;background:#fff;padding:8px;border-radius:8px">{@html renderSVG(enrol.uri)}</div>
+    <div class="row"><CopyField value={enrol.secret} mono /></div>
+    <form class="row" onsubmit={confirmTfa}>
+      <input class="mono" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" required bind:value={tfaCode} style="width:10rem" />
+      <button class="primary">{t("Confirm")}</button>
+      <button type="button" class="ghost" onclick={() => (enrol = null)}>{t("Cancel")}</button>
+    </form>
+  {:else if tfa?.enabled}
+    <p class="small muted">{tfa.recoveryCodesLeft} {t("recovery codes left")}</p>
+    <form class="row" onsubmit={disableTfa}>
+      <input class="mono" placeholder={t("Code to disable")} required bind:value={tfaCode} style="width:12rem" />
+      <button class="danger">{t("Disable")}</button>
+    </form>
+  {:else if tfa}
+    <div><button class="primary" onclick={async () => (enrol = await s.startTotp())}>{t("Enable")}</button></div>
+  {/if}
 </section>
 
 <section class="card stack" style="margin-top:1rem">

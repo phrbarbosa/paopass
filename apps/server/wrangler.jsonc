@@ -13,8 +13,12 @@
     // Needs Email Routing on that (sub)domain with a catch-all rule "Send to Worker: paopass",
     // and each user's e-mail added as a verified destination address.
     "ALIAS_DOMAIN": "alias.localhost",
-    "ALIAS_MAX_PER_USER": "500"
+    "ALIAS_MAX_PER_USER": "500",
+    // Sender for security alerts (new device sign-ins). Must be an address on a domain with
+    // Email Routing enabled. Empty = no alerts. Free plan: recipients must be verified.
+    "ALERT_FROM": ""
   },
+  "send_email": [{ "name": "MAILER" }],
   // Web vault (apps/web/dist). /api/* always reaches the Worker; everything else is a static asset.
   "assets": {
     "directory": "../web/dist",

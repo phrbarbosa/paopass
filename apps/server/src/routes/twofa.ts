@@ -1,0 +1,124 @@
+/** TOTP second factor (required when logging in from a new device) + single-use recovery codes. */
+import { Hono } from "hono";
+import * as v from "valibot";
+import { base32Decode, hotp } from "@paopass/core";
+import type { AppEnv, HonoEnv } from "../env.ts";
+import { auditStmt } from "../lib/audit.ts";
+import { ApiError } from "../lib/errors.ts";
+import { b64u, json } from "../lib/schema.ts";
+import { openAtRest, openTicket, sealAtRest, sealTicket } from "../lib/tokens.ts";
+import { now, sha256b64u, utf8 } from "../lib/util.ts";
+
+const STEP = 30;
+const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+const RC = "abcdefghjkmnpqrstuvwxyz23456789";
+
+function randomBase32(n: number) {
+  const b = new Uint8Array(n);
+  crypto.getRandomValues(b);
+  return [...b].map((x) => B32[x & 31]).join("");
+}
+function recoveryCode() {
+  const b = new Uint8Array(12);
+  crypto.getRandomValues(b);
+  const s = [...b].map((x) => RC[x % RC.length]).join("");
+  return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8, 12)}`;
+}
+
+export async function hasTwoFactor(env: AppEnv, userId: string): Promise<boolean> {
+  return !!(await env.DB.prepare("SELECT 1 AS x FROM twofa WHERE user_id = ?").bind(userId).first());
+}
+
+async function totpMatches(secretB32: string, code: string, notBeforeStep: number): Promise<number | null> {
+  const t = Math.floor(Date.now() / 1000 / STEP);
+  const secret = base32Decode(secretB32);
+  for (const step of [t - 1, t, t + 1]) {
+    if (step <= notBeforeStep) continue;
+    if ((await hotp({ secret, algorithm: "SHA-1", digits: 6 }, step)) === code) return step;
+  }
+  return null;
+}
+
+/** Accepts a current TOTP code (each time step once) or an unused recovery code. */
+export async function verifySecondFactor(env: AppEnv, userId: string, raw: string): Promise<boolean> {
+  const row = await env.DB.prepare("SELECT totp_secret, last_step, recovery_codes FROM twofa WHERE user_id = ?")
+    .bind(userId)
+    .first<{ totp_secret: string; last_step: number; recovery_codes: string }>();
+  if (!row) return false;
+  const code = raw.replace(/\s/g, "");
+  if (/^\d{6}$/.test(code)) {
+    const secret = new TextDecoder().decode(await openAtRest(env, "totp", row.totp_secret));
+    const step = await totpMatches(secret, code, row.last_step);
+    if (step === null) return false;
+    const r = await env.DB.prepare("UPDATE twofa SET last_step = ? WHERE user_id = ? AND last_step < ?").bind(step, userId, step).run();
+    return r.meta.changes === 1;
+  }
+  const hash = await sha256b64u(code.toLowerCase());
+  const codes = JSON.parse(row.recovery_codes) as string[];
+  if (!codes.includes(hash)) return false;
+  const r = await env.DB.prepare("UPDATE twofa SET recovery_codes = ? WHERE user_id = ? AND recovery_codes = ?")
+    .bind(JSON.stringify(codes.filter((x) => x !== hash)), userId, row.recovery_codes)
+    .run();
+  return r.meta.changes === 1;
+}
+
+export const twofa = new Hono<HonoEnv>();
+
+twofa.get("/", async (c) => {
+  const row = await c.env.DB.prepare("SELECT enabled_at, recovery_codes FROM twofa WHERE user_id = ?")
+    .bind(c.get("auth").userId)
+    .first<{ enabled_at: number; recovery_codes: string }>();
+  return c.json(row ? { enabled: true, enabledAt: row.enabled_at, recoveryCodesLeft: (JSON.parse(row.recovery_codes) as string[]).length } : { enabled: false });
+});
+
+twofa.post("/totp/start", async (c) => {
+  const { userId } = c.get("auth");
+  if (await hasTwoFactor(c.env, userId)) throw new ApiError("conflict", "two-factor is already enabled");
+  const email = await c.env.DB.prepare("SELECT email FROM users WHERE id = ?").bind(userId).first<string>("email");
+  const secret = randomBase32(32); // 160 bits
+  const issuer = new URL(c.env.INSTANCE_ORIGIN).hostname;
+  const uri = `otpauth://totp/${encodeURIComponent(`PaoPass (${issuer})`)}:${encodeURIComponent(email ?? "")}?secret=${secret}&issuer=${encodeURIComponent(`PaoPass (${issuer})`)}&period=${STEP}&digits=6&algorithm=SHA1`;
+  const ticket = await sealTicket(c.env, "2fa-enroll", { uid: userId, secret }, 10 * 60_000);
+  return c.json({ uri, secret, ticket });
+});
+
+const Confirm = v.strictObject({ ticket: b64u(2000), code: v.pipe(v.string(), v.regex(/^\d{6}$/)) });
+
+twofa.post("/totp/confirm", async (c) => {
+  const { userId, deviceId } = c.get("auth");
+  const body = await json(c.req.raw, Confirm);
+  const t = await openTicket<{ uid: string; secret: string }>(c.env, "2fa-enroll", body.ticket);
+  if (t.uid !== userId) throw new ApiError("forbidden", "ticket belongs to another user");
+  const step = await totpMatches(t.secret, body.code, 0);
+  if (step === null) throw new ApiError("bad_request", "code does not match; check the device clock");
+  const codes = Array.from({ length: 10 }, recoveryCode);
+  const hashes = await Promise.all(codes.map((x) => sha256b64u(x)));
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare("INSERT INTO twofa (user_id, totp_secret, last_step, recovery_codes, enabled_at) VALUES (?, ?, ?, ?, ?)").bind(
+        userId,
+        await sealAtRest(c.env, "totp", utf8(t.secret)),
+        step,
+        JSON.stringify(hashes),
+        now(),
+      ),
+      auditStmt(c.env, c.req.raw, { userId, event: "2fa.enabled", deviceId }),
+    ]);
+  } catch {
+    throw new ApiError("conflict", "two-factor is already enabled");
+  }
+  return c.json({ recoveryCodes: codes });
+});
+
+const Disable = v.strictObject({ code: v.pipe(v.string(), v.maxLength(32)) });
+
+twofa.post("/disable", async (c) => {
+  const { userId, deviceId } = c.get("auth");
+  const body = await json(c.req.raw, Disable);
+  if (!(await verifySecondFactor(c.env, userId, body.code))) throw new ApiError("unauthorized", "invalid code");
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM twofa WHERE user_id = ?").bind(userId),
+    auditStmt(c.env, c.req.raw, { userId, event: "2fa.disabled", deviceId }),
+  ]);
+  return c.body(null, 204);
+});

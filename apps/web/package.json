@@ -14,7 +14,8 @@
   "dependencies": {
     "@paopass/core": "workspace:*",
     "@serenity-kit/opaque": "^1.1.0",
-    "openpgp": "^6.3.3"
+    "openpgp": "^6.3.3",
+    "uqr": "^0.1.3"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { protonExport } from "../../../packages/core/test/fixtures/protonpass-export.ts";
+import { parseTotp, totp } from "../../../packages/core/src/items/totp.ts";
 
 const EMAIL = "e2e-owner@example.com";
 const PASSWORD = "e2e master password 123";
@@ -137,4 +138,32 @@ test("create account, import Proton Pass, use items, lock/unlock, second device 
   await page.getByRole("button", { name: "Create invite" }).click();
   await expect(page.getByText(/#invite=/)).toBeVisible();
   await ctx2.close();
+
+  // ---- enable two-factor in Settings, then a new device must provide a code
+  await page.getByRole("button", { name: "Enable", exact: true }).click();
+  const secret = (await page.locator(".kv, section").getByText(/^[A-Z2-7]{32}$/).first().innerText()).trim();
+  const { code } = await totp(parseTotp(secret));
+  await page.getByPlaceholder("123456").fill(code);
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByRole("button", { name: "Download codes" })).toBeVisible();
+  const recoveryCode = (await page.locator("pre.secret-key").innerText()).split("\n")[0]!.trim();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByText("10 recovery codes left")).toBeVisible();
+
+  const ctx3 = await browser.newContext();
+  const p3 = await ctx3.newPage();
+  await p3.addInitScript(() => localStorage.setItem("paopass:lang", "en"));
+  await p3.goto("/");
+  await p3.getByLabel("E-mail").fill(EMAIL);
+  await p3.getByLabel("Master password").fill(PASSWORD);
+  await p3.getByLabel("Secret Key").fill(secretKey);
+  await p3.getByRole("button", { name: "Log in" }).last().click();
+  await expect(p3.getByRole("heading", { name: "Two-factor code" })).toBeVisible({ timeout: 60_000 });
+  await p3.getByLabel("Two-factor code").fill("000000");
+  await p3.getByRole("button", { name: "Continue" }).click();
+  await expect(p3.getByText("Invalid code")).toBeVisible();
+  await p3.getByLabel("Two-factor code").fill(recoveryCode);
+  await p3.getByRole("button", { name: "Continue" }).click();
+  await waitVault(p3);
+  await ctx3.close();
 });

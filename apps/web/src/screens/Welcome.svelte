@@ -15,6 +15,26 @@
   let bootstrap = $state("");
   let busy = $state(false);
   let error = $state("");
+  // Two-factor step: login() awaits this promise when the server asks for a code.
+  let needCode = $state(false);
+  let code = $state("");
+  let codeResolve: ((c: string) => void) | null = null;
+  let codeReject: ((e: Error) => void) | null = null;
+  function askCode(): Promise<string> {
+    needCode = true;
+    code = "";
+    busy = false;
+    return new Promise((res, rej) => {
+      codeResolve = res;
+      codeReject = rej;
+    });
+  }
+  function submitCode(ev: Event) {
+    ev.preventDefault();
+    busy = true;
+    error = "";
+    codeResolve?.(code);
+  }
 
   function message(e: unknown): string {
     if (e instanceof SecretKeyFormatError) return `${t("Secret Key")}: ${e.reason === "checksum" ? "typo?" : e.reason}`;
@@ -27,13 +47,23 @@
     busy = true;
     error = "";
     try {
-      const { session } = await login(plat, { email, password, secretKey, deviceName: deviceName() });
+      const { session } = await login(plat, {
+        email,
+        password,
+        secretKey,
+        deviceName: deviceName(),
+        twoFactorCode: async () => {
+          if (needCode) error = t("Invalid code");
+          return askCode();
+        },
+      });
       password = "";
       enterVault(session);
     } catch (e) {
       error = message(e);
     } finally {
       busy = false;
+      needCode = false;
     }
   }
 
@@ -71,7 +101,17 @@
         <button role="tab" class:active={tab === "create"} aria-selected={tab === "create"} onclick={() => (tab = "create")}>{t("Create account")}</button>
       </div>
 
-      {#if tab === "login"}
+      {#if tab === "login" && needCode}
+        <form class="stack" onsubmit={submitCode}>
+          <h3>{t("Two-factor code")}</h3>
+          <p class="muted small">{t("2fa.prompt")}</p>
+          <!-- svelte-ignore a11y_autofocus -->
+          <input class="mono" inputmode="numeric" autocomplete="one-time-code" autofocus required aria-label={t("Two-factor code")} bind:value={code} />
+          {#if error}<p class="error" role="alert">{error}</p>{/if}
+          <button class="primary" disabled={busy}>{busy ? t("Working…") : t("Continue")}</button>
+          <button type="button" class="ghost small" onclick={() => codeReject?.(new Error(t("Cancel")))}>{t("Cancel")}</button>
+        </form>
+      {:else if tab === "login"}
         <form class="stack" onsubmit={doLogin}>
           <label class="field"><span>{t("E-mail")}</span><input type="email" autocomplete="username" required bind:value={email} /></label>
           <label class="field"><span>{t("Master password")}</span><input type="password" autocomplete="current-password" required bind:value={password} /></label>

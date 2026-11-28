@@ -26,6 +26,8 @@ function $$render() {
   let email = $state("");
   let password = $state("");
   let secretKey = $state("");
+  let tfaCode = $state("");
+  const needsCode = $derived(/two-factor/.test(error));
 
   async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
     busy = true;
@@ -94,12 +96,15 @@ if(!status){
      { svelteHTML.createElement("button", {   "class":`primary`,"disabled":busy,});  }
    }
 } else if (status.state === "login"){
-   { svelteHTML.createElement("form", {   "class":`pad stack`,"onsubmit":(e) => { e.preventDefault(); void run(async () => { status = await rpc({ t: "login", email, password, secretKey }); password = ""; await refresh(); }); },});
+   { svelteHTML.createElement("form", {   "class":`pad stack`,"onsubmit":(e) => { e.preventDefault(); void run(async () => { status = await rpc({ t: "login", email, password, secretKey, code: tfaCode || undefined }); password = ""; tfaCode = ""; await refresh(); }); },});
      { svelteHTML.createElement("h3", { "style":`margin:0`,});  }
      { svelteHTML.createElement("span", { "class":`small muted`,});status.baseUrl; }
      { svelteHTML.createElement("input", {        "type":`email`,"placeholder":`E-mail`,"autocomplete":`username`,"required":true,"bind:value":email,});/*Ωignore_startΩ*/() => email = __sveltets_2_any(null);/*Ωignore_endΩ*/}
      { svelteHTML.createElement("input", {        "type":`password`,"placeholder":`Master password`,"autocomplete":`current-password`,"required":true,"bind:value":password,});/*Ωignore_startΩ*/() => password = __sveltets_2_any(null);/*Ωignore_endΩ*/}
      { svelteHTML.createElement("input", {        "class":`mono`,"placeholder":`Secret Key (PP1-…)`,"autocomplete":`off`,"required":true,"bind:value":secretKey,});/*Ωignore_startΩ*/() => secretKey = __sveltets_2_any(null);/*Ωignore_endΩ*/}
+    if(needsCode || tfaCode){
+       { svelteHTML.createElement("input", {          "class":`mono`,"placeholder":`Two-factor code`,"inputmode":`numeric`,"autocomplete":`one-time-code`,"bind:value":tfaCode,});/*Ωignore_startΩ*/() => tfaCode = __sveltets_2_any(null);/*Ωignore_endΩ*/}
+    }
     if(error){ { svelteHTML.createElement("p", { "class":`error`,});error; }}
      { svelteHTML.createElement("button", {   "class":`primary`,"disabled":busy,});busy ? "Working…" : "Log in"; }
      { svelteHTML.createElement("button", {     "type":`button`,"class":`ghost small`,"onclick":async () => { await chrome.storage.local.remove("server"); await refresh(); },});  }

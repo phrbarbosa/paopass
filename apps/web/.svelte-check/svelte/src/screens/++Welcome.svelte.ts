@@ -22,6 +22,26 @@ function $$render() {
   let bootstrap = $state("");
   let busy = $state(false);
   let error = $state("");
+  // Two-factor step: login() awaits this promise when the server asks for a code.
+  let needCode = $state(false);
+  let code = $state("");
+  let codeResolve: ((c: string) => void) | null = null;
+  let codeReject: ((e: Error) => void) | null = null;
+  function askCode(): Promise<string> {
+    needCode = true;
+    code = "";
+    busy = false;
+    return new Promise((res, rej) => {
+      codeResolve = res;
+      codeReject = rej;
+    });
+  }
+  function submitCode(ev: Event) {
+    ev.preventDefault();
+    busy = true;
+    error = "";
+    codeResolve?.(code);
+  }
 
   function message(e: unknown): string {
     if (e instanceof SecretKeyFormatError) return `${t("Secret Key")}: ${e.reason === "checksum" ? "typo?" : e.reason}`;
@@ -34,13 +54,23 @@ function $$render() {
     busy = true;
     error = "";
     try {
-      const { session } = await login(plat, { email, password, secretKey, deviceName: deviceName() });
+      const { session } = await login(plat, {
+        email,
+        password,
+        secretKey,
+        deviceName: deviceName(),
+        twoFactorCode: async () => {
+          if (needCode) error = t("Invalid code");
+          return askCode();
+        },
+      });
       password = "";
       enterVault(session);
     } catch (e) {
       error = message(e);
     } finally {
       busy = false;
+      needCode = false;
     }
   }
 
@@ -79,7 +109,17 @@ async () => {
          { svelteHTML.createElement("button", {      "role":`tab`,"aria-selected":tab === "create","onclick":() => (tab = "create"),});tab === "create";t("Create account"); }
        }
 
-      if(tab === "login"){
+      if(tab === "login" && needCode){
+         { svelteHTML.createElement("form", {   "class":`stack`,"onsubmit":submitCode,});
+           { svelteHTML.createElement("h3", {});t("Two-factor code"); }
+           { svelteHTML.createElement("p", { "class":`muted small`,});t("2fa.prompt"); }
+          
+           { svelteHTML.createElement("input", {          "class":`mono`,"inputmode":`numeric`,"autocomplete":`one-time-code`,"autofocus":true,"required":true,"aria-label":t("Two-factor code"),"bind:value":code,});/*Ωignore_startΩ*/() => code = __sveltets_2_any(null);/*Ωignore_endΩ*/}
+          if(error){ { svelteHTML.createElement("p", {   "class":`error`,"role":`alert`,});error; }}
+           { svelteHTML.createElement("button", {   "class":`primary`,"disabled":busy,});busy ? t("Working…") : t("Continue"); }
+           { svelteHTML.createElement("button", {     "type":`button`,"class":`ghost small`,"onclick":() => codeReject?.(new Error(t("Cancel"))),});t("Cancel"); }
+         }
+      } else if (tab === "login"){
          { svelteHTML.createElement("form", {   "class":`stack`,"onsubmit":doLogin,});
            { svelteHTML.createElement("label", { "class":`field`,}); { svelteHTML.createElement("span", {});t("E-mail"); } { svelteHTML.createElement("input", {      "type":`email`,"autocomplete":`username`,"required":true,"bind:value":email,});/*Ωignore_startΩ*/() => email = __sveltets_2_any(null);/*Ωignore_endΩ*/} }
            { svelteHTML.createElement("label", { "class":`field`,}); { svelteHTML.createElement("span", {});t("Master password"); } { svelteHTML.createElement("input", {      "type":`password`,"autocomplete":`current-password`,"required":true,"bind:value":password,});/*Ωignore_startΩ*/() => password = __sveltets_2_any(null);/*Ωignore_endΩ*/} }

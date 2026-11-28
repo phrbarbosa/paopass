@@ -189,6 +189,19 @@ const pt: Record<string, string> = {
   "Export password (min. 8)": "Senha da exportação (mín. 8)",
   "Download encrypted export": "Baixar exportação criptografada",
   "Unencrypted JSON": "JSON sem criptografia",
+  "Two-factor code": "Código de dois fatores",
+  "2fa.prompt": "Este é um dispositivo novo. Digite o código do seu app autenticador ou um código de recuperação.",
+  "Invalid code": "Código inválido",
+  "Two-factor authentication": "Autenticação de dois fatores",
+  "2fa.explain": "Exige um código do seu app autenticador sempre que um dispositivo novo entrar na sua conta.",
+  "Enabled": "Ativada",
+  "2fa.scan": "Escaneie com seu app autenticador (ou digite o segredo) e confirme com o código de 6 dígitos.",
+  "Confirm": "Confirmar",
+  "2fa.recovery": "Guarde estes códigos de recuperação. Cada um funciona uma vez se você perder o autenticador.",
+  "Download codes": "Baixar códigos",
+  "Done": "Concluído",
+  "recovery codes left": "códigos de recuperação restantes",
+  "Code to disable": "Código para desativar",
 };
 
 const dicts: Record<string, Record<string, string>> = { pt };
@@ -240,6 +253,10 @@ const en: Record<string, string> = {
   "alias.deleteWarn": "Mail to this address will be rejected from now on.",
   "export.explain": "Download a copy of everything you can read. The encrypted file can be re-imported into any PaoPass server with the password you choose.",
   "export.plainWarn": "The JSON file will contain all your passwords in plain text. Continue?",
+  "2fa.prompt": "This is a new device. Enter the code from your authenticator app or a recovery code.",
+  "2fa.explain": "Require a code from your authenticator app whenever a new device signs in to your account.",
+  "2fa.scan": "Scan with your authenticator app (or type the secret) and confirm with the 6-digit code.",
+  "2fa.recovery": "Store these recovery codes. Each works once if you lose your authenticator.",
   "integrity.explain":
     "Some items from the server failed cryptographic verification and were ignored. If this keeps happening, the server may be compromised.",
 };

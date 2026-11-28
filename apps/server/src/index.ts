@@ -9,6 +9,7 @@ import { admin } from "./routes/admin.ts";
 import { auth } from "./routes/auth.ts";
 import { sync } from "./routes/sync.ts";
 import { realtime } from "./routes/realtime.ts";
+import { twofa } from "./routes/twofa.ts";
 import { vaults } from "./routes/vaults.ts";
 import { runMaintenance } from "./maintenance.ts";
 
@@ -40,6 +41,7 @@ api.use("/aliases/*", requireAuth);
 api.use("/aliases", requireAuth);
 api.route("/sync", sync);
 api.route("/vaults", vaults);
+api.route("/account/2fa", twofa);
 api.route("/account", account);
 api.route("/admin", admin);
 api.route("/aliases", aliases);

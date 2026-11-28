@@ -17,6 +17,7 @@ interface Keys {
   access: CryptoKey;
   ticket: CryptoKey;
   decoy: CryptoKey;
+  atRest: CryptoKey;
 }
 let cache: { secret: string; keys: Promise<Keys> } | undefined;
 
@@ -31,6 +32,7 @@ export function keys(env: AppEnv): Promise<Keys> {
         access: await hmacKey(await hkdf(root, "paopass", "paopass/v1/server/access-token")),
         ticket: await importKey(await hkdf(root, "paopass", "paopass/v1/server/ticket")),
         decoy: await hmacKey(await hkdf(root, "paopass", "paopass/v1/server/decoy")),
+        atRest: await importKey(await hkdf(root, "paopass", "paopass/v1/server/at-rest")),
       }))(),
     };
   }
@@ -86,4 +88,13 @@ export async function openTicket<T>(env: AppEnv, purpose: string, ticket: string
   } catch {
     throw new ApiError("unauthorized", "invalid or expired ticket");
   }
+}
+
+/** Server-side encryption at rest for the few secrets the server itself must use (TOTP). */
+export async function sealAtRest(env: AppEnv, purpose: string, data: Uint8Array): Promise<string> {
+  return b64u(await encrypt((await keys(env)).atRest, data, aad("server-at-rest", purpose)));
+}
+
+export async function openAtRest(env: AppEnv, purpose: string, box: string): Promise<Uint8Array> {
+  return decrypt((await keys(env)).atRest, fromB64u(box), aad("server-at-rest", purpose));
 }

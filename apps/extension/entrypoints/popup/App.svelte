@@ -20,6 +20,8 @@
   let email = $state("");
   let password = $state("");
   let secretKey = $state("");
+  let tfaCode = $state("");
+  const needsCode = $derived(/two-factor/.test(error));
 
   async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
     busy = true;
@@ -87,12 +89,15 @@
     <button class="primary" disabled={busy}>Continue</button>
   </form>
 {:else if status.state === "login"}
-  <form class="pad stack" onsubmit={(e) => { e.preventDefault(); void run(async () => { status = await rpc({ t: "login", email, password, secretKey }); password = ""; await refresh(); }); }}>
+  <form class="pad stack" onsubmit={(e) => { e.preventDefault(); void run(async () => { status = await rpc({ t: "login", email, password, secretKey, code: tfaCode || undefined }); password = ""; tfaCode = ""; await refresh(); }); }}>
     <h3 style="margin:0">Log in</h3>
     <span class="small muted">{status.baseUrl}</span>
     <input type="email" placeholder="E-mail" autocomplete="username" required bind:value={email} />
     <input type="password" placeholder="Master password" autocomplete="current-password" required bind:value={password} />
     <input class="mono" placeholder="Secret Key (PP1-…)" autocomplete="off" required bind:value={secretKey} />
+    {#if needsCode || tfaCode}
+      <input class="mono" placeholder="Two-factor code" inputmode="numeric" autocomplete="one-time-code" bind:value={tfaCode} />
+    {/if}
     {#if error}<p class="error">{error}</p>{/if}
     <button class="primary" disabled={busy}>{busy ? "Working…" : "Log in"}</button>
     <button type="button" class="ghost small" onclick={async () => { await chrome.storage.local.remove("server"); await refresh(); }}>Change server</button>

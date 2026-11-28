@@ -28,7 +28,7 @@ export interface PendingSave {
 export type PopupRequest =
   | { t: "status" }
   | { t: "setServer"; url: string }
-  | { t: "login"; email: string; password: string; secretKey: string }
+  | { t: "login"; email: string; password: string; secretKey: string; code?: string }
   | { t: "unlock"; password: string }
   | { t: "lock" }
   | { t: "logout" }

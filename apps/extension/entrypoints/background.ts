@@ -139,7 +139,19 @@ export default defineBackground({
           return status();
         }
         case "login": {
-          const { session: s } = await login(await platform(), { email: m.email, password: m.password, secretKey: m.secretKey, deviceName: deviceName() });
+          let used = false;
+          const { session: s } = await login(await platform(), {
+            email: m.email,
+            password: m.password,
+            secretKey: m.secretKey,
+            deviceName: deviceName(),
+            // One shot: the popup asks again (with a fresh code) if this one is rejected.
+            twoFactorCode: async () => {
+              if (!m.code || used) throw new Error(m.code ? "invalid two-factor code" : "two-factor code required");
+              used = true;
+              return m.code;
+            },
+          });
           // Re-derive the AK for resumable storage via local unlock (same password).
           const locked = (await LockedDevice.restore(await platform()))!;
           s.lock();
