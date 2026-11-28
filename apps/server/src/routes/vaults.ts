@@ -20,7 +20,7 @@ const CreateItems = v.strictObject({
   items: v.pipe(v.array(v.strictObject({ id: uuid, ...ItemBody })), v.minLength(1), v.maxLength(MAX_BATCH)),
 });
 const UpdateItem = v.strictObject({ expectedRev: posInt, trashed: v.optional(v.boolean()), ...ItemBody });
-const CreateVault = v.strictObject({ id: uuid, meta: b64u(4000), sealedKey: b64u(SEALED_KEY_MAX) });
+const CreateVault = v.strictObject({ id: uuid, meta: b64u(4000), sealedKey: b64u(SEALED_KEY_MAX), manifest: v.optional(v.pipe(v.string(), v.maxLength(64_000))) });
 const UpdateVault = v.strictObject({ expectedRev: posInt, meta: b64u(4000) });
 
 export const vaults = new Hono<HonoEnv>();
@@ -34,8 +34,8 @@ vaults.post("/", async (c) => {
   try {
     await db.batch([
       db
-        .prepare("INSERT INTO vaults (id, owner_id, kind, meta, created_at, updated_at) VALUES (?, ?, 'shared', ?, ?, ?)")
-        .bind(body.id, userId, body.meta, ts, ts),
+        .prepare("INSERT INTO vaults (id, owner_id, kind, meta, manifest, manifest_version, created_at, updated_at) VALUES (?, ?, 'shared', ?, ?, ?, ?, ?)")
+        .bind(body.id, userId, body.meta, body.manifest ?? null, body.manifest ? 1 : 0, ts, ts),
       db
         .prepare(
           "INSERT INTO vault_members (vault_id, user_id, role, key_version, sealed_key, added_by, created_at) VALUES (?, ?, 'owner', 1, ?, ?, ?)",

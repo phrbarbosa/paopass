@@ -190,3 +190,14 @@ export async function decryptItem<T>(vk: VaultKey, item: EncryptedItem): Promise
   if (parsed.v !== item.version) throw new DecryptError();
   return parsed.p;
 }
+
+/** Re-wrap an item key under a rotated vault key (content stays untouched). */
+export async function rewrapItemKey(oldVk: VaultKey, newVk: VaultKey, itemId: string, wrappedKey: string): Promise<string> {
+  if (oldVk.vaultId !== newVk.vaultId) throw new Error("vault mismatch");
+  const ik = await decrypt(oldVk.key, fromB64u(wrappedKey), itemKeyAad(oldVk.vaultId, itemId, oldVk.keyVersion));
+  try {
+    return b64u(await encrypt(newVk.key, ik, itemKeyAad(newVk.vaultId, itemId, newVk.keyVersion)));
+  } finally {
+    ik.fill(0);
+  }
+}

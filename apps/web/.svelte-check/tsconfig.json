@@ -32,6 +32,7 @@
     "../src/screens/Health.svelte",
     "../src/screens/Import.svelte",
     "../src/screens/Settings.svelte",
+    "../src/screens/Share.svelte",
     "../src/screens/Unlock.svelte",
     "../src/screens/Vault.svelte",
     "../src/screens/Welcome.svelte"

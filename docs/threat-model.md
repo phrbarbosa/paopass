@@ -36,8 +36,9 @@ cryptographic constructions are specified in [crypto-spec.md](crypto-spec.md).
   AEAD associated data binds vault id, item id and item version; clients keep the highest
   version seen and refuse rollbacks (shown as an "integrity warning").
 - Cannot silently add itself (or anyone) to a shared vault: vault keys are only sealed to
-  members of an owner-signed, hash-chained manifest (crypto-spec §4.4, shipping with family
-  sharing); public keys are self-signed and shown as fingerprints for out-of-band comparison.
+  members of an owner-signed, hash-chained manifest (crypto-spec §4.4), verified by every
+  member after each sync; public keys are self-signed, pinned on first use, and shown as safety
+  numbers that the owner compares before sharing.
 - **Can**: delete data, withhold updates (freeze a client on an old state), deny service,
   serve a malicious web vault (see below), and observe metadata.
 

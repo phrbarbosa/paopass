@@ -5,6 +5,7 @@ export * from "./crypto/secret-key.ts";
 export * from "./crypto/seal.ts";
 export * from "./crypto/sign.ts";
 export * from "./crypto/keys.ts";
+export * from "./crypto/manifest.ts";
 export * from "./crypto/opaque-input.ts";
 export * from "./items/model.ts";
 export * from "./items/totp.ts";

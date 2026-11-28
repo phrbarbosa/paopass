@@ -8,6 +8,7 @@ import Import from "./Import.svelte";
 import Health from "./Health.svelte";
 import Settings from "./Settings.svelte";
 import Aliases from "./Aliases.svelte";
+import Share from "./Share.svelte";
 import { app, lockNow, toast } from "../lib/app.svelte.ts";
 import { t } from "../lib/i18n.ts";
 import { TYPE_ICON, blank, subtitle } from "../lib/types.ts";
@@ -24,8 +25,9 @@ function $$render() {
   
   
   
+  
 
-  type View = "items" | "generator" | "import" | "health" | "aliases" | "settings";
+  type View = "items" | "generator" | "import" | "health" | "aliases" | "settings" | "share";
   type Filter = { kind: "all" } | { kind: "favorites" } | { kind: "trash" } | { kind: "vault"; id: string };
 
   let view = $state<View>("items");
@@ -34,6 +36,7 @@ function $$render() {
   let selectedId = $state<string | null>(null);
   let editing = $state<null | { isNew: boolean; payload: ItemPayload; vaultId: string }>(null);
   let navOpen = $state(false);
+  let shareVaultId = $state("");
 
   const s = $derived(app.session!);
   const vaults = $derived.by(() => {
@@ -74,6 +77,8 @@ function $$render() {
     try {
       if (editing.isNew) {
         selectedId = await s.createItem(editing.vaultId, p);
+      } else if (selected && editing.vaultId !== selected.vaultId) {
+        selectedId = await s.moveItem(selectedId!, editing.vaultId, p);
       } else {
         await s.updateItem(selectedId!, p);
       }
@@ -134,8 +139,13 @@ async () => {
      { svelteHTML.createElement("div", { "class":`group`,});
        { svelteHTML.createElement("div", { "class":`label`,});t("Vaults"); }
          for(let v of __sveltets_2_ensureArray(vaults)){v.id;
-         { svelteHTML.createElement("button", {   "onclick":() => go("items", { kind: "vault", id: v.id }),});view === "items" && filter.kind === "vault" && filter.id === v.id;
-           { svelteHTML.createElement("span", { "class":`grow`,});v.name; } { svelteHTML.createElement("span", { "class":`count`,});v.itemCount; }
+         { svelteHTML.createElement("div", { "class":`vault-row`,});
+           { svelteHTML.createElement("button", {   "onclick":() => go("items", { kind: "vault", id: v.id }),});view === "items" && filter.kind === "vault" && filter.id === v.id;
+             { svelteHTML.createElement("span", { "class":`grow`,});v.name;v.memberCount > 1 ? " 👥" : ""; } { svelteHTML.createElement("span", { "class":`count`,});v.itemCount; }
+           }
+          if(v.kind === "shared"){
+             { svelteHTML.createElement("button", {       "class":`share-btn`,"title":t("Share"),"aria-label":`${t('Share')} ${v.name}`,"onclick":() => { shareVaultId = v.id; go("share"); },});  }
+          }
          }
       }
        { svelteHTML.createElement("button", {   "class":`ghost small`,"onclick":newVault,}); t("New vault"); }
@@ -194,6 +204,8 @@ async () => {
          { svelteHTML.createElement("div", { "class":`card`,}); { const $$_rotareneG3C = __sveltets_2_ensureComponent(Generator); new $$_rotareneG3C({ target: __sveltets_2_any(), props: {}});} }
       } else if (view === "import"){
          { const $$_tropmI2C = __sveltets_2_ensureComponent(Import); new $$_tropmI2C({ target: __sveltets_2_any(), props: {  "ondone":() => go("items", { kind: "all" }),}});}
+      } else if (view === "share"){
+         { const $$_erahS2C = __sveltets_2_ensureComponent(Share); new $$_erahS2C({ target: __sveltets_2_any(), props: {  "vaultId":shareVaultId,}});}
       } else if (view === "aliases"){
          { const $$_sesailA2C = __sveltets_2_ensureComponent(Aliases); new $$_sesailA2C({ target: __sveltets_2_any(), props: {}});}
       } else if (view === "health"){

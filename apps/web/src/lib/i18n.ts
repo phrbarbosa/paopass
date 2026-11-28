@@ -202,6 +202,17 @@ const pt: Record<string, string> = {
   "Done": "Concluído",
   "recovery codes left": "códigos de recuperação restantes",
   "Code to disable": "Código para desativar",
+  "Share": "Compartilhar",
+  "share.personal": "O cofre Pessoal não pode ser compartilhado. Crie um cofre novo (ex.: Família) e mova os itens para ele.",
+  "share.explain": "Cada pessoa recebe a chave do cofre criptografada só para ela. Ao remover alguém, a chave do cofre é trocada automaticamente.",
+  "share.removeWarn": "Remover {email}? A chave do cofre será trocada. Troque também as senhas que essa pessoa já viu.",
+  "Remove": "Remover",
+  "Add someone": "Adicionar alguém",
+  "share.nobody": "Todas as pessoas deste servidor já estão neste cofre. Convide mais gente em Configurações.",
+  "share.compare": "Confirme com {email} (pessoalmente ou por ligação) que o número de segurança abaixo é o mesmo que aparece em Configurações → Conta na tela dessa pessoa.",
+  "share.compared": "Os números são iguais",
+  "write": "edição",
+  "read": "leitura",
 };
 
 const dicts: Record<string, Record<string, string>> = { pt };
@@ -257,6 +268,12 @@ const en: Record<string, string> = {
   "2fa.explain": "Require a code from your authenticator app whenever a new device signs in to your account.",
   "2fa.scan": "Scan with your authenticator app (or type the secret) and confirm with the 6-digit code.",
   "2fa.recovery": "Store these recovery codes. Each works once if you lose your authenticator.",
+  "share.personal": "The Personal vault can't be shared. Create a new vault (e.g. Family) and move items into it.",
+  "share.explain": "Each person gets the vault key encrypted just for them. Removing someone rotates the vault key automatically.",
+  "share.removeWarn": "Remove {email}? The vault key will be rotated. Also change any passwords they have already seen.",
+  "share.nobody": "Everyone on this server is already in this vault. Invite more people in Settings.",
+  "share.compare": "Confirm with {email} (in person or on a call) that the safety number below matches the one in Settings → Account on their screen.",
+  "share.compared": "The numbers match",
   "integrity.explain":
     "Some items from the server failed cryptographic verification and were ignored. If this keeps happening, the server may be compromised.",
 };

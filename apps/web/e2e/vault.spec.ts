@@ -40,7 +40,7 @@ test("create account, import Proton Pass, use items, lock/unlock, second device 
   await page.locator('input[type="file"]').setInputFiles({ name: "Proton Pass_export.zip", mimeType: "application/zip", buffer: Buffer.from(zip) });
   await expect(page.getByText("2 vaults")).toBeVisible();
   await page.getByRole("button", { name: "Import 8 items" }).click();
-  await expect(page.getByRole("button", { name: /Família/ })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("button", { name: /^Família/ })).toBeVisible({ timeout: 60_000 });
 
   // ---- search and open an item; reveal password; TOTP
   await page.getByPlaceholder(/Search/).fill("forum");
@@ -136,10 +136,48 @@ test("create account, import Proton Pass, use items, lock/unlock, second device 
   // ---- invite flow produces a link
   await page.getByPlaceholder("E-mail").fill("kid@example.com");
   await page.getByRole("button", { name: "Create invite" }).click();
-  await expect(page.getByText(/#invite=/)).toBeVisible();
+  const inviteLink = await page.getByText(/#invite=/).innerText();
+  expect(inviteLink).toContain("#invite=");
+
+  // ---- the invited kid creates an account from the link
+  const kidCtx = await browser.newContext();
+  const kid = await kidCtx.newPage();
+  await kid.addInitScript(() => localStorage.setItem("paopass:lang", "en"));
+  await kid.goto(inviteLink.replace(/^https?:\/\/[^/]+/, ""));
+  await expect(kid.getByLabel("Invite code")).not.toHaveValue("");
+  await kid.getByLabel("Master password", { exact: true }).fill("kid master password");
+  await kid.getByLabel("Confirm master password").fill("kid master password");
+  await kid.getByRole("button", { name: "Create account" }).click();
+  await kid.getByLabel("I saved my Secret Key somewhere safe").check({ timeout: 60_000 });
+  await kid.getByRole("button", { name: "Continue" }).click();
+  await waitVault(kid);
+  await kid.getByRole("button", { name: "Settings" }).click();
+  const kidSafety = (await kid.locator("dd").filter({ hasText: /^\d{5}( \d{5}){7}$/ }).first().innerText()).trim();
+
+  // ---- owner moves an item into "Família" and shares it, checking the safety number
+  await page.getByRole("button", { name: "All items" }).click();
+  await page.getByPlaceholder(/Search/).fill("bank");
+  await page.getByRole("button", { name: /My Bank/ }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByLabel("Vaults").selectOption({ label: "Família" });
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("heading", { name: /My Bank/ })).toBeVisible();
+  await page.getByRole("button", { name: "Share Família" }).click();
+  await expect(page.locator(".secret-key")).toHaveText(kidSafety);
+  await page.getByLabel("The numbers match").check();
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(page.locator("td", { hasText: "kid@example.com" })).toBeVisible();
+
+  // ---- the kid sees the shared vault and the moved item (via realtime push)
+  await kid.getByRole("button", { name: "All items" }).click();
+  await expect(kid.getByRole("button", { name: /^Família/ })).toBeVisible({ timeout: 15_000 });
+  await kid.getByPlaceholder(/Search/).fill("bank");
+  await expect(kid.getByRole("button", { name: /My Bank/ })).toBeVisible();
+  await kidCtx.close();
   await ctx2.close();
 
   // ---- enable two-factor in Settings, then a new device must provide a code
+  await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Enable", exact: true }).click();
   const secret = (await page.locator(".kv, section").getByText(/^[A-Z2-7]{32}$/).first().innerText()).trim();
   const { code } = await totp(parseTotp(secret));

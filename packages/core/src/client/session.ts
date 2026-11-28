@@ -16,9 +16,14 @@ import {
   deriveKek,
   encryptItem,
   openVaultKey,
+  publicKeyFingerprint,
+  rewrapItemKey,
   sealVaultKey,
   unlockAccount,
+  verifyPublicKeys,
+  type PublicKeys,
 } from "../crypto/keys.ts";
+import { type Manifest, type ManifestMember, type ManifestRole, type SignedManifest, nextManifest, signManifest, verifyManifest } from "../crypto/manifest.ts";
 import { KEY_STRETCHING, opaquePassword } from "../crypto/opaque-input.ts";
 import { formatSecretKey, generateSecretKey, parseSecretKey } from "../crypto/secret-key.ts";
 import type { ImportResult } from "../import/types.ts";
@@ -112,6 +117,8 @@ interface VaultCache {
   keyVersion: number;
   sealedKey: string;
   meta: string;
+  manifest: string | null;
+  manifestVersion: number;
   cursor: number;
   items: Record<string, ServerItem>;
   /** Highest item version ever seen, for rollback detection. */
@@ -131,6 +138,9 @@ interface DeviceState {
   bundle: AccountBundle;
   local: { salt: string; wrappedAk: string };
   vaultIds: string[];
+  /** Trust-on-first-use pins of other users' signing keys, and highest manifest version seen. */
+  pins?: Record<string, string>;
+  manifestSeen?: Record<string, number>;
 }
 
 const STATE_KEY = "paopass:state";
@@ -144,6 +154,15 @@ export interface VaultInfo {
   kind: "personal" | "shared";
   role: VaultCache["role"];
   itemCount: number;
+  ownerId: string;
+  memberCount: number;
+}
+
+export interface DirectoryUser {
+  id: string;
+  email: string;
+  publicKeys: PublicKeys;
+  fingerprint: string;
 }
 
 export interface DecryptedItem {
@@ -169,8 +188,17 @@ export interface AliasInfo {
 
 export interface IntegrityWarning {
   vaultId: string;
-  itemId: string;
-  reason: "rollback" | "decrypt_failed";
+  itemId?: string;
+  reason: "rollback" | "decrypt_failed" | "manifest_invalid" | "manifest_rollback" | "key_changed";
+}
+
+function parseManifest(s: string | null): SignedManifest | null {
+  if (!s) return null;
+  try {
+    return JSON.parse(s) as SignedManifest;
+  } catch {
+    return null;
+  }
 }
 
 // ---------- flows ----------
@@ -512,6 +540,8 @@ export class Session {
         kind: c.kind,
         role: c.role,
         itemCount: [...this.index.values()].filter((i) => i.vaultId === c.id && !i.trashed).length,
+        ownerId: c.ownerId,
+        memberCount: parseManifest(c.manifest)?.m.members.length ?? 1,
       }))
       .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "personal" ? -1 : 1));
   }
@@ -636,6 +666,8 @@ export class Session {
           keyVersion: v.keyVersion,
           sealedKey: v.sealedKey,
           meta: v.meta,
+          manifest: v.manifest,
+          manifestVersion: v.manifestVersion,
           cursor: v.cursor,
           items: { ...(prev?.items ?? {}) },
           maxVersion: { ...(prev?.maxVersion ?? {}) },
@@ -673,8 +705,176 @@ export class Session {
         await this.p.kv.set(STATE_KEY, this.st);
       }
       this.emit();
-      if (!more) return;
+      if (!more) {
+        await this.verifyManifests().catch(() => {});
+        return;
+      }
     }
+  }
+
+  // ----- sharing -----
+
+  private dir: DirectoryUser[] | undefined;
+
+  /** People on this instance, with verified self-signed keys and safety numbers. */
+  async directory(refresh = false): Promise<DirectoryUser[]> {
+    if (this.dir && !refresh) return this.dir;
+    const r = await this.api.request<{ users: { id: string; email: string; publicKeys: PublicKeys }[] }>("GET", "/account/directory");
+    this.dir = r.users
+      .filter((u) => verifyPublicKeys(u.id, u.publicKeys))
+      .map((u) => ({ ...u, fingerprint: publicKeyFingerprint(u.id, u.publicKeys) }));
+    return this.dir;
+  }
+
+  /** Signing key for a user, pinned on first use; a change raises a warning instead of being trusted. */
+  private async signingKeyOf(userId: string): Promise<string | undefined> {
+    if (userId === this.userId) return this.account.publicKeys.signPk;
+    this.st.pins ??= {};
+    const pinned = this.st.pins[userId];
+    const u = (await this.directory()).find((x) => x.id === userId);
+    if (!pinned) {
+      if (!u) return undefined;
+      this.st.pins[userId] = u.publicKeys.signPk;
+      await this.p.kv.set(STATE_KEY, this.st);
+      return u.publicKeys.signPk;
+    }
+    if (u && u.publicKeys.signPk !== pinned) this.warnings.push({ vaultId: "", reason: "key_changed" });
+    return pinned;
+  }
+
+  private async verifyManifests(): Promise<void> {
+    this.st.manifestSeen ??= {};
+    let changed = false;
+    for (const c of this.vaultCaches.values()) {
+      if (c.kind !== "shared" || !c.manifest) continue;
+      const sm = parseManifest(c.manifest);
+      const ownerPk = await this.signingKeyOf(c.ownerId);
+      const ok =
+        !!sm &&
+        !!ownerPk &&
+        sm.m.vaultId === c.id &&
+        sm.m.ownerId === c.ownerId &&
+        sm.m.version === c.manifestVersion &&
+        sm.m.members.some((x) => x.userId === this.userId) &&
+        verifyManifest(sm, fromB64u(ownerPk));
+      if (!ok) {
+        this.warnings.push({ vaultId: c.id, reason: "manifest_invalid" });
+        continue;
+      }
+      const seen = this.st.manifestSeen[c.id] ?? 0;
+      if (sm!.m.version < seen) this.warnings.push({ vaultId: c.id, reason: "manifest_rollback" });
+      else if (sm!.m.version > seen) {
+        this.st.manifestSeen[c.id] = sm!.m.version;
+        changed = true;
+      }
+    }
+    if (changed) await this.p.kv.set(STATE_KEY, this.st);
+  }
+
+  /** Current members of a vault (from its verified manifest), with e-mails. */
+  async members(vaultId: string): Promise<(ManifestMember & { email: string })[]> {
+    const c = this.vaultCaches.get(vaultId);
+    if (!c) throw new Error("unknown vault");
+    const sm = parseManifest(c.manifest);
+    const dir = await this.directory();
+    const list = sm?.m.members ?? [{ userId: this.userId, role: "owner" as const, fingerprint: publicKeyFingerprint(this.userId, this.account.publicKeys) }];
+    return list.map((m) => ({ ...m, email: dir.find((d) => d.id === m.userId)?.email ?? "?" }));
+  }
+
+  private currentManifest(c: VaultCache): Manifest {
+    const sm = parseManifest(c.manifest);
+    if (sm) return sm.m;
+    // Shared vaults created before manifests existed: start the chain now.
+    return { vaultId: c.id, version: 0, ownerId: c.ownerId, prevHash: "", members: [{ userId: this.userId, role: "owner", fingerprint: publicKeyFingerprint(this.userId, this.account.publicKeys) }] };
+  }
+
+  private ownedShared(vaultId: string): VaultCache {
+    const c = this.vaultCaches.get(vaultId);
+    if (!c) throw new Error("unknown vault");
+    if (c.kind !== "shared") throw new Error("the personal vault can't be shared; create a shared vault");
+    if (c.ownerId !== this.userId) throw new Error("only the vault owner can change members");
+    return c;
+  }
+
+  /**
+   * Share a vault. `expectedFingerprint` (the safety number you compared with the person) is
+   * checked against the directory to defeat a server that substitutes keys.
+   */
+  async shareVault(vaultId: string, userId: string, role: Exclude<ManifestRole, "owner">, expectedFingerprint?: string): Promise<void> {
+    await this.sync();
+    const c = this.ownedShared(vaultId);
+    const u = (await this.directory(true)).find((x) => x.id === userId);
+    if (!u) throw new Error("user not found");
+    if (expectedFingerprint && expectedFingerprint.replace(/\s/g, "") !== u.fingerprint.replace(/\s/g, "")) {
+      throw new Error("safety number does not match: do not share");
+    }
+    const cur = this.currentManifest(c);
+    if (cur.members.some((m) => m.userId === userId)) throw new Error("already a member");
+    const next = nextManifest(cur, [...cur.members, { userId, role, fingerprint: u.fingerprint }]);
+    const vk = this.vk(vaultId);
+    await this.api.request("POST", `/vaults/${vaultId}/members`, {
+      userId,
+      role,
+      keyVersion: vk.keyVersion,
+      sealedKey: await sealVaultKey(vk, userId, u.publicKeys.encPk),
+      manifest: JSON.stringify(signManifest(next, this.account.signSk)),
+      manifestVersion: next.version,
+    });
+    await this.sync();
+  }
+
+  async setMemberRole(vaultId: string, userId: string, role: Exclude<ManifestRole, "owner">): Promise<void> {
+    await this.sync();
+    const c = this.ownedShared(vaultId);
+    const cur = this.currentManifest(c);
+    const next = nextManifest(cur, cur.members.map((m) => (m.userId === userId ? { ...m, role } : m)));
+    await this.api.request("PUT", `/vaults/${vaultId}/members/${userId}`, {
+      role,
+      manifest: JSON.stringify(signManifest(next, this.account.signSk)),
+      manifestVersion: next.version,
+    });
+    await this.sync();
+  }
+
+  /**
+   * Remove a member and rotate the vault key so they can't read anything written afterwards.
+   * (Anything they already saw, they may have copied: rotate those passwords too.)
+   */
+  async removeMember(vaultId: string, userId: string): Promise<void> {
+    await this.rotateVaultKey(vaultId, userId);
+  }
+
+  async rotateVaultKey(vaultId: string, removeUserId?: string): Promise<void> {
+    await this.sync();
+    const c = this.ownedShared(vaultId);
+    const cur = this.currentManifest(c);
+    const remaining = cur.members.filter((m) => m.userId !== removeUserId);
+    const oldVk = this.vk(vaultId);
+    const newVk = await createVaultKey(vaultId, oldVk.keyVersion + 1);
+    const dir = await this.directory(true);
+    const members = [];
+    for (const m of remaining) {
+      const encPk = m.userId === this.userId ? this.account.publicKeys.encPk : dir.find((d) => d.id === m.userId)?.publicKeys.encPk;
+      if (!encPk) throw new Error(`no public key for member ${m.userId}`);
+      members.push({ userId: m.userId, sealedKey: await sealVaultKey(newVk, m.userId, encPk) });
+    }
+    const items = [];
+    for (const it of Object.values(c.items)) {
+      if (it.deleted || !it.wrappedKey) continue;
+      items.push({ id: it.id, wrappedKey: await rewrapItemKey(oldVk, newVk, it.id, it.wrappedKey) });
+    }
+    const name = this.vaultNames.get(vaultId) ?? "Vault";
+    const next = nextManifest(cur, remaining);
+    await this.api.request("POST", `/vaults/${vaultId}/rotate`, {
+      ...(removeUserId ? { removeUserId } : {}),
+      keyVersion: newVk.keyVersion,
+      meta: await encryptMeta(newVk, { name }),
+      members,
+      items,
+      manifest: JSON.stringify(signManifest(next, this.account.signSk)),
+      manifestVersion: next.version,
+    });
+    await this.sync();
   }
 
   private async applyVault(cache: VaultCache, fromNetwork: boolean): Promise<void> {
@@ -763,6 +963,22 @@ export class Session {
     }
   }
 
+  /**
+   * Move an item to another vault. Item ids and keys are bound to their vault, so this
+   * re-encrypts the item under the target vault (new id) and deletes the original.
+   */
+  async moveItem(id: string, toVaultId: string, payload?: ItemPayload): Promise<string> {
+    const cur = this.index.get(id);
+    if (!cur) throw new Error("item not found");
+    if (cur.vaultId === toVaultId) {
+      if (payload) await this.updateItem(id, payload);
+      return id;
+    }
+    const newId = await this.createItem(toVaultId, { ...(payload ?? cur.payload), updatedAt: Date.now() });
+    await this.deleteItem(id);
+    return newId;
+  }
+
   trashItem(id: string) {
     const cur = this.index.get(id);
     if (!cur) throw new Error("item not found");
@@ -786,10 +1002,18 @@ export class Session {
   async createVault(name: string): Promise<string> {
     const id = crypto.randomUUID();
     const vk = await createVaultKey(id);
+    const m1: Manifest = {
+      vaultId: id,
+      version: 1,
+      ownerId: this.userId,
+      prevHash: "",
+      members: [{ userId: this.userId, role: "owner", fingerprint: publicKeyFingerprint(this.userId, this.account.publicKeys) }],
+    };
     await this.api.request("POST", "/vaults", {
       id,
       meta: await encryptMeta(vk, { name }),
       sealedKey: await sealVaultKey(vk, this.userId, this.account.publicKeys.encPk),
+      manifest: JSON.stringify(signManifest(m1, this.account.signSk)),
     });
     await this.sync();
     return id;

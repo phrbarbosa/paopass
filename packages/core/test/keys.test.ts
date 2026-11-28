@@ -86,3 +86,36 @@ describe("vaults and items", () => {
     await expect(decryptItem(vk, { ...a, version: 4 })).rejects.toBeInstanceOf(DecryptError);
   });
 });
+
+import { canonicalManifest, manifestHash, nextManifest, signManifest, verifyManifest } from "../src/crypto/manifest.ts";
+import { generateSignKeyPair } from "../src/crypto/sign.ts";
+import { rewrapItemKey } from "../src/crypto/keys.ts";
+
+describe("membership manifests", () => {
+  it("are canonical, signed by the owner, and chained", () => {
+    const owner = generateSignKeyPair();
+    const m1 = { vaultId: "v", version: 1, ownerId: "o", prevHash: "", members: [{ userId: "o", role: "owner" as const, fingerprint: "1" }] };
+    const s1 = signManifest(m1, owner.secretKey);
+    expect(verifyManifest(s1, owner.publicKey)).toBe(true);
+    // member order doesn't matter for the signature
+    const m2 = nextManifest(m1, [{ userId: "z", role: "read", fingerprint: "2" }, ...m1.members]);
+    const s2 = signManifest(m2, owner.secretKey);
+    expect(verifyManifest({ ...s2, m: { ...m2, members: [...m2.members].reverse() } }, owner.publicKey)).toBe(true);
+    expect(m2.prevHash).toBe(manifestHash(m1));
+    expect(canonicalManifest(m2)).toContain('"version":2');
+    // a server adding a member (or anyone but the owner signing) is detected
+    const forged = { ...s2, m: { ...m2, members: [...m2.members, { userId: "eve", role: "write" as const, fingerprint: "3" }] } };
+    expect(verifyManifest(forged, owner.publicKey)).toBe(false);
+    const eve = generateSignKeyPair();
+    expect(verifyManifest(signManifest(forged.m, eve.secretKey), owner.publicKey)).toBe(false);
+  });
+
+  it("re-wraps item keys on rotation without touching content", async () => {
+    const vk1 = await createVaultKey("v", 1);
+    const vk2 = await createVaultKey("v", 2);
+    const e = await encryptItem(vk1, "i", 1, { title: "t" });
+    const wrapped = await rewrapItemKey(vk1, vk2, "i", e.wrappedKey);
+    expect(await decryptItem(vk2, { ...e, keyVersion: 2, wrappedKey: wrapped })).toEqual({ title: "t" });
+    await expect(decryptItem(vk1, { ...e, keyVersion: 1, wrappedKey: wrapped })).rejects.toBeInstanceOf(DecryptError);
+  });
+});

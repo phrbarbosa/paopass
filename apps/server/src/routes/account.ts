@@ -52,3 +52,13 @@ account.get("/users/:id/public-keys", async (c) => {
   if (!u) throw new ApiError("not_found", "user not found");
   return c.json({ id: u.id, email: u.email, publicKeys: { encPk: u.enc_pk, signPk: u.sign_pk, selfSig: u.self_sig } });
 });
+
+/** Everyone on this instance you could share a vault with (family scope). */
+account.get("/directory", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    "SELECT id, email, enc_pk, sign_pk, self_sig FROM users WHERE disabled_at IS NULL ORDER BY email",
+  ).all<{ id: string; email: string; enc_pk: string; sign_pk: string; self_sig: string }>();
+  return c.json({
+    users: results.map((u) => ({ id: u.id, email: u.email, publicKeys: { encPk: u.enc_pk, signPk: u.sign_pk, selfSig: u.self_sig } })),
+  });
+});

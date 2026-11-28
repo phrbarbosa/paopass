@@ -101,7 +101,7 @@
       </select>
     {/if}
     {#if vaults.length > 1}
-      <select aria-label={t("Vaults")} bind:value={vaultId} disabled={!isNew} style="width:auto">
+      <select aria-label={t("Vaults")} bind:value={vaultId} style="width:auto">
         {#each vaults.filter((v) => v.writable) as v (v.id)}<option value={v.id}>{v.name}</option>{/each}
       </select>
     {/if}

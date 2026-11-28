@@ -111,7 +111,7 @@ async () => {
        }
     }
     if(vaults.length > 1){
-       { svelteHTML.createElement("select", {       "aria-label":t("Vaults"),"bind:value":vaultId,"disabled":!isNew,"style":`width:auto`,});/*Ωignore_startΩ*/() => vaultId = __sveltets_2_any(null);/*Ωignore_endΩ*/
+       { svelteHTML.createElement("select", {     "aria-label":t("Vaults"),"bind:value":vaultId,"style":`width:auto`,});/*Ωignore_startΩ*/() => vaultId = __sveltets_2_any(null);/*Ωignore_endΩ*/
            for(let v of __sveltets_2_ensureArray(vaults.filter((v) => v.writable))){v.id; { svelteHTML.createElement("option", { "value":v.id,});v.name; }}
        }
     }

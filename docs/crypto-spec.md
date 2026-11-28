@@ -12,9 +12,8 @@ alters bytes on the wire or at rest MUST bump the relevant version byte/label.
   cannot run an offline dictionary attack, because every password-derived value also depends on
   a 128-bit Secret Key that never leaves the user's devices (two-secret key derivation, 2SKD).
 - **Malicious server resistance**: a server that rewrites, swaps, replays or reorders stored
-  ciphertexts is detected by clients (AEAD with context binding, per-item version counters;
-  signed vault membership manifests for shared vaults are specified in §4.4 and land with
-  family sharing). A malicious server can still deny service or delete data.
+  ciphertexts is detected by clients (AEAD with context binding, per-item version counters,
+  signed vault membership manifests). A malicious server can still deny service or delete data.
 - **Harvest-now-decrypt-later**: all key transport between users is hybrid post-quantum
   (X-Wing = ML-KEM-768 + X25519). Symmetric primitives are 256-bit.
 - **Out of scope**: compromised client device/OS/browser, malicious browser extensions with full
@@ -187,9 +186,21 @@ manifest = json{ vault_id, version, prev_hash, members: [{ user_id, role, finger
 signature = Ed25519(owner.sig_sk, "paopass/v1/manifest" ‖ canonical_json(manifest))
 ```
 
-Clients only seal/accept vault keys for members listed in the latest manifest they can verify
-against the owner's pinned signing key, and refuse a manifest whose `version` decreases or whose
-`prev_hash` does not chain. This prevents a malicious server from silently adding a member.
+Canonical form: JSON with fixed key order `{vaultId, version, ownerId, prevHash, members}`,
+members sorted by `userId`, each `{userId, role, fingerprint}`. Only the owner changes
+membership; every change is version + 1 with `prevHash = b64u(SHA-256(canonical(previous)))`.
+
+Clients verify the manifest of every shared vault after each sync against the owner's signing
+key, pinned on first use (TOFU) — a later change of that key raises a warning instead of being
+trusted. A manifest that fails verification, omits the current user, or whose version is lower
+than the highest seen raises an integrity warning. When adding a member, the owner checks the
+member's safety number (compared out of band) before sealing the vault key.
+
+**Removing a member rotates the vault key** (`key_version + 1`): a fresh VK is sealed to each
+remaining member, every item key is re-wrapped under it (item content is untouched), the vault
+metadata is re-encrypted, and item history encrypted under the old key is discarded. Anything
+the removed member already decrypted may have been copied; the UI tells the owner to change
+those passwords.
 
 ## 5. Sessions and device binding
 

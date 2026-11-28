@@ -7,11 +7,12 @@
   import Health from "./Health.svelte";
   import Settings from "./Settings.svelte";
   import Aliases from "./Aliases.svelte";
+  import Share from "./Share.svelte";
   import { app, lockNow, toast } from "../lib/app.svelte.ts";
   import { t } from "../lib/i18n.ts";
   import { TYPE_ICON, blank, subtitle } from "../lib/types.ts";
 
-  type View = "items" | "generator" | "import" | "health" | "aliases" | "settings";
+  type View = "items" | "generator" | "import" | "health" | "aliases" | "settings" | "share";
   type Filter = { kind: "all" } | { kind: "favorites" } | { kind: "trash" } | { kind: "vault"; id: string };
 
   let view = $state<View>("items");
@@ -20,6 +21,7 @@
   let selectedId = $state<string | null>(null);
   let editing = $state<null | { isNew: boolean; payload: ItemPayload; vaultId: string }>(null);
   let navOpen = $state(false);
+  let shareVaultId = $state("");
 
   const s = $derived(app.session!);
   const vaults = $derived.by(() => {
@@ -60,6 +62,8 @@
     try {
       if (editing.isNew) {
         selectedId = await s.createItem(editing.vaultId, p);
+      } else if (selected && editing.vaultId !== selected.vaultId) {
+        selectedId = await s.moveItem(selectedId!, editing.vaultId, p);
       } else {
         await s.updateItem(selectedId!, p);
       }
@@ -119,9 +123,14 @@
     <div class="group">
       <div class="label">{t("Vaults")}</div>
       {#each vaults as v (v.id)}
-        <button class:active={view === "items" && filter.kind === "vault" && filter.id === v.id} onclick={() => go("items", { kind: "vault", id: v.id })}>
-          <span class="grow">{v.name}</span><span class="count">{v.itemCount}</span>
-        </button>
+        <div class="vault-row">
+          <button class:active={view === "items" && filter.kind === "vault" && filter.id === v.id} onclick={() => go("items", { kind: "vault", id: v.id })}>
+            <span class="grow">{v.name}{v.memberCount > 1 ? " 👥" : ""}</span><span class="count">{v.itemCount}</span>
+          </button>
+          {#if v.kind === "shared"}
+            <button class="share-btn" title={t("Share")} aria-label="{t('Share')} {v.name}" onclick={() => { shareVaultId = v.id; go("share"); }}>⋯</button>
+          {/if}
+        </div>
       {/each}
       <button class="ghost small" onclick={newVault}>+ {t("New vault")}</button>
     </div>
@@ -191,6 +200,8 @@
         <div class="card"><Generator /></div>
       {:else if view === "import"}
         <Import ondone={() => go("items", { kind: "all" })} />
+      {:else if view === "share"}
+        <Share vaultId={shareVaultId} />
       {:else if view === "aliases"}
         <Aliases />
       {:else if view === "health"}
@@ -227,6 +238,9 @@
   .group .label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0.25rem 0.5rem; }
   .group button { border: none; background: none; justify-content: flex-start; padding: 0.45rem 0.6rem; }
   .group button.active { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+  .vault-row { display: flex; }
+  .vault-row > button:first-child { flex: 1; min-width: 0; }
+  .share-btn { padding: 0.3rem 0.5rem !important; color: var(--muted); }
   .grow { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; }
   .count { font-size: 0.75rem; color: var(--muted); }
   .list { grid-row: 2; border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
