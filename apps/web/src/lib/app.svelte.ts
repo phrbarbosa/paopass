@@ -5,15 +5,15 @@ import { t } from "./i18n.ts";
 export type Phase = "loading" | "welcome" | "locked" | "kit" | "vault";
 
 export const app = $state({
-  phase: "loading" as Phase,
+  phase: "loading",
   session: null as Session | null,
   locked: null as LockedDevice | null,
   /** Bumped on every session change so derived lists recompute. */
   rev: 0,
   offline: false,
-  pendingSecretKey: "" as string,
-  pendingRecoveryKey: "" as string,
-  toast: "" as string,
+  pendingSecretKey: "",
+  pendingRecoveryKey: "",
+  toast: "",
   autoLockMin: Number(safeGet("paopass:autolock") ?? 15),
 });
 

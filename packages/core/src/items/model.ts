@@ -72,7 +72,7 @@ export interface LoginItem extends Base<"login"> {
   passwordUpdatedAt?: number;
 }
 
-export interface NoteItem extends Base<"note"> {}
+export type NoteItem = Base<"note">;
 
 export interface CardItem extends Base<"card"> {
   cardholder?: string;
@@ -113,7 +113,8 @@ export interface SshKeyItem extends Base<"sshKey"> {
 export interface WifiItem extends Base<"wifi"> {
   ssid?: string;
   password?: string;
-  security?: "wpa" | "wpa2" | "wpa3" | "wep" | "none" | string;
+  /** "wpa" | "wpa2" | "wpa3" | "wep" | "none", or any other value from an import. */
+  security?: string;
 }
 
 /** An e-mail alias that forwards to the user's mailbox (managed by /aliases). */
@@ -121,17 +122,9 @@ export interface AliasItem extends Base<"alias"> {
   address: string;
 }
 
-export interface CustomItem extends Base<"custom"> {}
+export type CustomItem = Base<"custom">;
 
-export type ItemPayload =
-  | LoginItem
-  | NoteItem
-  | CardItem
-  | IdentityItem
-  | SshKeyItem
-  | WifiItem
-  | AliasItem
-  | CustomItem;
+export type ItemPayload = LoginItem | NoteItem | CardItem | IdentityItem | SshKeyItem | WifiItem | AliasItem | CustomItem;
 
 export const ITEM_TYPES: readonly ItemType[] = ["login", "note", "card", "identity", "sshKey", "wifi", "alias", "custom"];
 

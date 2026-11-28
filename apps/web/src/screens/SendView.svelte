@@ -13,10 +13,14 @@
   let remaining = $state(0);
 
   const post = (path: string, body: unknown) =>
-    fetch(`/api/v1/public/sends/${encodeURIComponent(id)}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    fetch(`/api/v1/public/sends/${encodeURIComponent(id)}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
 
   if (id && key) {
-    post("/info", {}).then(async (r) => {
+    void post("/info", {}).then(async (r) => {
       if (!r.ok) return (phase = "gone");
       salt = (await r.json()).passwordSalt;
       phase = "ready";
@@ -64,7 +68,7 @@
         </form>
       {:else if payload}
         {#if payload.title}<h2>{payload.title}</h2>{/if}
-        <pre style="white-space:pre-wrap;overflow-wrap:anywhere;margin:0" class="secret-key" >{payload.text}</pre>
+        <pre style="white-space:pre-wrap;overflow-wrap:anywhere;margin:0" class="secret-key">{payload.text}</pre>
         <div class="row"><CopyField value={payload.text} /></div>
         <p class="muted small">{remaining > 0 ? t("{n} views left", { n: remaining }) : t("This was the last view.")}</p>
       {/if}

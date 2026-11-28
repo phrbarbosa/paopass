@@ -24,7 +24,10 @@
     checking = true;
     error = "";
     checked = 0;
+    // Plain local maps (not component state): the result is assigned once at the end.
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity
     const out = new Map<string, number>();
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity
     const cache = new Map<string, number>();
     try {
       for (const i of withPw) {
@@ -71,7 +74,8 @@
           <tr>
             <td><button class="ghost" onclick={() => onopen(r.i.id)}>{TYPE_ICON[r.i.payload.type]} {r.i.payload.title}</button></td>
             <td class="small">
-              {#if r.breached}<span class="badge danger">{t("Breached")}</span> {t("seen {n} times in breaches", { n: r.breached.toLocaleString() })}<br />{/if}
+              {#if r.breached}<span class="badge danger">{t("Breached")}</span>
+                {t("seen {n} times in breaches", { n: r.breached.toLocaleString() })}<br />{/if}
               {#if r.reused}<span class="badge warn">{t("Reused")}</span> {t("used in {n} items", { n: r.reused })}<br />{/if}
               {#if r.weak}<span class="badge warn">{t("Weak")}</span>{/if}
             </td>

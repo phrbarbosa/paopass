@@ -39,21 +39,33 @@ export default defineContentScript({
     };
 
     // Classic form submits.
-    document.addEventListener("submit", (e) => {
-      const form = e.target as HTMLFormElement;
-      const pw = passwordFields(form)[0];
-      if (pw) report(pw);
-    }, true);
+    document.addEventListener(
+      "submit",
+      (e) => {
+        const form = e.target as HTMLFormElement;
+        const pw = passwordFields(form)[0];
+        if (pw) report(pw);
+      },
+      true,
+    );
     // SPA logins: Enter in a password field, or clicking a button near one.
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && (e.target as HTMLInputElement)?.type === "password") report(e.target as HTMLInputElement);
-    }, true);
-    document.addEventListener("click", (e) => {
-      const b = (e.target as HTMLElement)?.closest?.("button, input[type=submit], [role=button]");
-      if (!b) return;
-      const scope = (b as HTMLButtonElement).form ?? b.closest("form") ?? document;
-      const pw = passwordFields(scope)[0];
-      if (pw?.value) report(pw);
-    }, true);
+    document.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key === "Enter" && (e.target as HTMLInputElement)?.type === "password") report(e.target as HTMLInputElement);
+      },
+      true,
+    );
+    document.addEventListener(
+      "click",
+      (e) => {
+        const b = (e.target as HTMLElement)?.closest?.("button, input[type=submit], [role=button]");
+        if (!b) return;
+        const scope = (b as HTMLButtonElement).form ?? b.closest("form") ?? document;
+        const pw = passwordFields(scope)[0];
+        if (pw?.value) report(pw);
+      },
+      true,
+    );
   },
 });

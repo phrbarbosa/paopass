@@ -5,6 +5,8 @@ import { join, resolve } from "node:path";
 
 const EXT = resolve(import.meta.dirname, "../../extension/.output/chrome-mv3");
 const EMAIL = "ext-owner@example.com";
+// Throwaway account on a fresh local instance created by the test run.
+// nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_password
 const PASSWORD = "extension master password";
 
 const LOGIN_PAGE = `<!doctype html><title>Login</title>
@@ -95,11 +97,13 @@ test("extension logs in, fills only matching sites, and offers to save new login
   // ---- submitting new credentials on the site offers an update
   await site.locator("input[name=pw]").fill("a-brand-new-password");
   await site.getByRole("button", { name: "Sign in" }).click();
-  await expect.poll(async () => (await rpc(popup, { t: "pendingSave", tabId: siteTab.id })).data, { timeout: 10_000 }).toMatchObject({
-    username: "alice@example.com",
-    password: "a-brand-new-password",
-    existingId: item.id,
-  });
+  await expect
+    .poll(async () => (await rpc(popup, { t: "pendingSave", tabId: siteTab.id })).data, { timeout: 10_000 })
+    .toMatchObject({
+      username: "alice@example.com",
+      password: "a-brand-new-password",
+      existingId: item.id,
+    });
   expect((await rpc(popup, { t: "savePending", tabId: siteTab.id })).ok).toBe(true);
   expect((await rpc(popup, { t: "item", id: item.id })).data.password).toBe("a-brand-new-password");
 

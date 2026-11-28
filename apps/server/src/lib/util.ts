@@ -1,6 +1,11 @@
-import { b64u, concat, fromB64u, lp, utf8 } from "@paopass/core";
+import { b64u, concat, equalBytes, fromB64u, lp, utf8 } from "@paopass/core";
 
 export const now = () => Date.now();
+
+/** Constant-time string comparison (for tokens, codes and hashes). */
+export function timingSafeEqual(a: string, b: string): boolean {
+  return equalBytes(utf8(a), utf8(b));
+}
 
 export function randomToken(bytes = 32): string {
   const b = new Uint8Array(bytes);
@@ -10,7 +15,7 @@ export function randomToken(bytes = 32): string {
 
 export async function sha256b64u(s: string | Uint8Array): Promise<string> {
   const data = typeof s === "string" ? utf8(s) : s;
-  return b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", data as Uint8Array<ArrayBuffer>)));
+  return b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", data)));
 }
 
 /** RFC 7638 JWK thumbprint for an EC public key. */
@@ -19,7 +24,7 @@ export async function jwkThumbprint(jwk: { crv: string; kty: string; x: string; 
 }
 
 export async function hmacKey(raw: Uint8Array): Promise<CryptoKey> {
-  return crypto.subtle.importKey("raw", raw as Uint8Array<ArrayBuffer>, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+  return crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 }
 
 export async function hmac(key: CryptoKey, ...parts: (string | Uint8Array)[]): Promise<Uint8Array> {

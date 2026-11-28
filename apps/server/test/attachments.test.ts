@@ -8,9 +8,9 @@ function platform(): Platform {
   const worker = (exports as unknown as { default: Fetcher }).default;
   return {
     baseUrl: "https://pass.test/api/v1",
-    opaque: opaque as unknown as Platform["opaque"],
+    opaque: opaque,
     kv: new MemoryKV(),
-    fetch: ((i: RequestInfo | URL, init?: RequestInit) => worker.fetch(i as string, init)) as typeof fetch,
+    fetch: (i: RequestInfo | URL, init?: RequestInit) => worker.fetch(i, init),
     localKdf: fast,
   };
 }
@@ -18,7 +18,12 @@ const R2 = () => (env as unknown as { FILES: R2Bucket }).FILES;
 
 describe("attachments", () => {
   it("uploads ciphertext only, downloads and decrypts, survives moves, and is cleaned up on delete", async () => {
-    const { session: a } = await register(platform(), { email: "files@example.com", password: "files password 1", bootstrap: "test-bootstrap-token", deviceName: "x" });
+    const { session: a } = await register(platform(), {
+      email: "files@example.com",
+      password: "files password 1",
+      bootstrap: "test-bootstrap-token",
+      deviceName: "x",
+    });
     const id = await a.createItem(a.personalVaultId!, { type: "note", title: "passport scan", createdAt: 0, updatedAt: 0 });
     const bytes = randomBytes(200_000);
     bytes.set(new TextEncoder().encode("%PDF-1.7 PASSPORT"), 0);
@@ -35,7 +40,12 @@ describe("attachments", () => {
 
     // another user can't fetch it
     const inv = await a.api.request<{ code: string }>("POST", "/admin/invites", { email: "nosy@example.com", role: "member" });
-    const { session: b } = await register(platform(), { email: "nosy@example.com", password: "nosy password 1", invite: inv.code, deviceName: "y" });
+    const { session: b } = await register(platform(), {
+      email: "nosy@example.com",
+      password: "nosy password 1",
+      invite: inv.code,
+      deviceName: "y",
+    });
     await expect(b.api.binary("GET", `/vaults/${a.personalVaultId}/attachments/${att.id}`)).rejects.toMatchObject({ status: 404 });
 
     // move to a shared vault: attachment is carried over (new id), old object removed
@@ -45,7 +55,7 @@ describe("attachments", () => {
     expect(att2.id).not.toBe(att.id);
     expect((await a.getAttachment(moved, att2.id)).bytes).toEqual(bytes);
     const { runMaintenance } = await import("../src/maintenance.ts");
-    await runMaintenance(env as never);
+    await runMaintenance(env);
     expect(await R2().get(`v/${a.personalVaultId}/${att.id}`)).toBeNull();
 
     // removing the attachment deletes the object

@@ -22,16 +22,16 @@ alters bytes on the wire or at rest MUST bump the relevant version byte/label.
 
 ## 1. Primitives
 
-| Use | Primitive | Implementation |
-|---|---|---|
-| Password authentication + key stretching | OPAQUE (RFC 9807), ristretto255 + SHA-512, Argon2id KSF | `opaque-ke` via `@serenity-kit/opaque` |
-| Argon2id parameters | m = 64 MiB, t = 3, p = 4 (RFC 9106 §4 "second recommended") | serenity `memory-constrained` |
-| Symmetric AEAD | AES-256-GCM, 96-bit random nonce, 128-bit tag | WebCrypto |
-| KDF | HKDF-SHA-256 | WebCrypto |
-| Hybrid KEM | X-Wing (draft-connolly-cfrg-xwing-kem), ML-KEM-768 + X25519 | `@noble/post-quantum` `ml_kem768_x25519` |
-| Signatures | Ed25519 | `@noble/curves` |
-| Hash | SHA-256 | WebCrypto / `@noble/hashes` |
-| Randomness | `crypto.getRandomValues` | platform CSPRNG |
+| Use                                      | Primitive                                                   | Implementation                           |
+| ---------------------------------------- | ----------------------------------------------------------- | ---------------------------------------- |
+| Password authentication + key stretching | OPAQUE (RFC 9807), ristretto255 + SHA-512, Argon2id KSF     | `opaque-ke` via `@serenity-kit/opaque`   |
+| Argon2id parameters                      | m = 64 MiB, t = 3, p = 4 (RFC 9106 §4 "second recommended") | serenity `memory-constrained`            |
+| Symmetric AEAD                           | AES-256-GCM, 96-bit random nonce, 128-bit tag               | WebCrypto                                |
+| KDF                                      | HKDF-SHA-256                                                | WebCrypto                                |
+| Hybrid KEM                               | X-Wing (draft-connolly-cfrg-xwing-kem), ML-KEM-768 + X25519 | `@noble/post-quantum` `ml_kem768_x25519` |
+| Signatures                               | Ed25519                                                     | `@noble/curves`                          |
+| Hash                                     | SHA-256                                                     | WebCrypto / `@noble/hashes`              |
+| Randomness                               | `crypto.getRandomValues`                                    | platform CSPRNG                          |
 
 Binary values are encoded as unpadded base64url (RFC 4648 §5) in JSON. Text is UTF-8.
 
@@ -39,7 +39,7 @@ Binary values are encoded as unpadded base64url (RFC 4648 §5) in JSON. Text is 
 
 ### 2.1 Associated data (`aad`)
 
-Every AEAD operation binds a *context* so a ciphertext produced for one purpose, user, vault,
+Every AEAD operation binds a _context_ so a ciphertext produced for one purpose, user, vault,
 item, field or version cannot be accepted in another:
 
 ```
@@ -89,7 +89,7 @@ SK is stored on each trusted device (extension storage / IndexedDB) and in the u
 opaque_password = NFKC(master_password) ‖ U+0000 ‖ base64url(SK)
 ```
 
-Because SK is mixed in *before* Argon2id and OPAQUE, the OPAQUE registration record stored on
+Because SK is mixed in _before_ Argon2id and OPAQUE, the OPAQUE registration record stored on
 the server cannot be attacked offline even by someone who also holds the server's OPAQUE setup
 secret: they would have to guess 128 random bits in addition to the password.
 
@@ -192,7 +192,7 @@ timestamps and the vault an item belongs to.
 ### 4.3 Attachments
 
 Attachment key `FK` (32 bytes, one per file) is stored inside the item payload. The file is
-split into 64 KiB segments; segment *i* is `enc(FK, seg_i, aad("attachment", attachment_id, str(i), last?"1":"0"))`
+split into 64 KiB segments; segment _i_ is `enc(FK, seg_i, aad("attachment", attachment_id, str(i), last?"1":"0"))`
 and the stored object is the concatenation. The `last` flag prevents truncation; the index
 prevents reordering; the attachment id prevents splicing between files. Moving an item to
 another vault re-encrypts its attachments under new ids.
@@ -272,7 +272,7 @@ password costs nothing. Views and expiry are enforced by the server.
 
 - JavaScript cannot guarantee secret erasure from memory; keys live as long as the unlocked
   session. Auto-lock clears references and, where possible, uses non-extractable `CryptoKey`s.
-- Ed25519 signatures are not post-quantum. A future quantum adversary could forge *new*
+- Ed25519 signatures are not post-quantum. A future quantum adversary could forge _new_
   manifests, but could not decrypt recorded traffic. Upgrade path: hybrid Ed25519 + ML-DSA-65.
 - The server learns metadata: number of items, sizes, timestamps, vault membership graph, alias
   addresses (needed to route mail), and IP addresses.

@@ -1,0 +1,43 @@
+# Gitleaks: default ruleset + PaoPass-specific secrets. A committed Emergency Kit, Recovery Kit
+# or instance secret is a critical incident (see docs/security/incident-response.md).
+title = "PaoPass gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "paopass-secret-key"
+description = "PaoPass Secret Key (Emergency Kit)"
+regex = '''\bPP1-[0-9A-HJKMNP-TV-Z]{5}(?:-[0-9A-HJKMNP-TV-Z]{4,5}){5}\b'''
+keywords = ["pp1-"]
+
+[[rules]]
+id = "paopass-recovery-key"
+description = "PaoPass Recovery Key (Recovery Kit)"
+regex = '''\bPPR1-[0-9A-HJKMNP-TV-Z]{5}(?:-[0-9A-HJKMNP-TV-Z]{1,5}){10}\b'''
+keywords = ["ppr1-"]
+
+[[rules]]
+id = "paopass-setup-code"
+description = "PaoPass device setup code"
+regex = '''\bPPS1-[0-9A-Za-z_-]{30,}\b'''
+keywords = ["pps1-"]
+
+[[rules]]
+id = "paopass-instance-secret"
+description = "PaoPass Worker secret (OPAQUE_SERVER_SETUP / TOKEN_KEY / BOOTSTRAP_TOKEN)"
+regex = '''(?i)\b(OPAQUE_SERVER_SETUP|TOKEN_KEY(?:_PREVIOUS)?|BOOTSTRAP_TOKEN)\b\s*[=:]\s*["']?([A-Za-z0-9_-]{24,})'''
+secretGroup = 2
+keywords = ["opaque_server_setup", "token_key", "bootstrap_token"]
+
+[allowlist]
+description = "Public test vectors (all-zero or fixed-seed keys used by unit tests)"
+paths = [
+  '''packages/core/test/__snapshots__/secret-key\.test\.ts\.snap''',
+  '''security/semgrep/paopass\.ts''',
+]
+regexes = [
+  '''PP1-00000-00000-00000-00000-00000-0000''',
+  # Format placeholders in docs/comments
+  '''PP1-XXXXX(-XXXXX){4}-XXXX''',
+]

@@ -5,9 +5,7 @@ import { hex, randomBytes } from "../src/crypto/bytes.ts";
 
 describe("aad", () => {
   it("has a stable byte encoding (test vector)", () => {
-    expect(hex(aad("item", "v1", "i1"))).toBe(
-      "70616f706173732f7631" + "00000004" + "6974656d" + "00000002" + "7631" + "00000002" + "6931",
-    );
+    expect(hex(aad("item", "v1", "i1"))).toBe("70616f706173732f7631" + "00000004" + "6974656d" + "00000002" + "7631" + "00000002" + "6931");
   });
   it("is injective", () => {
     expect(hex(aad("item", "ab", "c"))).not.toBe(hex(aad("item", "a", "bc")));

@@ -23,8 +23,14 @@ admin.post("/invites", async (c) => {
   const code = randomToken(18);
   const ts = now();
   await c.env.DB.batch([
-    c.env.DB.prepare("INSERT INTO invites (code_hash, email, role, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .bind(await sha256b64u(code), body.email, body.role, userId, ts, ts + INVITE_TTL_MS),
+    c.env.DB.prepare("INSERT INTO invites (code_hash, email, role, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)").bind(
+      await sha256b64u(code),
+      body.email,
+      body.role,
+      userId,
+      ts,
+      ts + INVITE_TTL_MS,
+    ),
     auditStmt(c.env, c.req.raw, { userId, event: "invite.created", detail: { email: body.email, role: body.role } }),
   ]);
   // The code is returned once and never stored in clear.

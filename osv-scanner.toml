@@ -1,0 +1,7 @@
+# OSV-Scanner exceptions. Each one needs a reason (>= 10 chars) and ignoreUntil (checked by
+# scripts/check-config.mjs). Example:
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# ignoreUntil = 2027-01-31
+# reason = "Dev-only dependency; vulnerable code path not reachable (see docs/security/vuln-management.md)"

@@ -26,13 +26,29 @@ import {
   verifyPublicKeys,
   type PublicKeys,
 } from "../crypto/keys.ts";
-import { type Manifest, type ManifestMember, type ManifestRole, type SignedManifest, nextManifest, signManifest, verifyManifest } from "../crypto/manifest.ts";
+import {
+  type Manifest,
+  type ManifestMember,
+  type ManifestRole,
+  type SignedManifest,
+  nextManifest,
+  signManifest,
+  verifyManifest,
+} from "../crypto/manifest.ts";
 import { KEY_STRETCHING, opaquePassword } from "../crypto/opaque-input.ts";
 import { formatSecretKey, generateSecretKey, parseSecretKey } from "../crypto/secret-key.ts";
 import { sealSend } from "../crypto/send.ts";
 import { decryptFile, encryptFile } from "../crypto/attachment.ts";
 import type { Attachment } from "../items/model.ts";
-import { formatRecoveryKey, generateRecoveryKey, parseRecoveryKey, recoveryAuth, recoveryVerifier, unwrapAkWithRecovery, wrapAkForRecovery } from "../crypto/recovery.ts";
+import {
+  formatRecoveryKey,
+  generateRecoveryKey,
+  parseRecoveryKey,
+  recoveryAuth,
+  recoveryVerifier,
+  unwrapAkWithRecovery,
+  wrapAkForRecovery,
+} from "../crypto/recovery.ts";
 import type { ImportResult } from "../import/types.ts";
 import type { ExportFile } from "../import/paopass.ts";
 import { TRASHED_TAG } from "../import/protonpass.ts";
@@ -273,17 +289,17 @@ export async function register(
   const { bundle, account } = await createAccount(kek, start.userId, vaultId);
   const vk = await createVaultKey(vaultId);
   const device = await generateDeviceKey();
-  const res = await api.public<{ role: DeviceState["role"]; email: string; session: { accessToken: string; refreshToken: string; expiresIn: number } }>(
-    "POST",
-    "/auth/register/finish",
-    {
-      ticket: start.ticket,
-      registrationRecord: fin.registrationRecord,
-      account: bundle,
-      personalVault: { id: vaultId, meta: await encryptMeta(vk, { name: "Personal" }), sealedKey: await selfWrapVaultKey(account, vk) },
-      device: { name: o.deviceName, jwk: device.jwk },
-    },
-  );
+  const res = await api.public<{
+    role: DeviceState["role"];
+    email: string;
+    session: { accessToken: string; refreshToken: string; expiresIn: number };
+  }>("POST", "/auth/register/finish", {
+    ticket: start.ticket,
+    registrationRecord: fin.registrationRecord,
+    account: bundle,
+    personalVault: { id: vaultId, meta: await encryptMeta(vk, { name: "Personal" }), sealedKey: await selfWrapVaultKey(account, vk) },
+    device: { name: o.deviceName, jwk: device.jwk },
+  });
   const ak = await rawAk(kek, start.userId, bundle);
   const state: DeviceState = {
     v: 1,
@@ -325,10 +341,14 @@ export async function login(
   const device = existing && existing.email === o.email.toLowerCase() ? existing.device : await generateDeviceKey();
   const api = makeApi(p);
   const { clientLoginState, startLoginRequest } = p.opaque.client.startLogin({ password: pw });
-  const start = await api.public<{ userId: string; loginResponse: string; ticket: string; serverIdentifier: string }>("POST", "/auth/login/start", {
-    email: o.email,
-    startLoginRequest,
-  });
+  const start = await api.public<{ userId: string; loginResponse: string; ticket: string; serverIdentifier: string }>(
+    "POST",
+    "/auth/login/start",
+    {
+      email: o.email,
+      startLoginRequest,
+    },
+  );
   const fin = p.opaque.client.finishLogin({
     password: pw,
     clientLoginState,
@@ -339,7 +359,9 @@ export async function login(
   if (!fin) throw new ApiError(401, "invalid_credentials", "wrong e-mail, password or Secret Key");
   const macKey = await crypto.subtle.importKey("raw", fromB64u(fin.sessionKey), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const deviceMac = b64u(
-    new Uint8Array(await crypto.subtle.sign("HMAC", macKey, concat(lp("paopass/v1/device-bind"), lp(await jwkThumbprint(device.jwk)), lp(start.userId)))),
+    new Uint8Array(
+      await crypto.subtle.sign("HMAC", macKey, concat(lp("paopass/v1/device-bind"), lp(await jwkThumbprint(device.jwk)), lp(start.userId))),
+    ),
   );
   type LoginOk = {
     userId: string;
@@ -380,9 +402,11 @@ export async function login(
     refreshToken: await sealRefresh(account.ak, start.userId, res.session.refreshToken),
     bundle: res.account,
     local: await persistLocalUnlock(p.localKdf ?? defaultLocalKdf, pw, ak, res.userId),
-    vaultIds: sameUser ? existing!.vaultIds : [],
+    vaultIds: sameUser ? existing.vaultIds : [],
     // Trust-on-first-use state survives re-logins of the same user (a server can force a re-login).
-    ...(sameUser ? { pins: existing!.pins, vaultPins: existing!.vaultPins, manifestSeen: existing!.manifestSeen, keySeen: existing!.keySeen } : {}),
+    ...(sameUser
+      ? { pins: existing.pins, vaultPins: existing.vaultPins, manifestSeen: existing.manifestSeen, keySeen: existing.keySeen }
+      : {}),
   };
   ak.fill(0);
   if (existing && !sameUser) await wipeDevice(p.kv, existing);
@@ -406,11 +430,13 @@ export async function recoverAccount(
   const sk = generateSecretKey();
   const pw = opaquePassword(o.newPassword, sk);
   const { clientRegistrationState, registrationRequest } = p.opaque.client.startRegistration({ password: pw });
-  const start = await api.public<{ userId: string; registrationResponse: string; ticket: string; serverIdentifier: string; wrappedAkRecovery: string }>(
-    "POST",
-    "/auth/recover/start",
-    { email: o.email, recoveryAuth: await recoveryAuth(rk), registrationRequest },
-  );
+  const start = await api.public<{
+    userId: string;
+    registrationResponse: string;
+    ticket: string;
+    serverIdentifier: string;
+    wrappedAkRecovery: string;
+  }>("POST", "/auth/recover/start", { email: o.email, recoveryAuth: await recoveryAuth(rk), registrationRequest });
   const akRaw = await unwrapAkWithRecovery(rk, start.wrappedAkRecovery, start.userId);
   const fin = p.opaque.client.finishRegistration({
     password: pw,
@@ -437,7 +463,10 @@ export async function recoverAccount(
   });
   const account = await unlockAccount(kek, res.userId, res.account);
   const existing = await p.kv.get<DeviceState>(STATE_KEY);
-  const keep = existing?.userId === res.userId ? { pins: existing.pins, vaultPins: existing.vaultPins, manifestSeen: existing.manifestSeen, keySeen: existing.keySeen } : {};
+  const keep =
+    existing?.userId === res.userId
+      ? { pins: existing.pins, vaultPins: existing.vaultPins, manifestSeen: existing.manifestSeen, keySeen: existing.keySeen }
+      : {};
   if (existing) await wipeDevice(p.kv, existing);
   const state: DeviceState = {
     ...keep,
@@ -947,7 +976,9 @@ export class Session {
     const sm = c.kind === "shared" ? await this.manifestValid(c) : null;
     if (c.kind === "shared" && !sm) throw new Error("this vault's membership record failed verification");
     const dir = await this.directory();
-    const list = sm?.m.members ?? [{ userId: this.userId, role: "owner" as const, fingerprint: publicKeyFingerprint(this.userId, this.account.publicKeys) }];
+    const list = sm?.m.members ?? [
+      { userId: this.userId, role: "owner" as const, fingerprint: publicKeyFingerprint(this.userId, this.account.publicKeys) },
+    ];
     return list.map((m) => ({ ...m, email: dir.find((d) => d.id === m.userId)?.email ?? "?" }));
   }
 
@@ -1000,7 +1031,10 @@ export class Session {
     await this.sync();
     const c = this.ownedShared(vaultId);
     const cur = await this.currentManifest(c);
-    const next = nextManifest(cur, cur.members.map((m) => (m.userId === userId ? { ...m, role } : m)));
+    const next = nextManifest(
+      cur,
+      cur.members.map((m) => (m.userId === userId ? { ...m, role } : m)),
+    );
     await this.api.request("PUT", `/vaults/${vaultId}/members/${userId}`, {
       role,
       manifest: JSON.stringify(signManifest(next, this.account.signSk)),
@@ -1033,7 +1067,8 @@ export class Session {
       }
       // Seal only to the exact keys recorded (and signed) when the member was added.
       const d = dir.find((x) => x.id === m.userId);
-      if (!d || d.fingerprint !== m.fingerprint) throw new Error(`the keys of member ${d?.email ?? m.userId} changed; re-verify their safety number before rotating`);
+      if (!d || d.fingerprint !== m.fingerprint)
+        throw new Error(`the keys of member ${d?.email ?? m.userId} changed; re-verify their safety number before rotating`);
       members.push({ userId: m.userId, sealedKey: await sealVaultKey(newVk, m.userId, d.publicKeys.encPk) });
     }
     const items = [];
@@ -1078,7 +1113,15 @@ export class Session {
       if (cur && cur.rev === it.rev && cur.version === it.version) continue;
       try {
         const payload = await decryptItem<ItemPayload>(vk, this.envelope(cache.id, it));
-        this.index.set(it.id, { id: it.id, vaultId: cache.id, rev: it.rev, version: it.version, trashed: it.trashedAt !== null, payload, search: searchableText(payload) });
+        this.index.set(it.id, {
+          id: it.id,
+          vaultId: cache.id,
+          rev: it.rev,
+          version: it.version,
+          trashed: it.trashedAt !== null,
+          payload,
+          search: searchableText(payload),
+        });
       } catch {
         this.warnings.push({ vaultId: cache.id, itemId: it.id, reason: "decrypt_failed" });
       }
@@ -1246,7 +1289,14 @@ export class Session {
     const fk = randomBytes(32);
     const blob = await encryptFile(fk, aid, file.bytes);
     await this.api.binary("PUT", `/vaults/${cur.vaultId}/attachments/${aid}`, blob, { "X-Item-Id": itemId });
-    const att: Attachment = { id: aid, name: file.name.slice(0, 255), size: file.bytes.length, mime: file.mime || "application/octet-stream", key: b64u(fk), chunks: 0 };
+    const att: Attachment = {
+      id: aid,
+      name: file.name.slice(0, 255),
+      size: file.bytes.length,
+      mime: file.mime || "application/octet-stream",
+      key: b64u(fk),
+      chunks: 0,
+    };
     fk.fill(0);
     const latest = this.index.get(itemId)!;
     await this.updateItem(itemId, { ...latest.payload, attachments: [...(latest.payload.attachments ?? []), att] });
@@ -1271,7 +1321,14 @@ export class Session {
   // ----- send -----
 
   /** Create a Send and return its shareable link (the key lives only in the #fragment). */
-  async createSend(o: { text: string; title?: string; password?: string; maxViews: number; expiresInHours: number; origin: string }): Promise<string> {
+  async createSend(o: {
+    text: string;
+    title?: string;
+    password?: string;
+    maxViews: number;
+    expiresInHours: number;
+    origin: string;
+  }): Promise<string> {
     const s = await sealSend({ text: o.text, title: o.title }, o.password || undefined);
     await this.api.request("POST", "/sends", {
       id: s.id,
@@ -1284,7 +1341,9 @@ export class Session {
     return `${o.origin.replace(/\/$/, "")}/send#${s.id}.${s.key}`;
   }
 
-  listSends(): Promise<{ sends: { id: string; maxViews: number; views: number; expiresAt: number; createdAt: number; hasPassword: number }[] }> {
+  listSends(): Promise<{
+    sends: { id: string; maxViews: number; views: number; expiresAt: number; createdAt: number; hasPassword: number }[];
+  }> {
     return this.api.request("GET", "/sends");
   }
 
@@ -1299,7 +1358,11 @@ export class Session {
     await this.p.opaque.ready;
     const pw = opaquePassword(masterPassword, fromB64u(this.st.secretKey));
     const { clientLoginState, startLoginRequest } = this.p.opaque.client.startLogin({ password: pw });
-    const start = await this.api.request<{ loginResponse: string; ticket: string; serverIdentifier: string }>("POST", "/account/reauth/start", { startLoginRequest });
+    const start = await this.api.request<{ loginResponse: string; ticket: string; serverIdentifier: string }>(
+      "POST",
+      "/account/reauth/start",
+      { startLoginRequest },
+    );
     const fin = this.p.opaque.client.finishLogin({
       password: pw,
       clientLoginState,
@@ -1367,12 +1430,24 @@ export class Session {
    * Create an alias on the server and record it as an encrypted vault item (so the note
    * about where it's used, and the link to a login, stay end-to-end encrypted).
    */
-  async createAlias(o: { mode: "random" | "custom"; prefix?: string; note?: string; vaultId?: string }): Promise<{ address: string; itemId: string }> {
+  async createAlias(o: {
+    mode: "random" | "custom";
+    prefix?: string;
+    note?: string;
+    vaultId?: string;
+  }): Promise<{ address: string; itemId: string }> {
     const a = await this.api.request<{ address: string }>("POST", "/aliases", { mode: o.mode, ...(o.prefix ? { prefix: o.prefix } : {}) });
     const now = Date.now();
     const target = o.vaultId ?? this.personalVaultId;
     if (!target) throw new Error("personal vault unavailable (failed verification)");
-    const itemId = await this.createItem(target, { type: "alias", title: o.prefix || a.address.split("@")[0]!, address: a.address, note: o.note, createdAt: now, updatedAt: now });
+    const itemId = await this.createItem(target, {
+      type: "alias",
+      title: o.prefix || a.address.split("@")[0]!,
+      address: a.address,
+      note: o.note,
+      createdAt: now,
+      updatedAt: now,
+    });
     return { address: a.address, itemId };
   }
 
@@ -1406,7 +1481,11 @@ export class Session {
       );
       const vaultId =
         opts.mode === "merge"
-          ? (opts.targetVaultId ?? this.personalVaultId ?? (() => { throw new Error("personal vault unavailable (failed verification)"); })())
+          ? (opts.targetVaultId ??
+            this.personalVaultId ??
+            (() => {
+              throw new Error("personal vault unavailable (failed verification)");
+            })())
           : (sameName?.id ?? (await this.createVault(v.name)));
       const clean = v.items.map((i) => ({ ...i, tags: i.tags?.filter((t) => t !== TRASHED_TAG) }));
       const ids = await this.createItems(vaultId, clean, (n) => opts.onProgress?.(done + n, total));

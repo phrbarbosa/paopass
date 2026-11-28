@@ -1,0 +1,24 @@
+# Git hooks (installed by `pnpm install` via the "prepare" script). Skip once with LEFTHOOK=0.
+pre-commit:
+  parallel: true
+  jobs:
+    - name: secrets (gitleaks, staged changes)
+      run: docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git --staged --no-banner --redact -c /repo/.gitleaks.toml /repo
+    - name: config guard
+      run: node scripts/check-config.mjs
+    - name: eslint
+      glob: "*.{js,mjs,ts,svelte}"
+      run: npx eslint --max-warnings 0 --no-warn-ignored {staged_files}
+    - name: prettier
+      glob: "*.{js,mjs,ts,svelte,json,jsonc,md,yml,yaml,css,html}"
+      run: npx prettier --check --ignore-unknown {staged_files}
+
+commit-msg:
+  jobs:
+    - name: conventional commits
+      run: node scripts/ci/commit-msg.mjs {1}
+
+pre-push:
+  jobs:
+    - name: quick pipeline
+      run: node scripts/ci/run.mjs quick

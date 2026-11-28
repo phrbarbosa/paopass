@@ -67,7 +67,7 @@ export async function verifyAccessToken(env: AppEnv, token: string): Promise<Acc
     throw new ApiError("unauthorized", "malformed token");
   }
   const msg = concat(lp("paopass/v1/access"), lp(body));
-  const ok = await crypto.subtle.verify("HMAC", (await keys(env)).access, macBytes as Uint8Array<ArrayBuffer>, msg);
+  const ok = await crypto.subtle.verify("HMAC", (await keys(env)).access, macBytes, msg);
   if (!ok) throw new ApiError("unauthorized", "invalid token");
   const claims = JSON.parse(fromUtf8(fromB64u(body))) as AccessClaims;
   if (typeof claims.exp !== "number" || claims.exp * 1000 < Date.now()) throw new ApiError("unauthorized", "token expired");

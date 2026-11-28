@@ -10,7 +10,9 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "coverage": "vitest run --coverage",
+    "mutation": "stryker run"
   },
   "dependencies": {
     "@noble/curves": "^2.4.0",
@@ -19,12 +21,15 @@
     "@serenity-kit/opaque": "^1.1.0",
     "fflate": "^0.8.3",
     "hash-wasm": "^4.13.0",
-    "tldts": "^7.6.2"
+    "tldts": "^7.5.5"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
-    "fast-check": "^4.11.0",
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/vitest-runner": "^10.1.1",
+    "@types/node": "^26.6.6",
+    "@vitest/coverage-v8": "^5.1.1",
+    "fast-check": "^4.10.3",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.1"
   }
 }

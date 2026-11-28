@@ -21,8 +21,7 @@ function mail(to: string) {
   return { msg, calls };
 }
 
-const deliver = (m: ForwardableEmailMessage) =>
-  worker.email!(m, env as never);
+const deliver = (m: ForwardableEmailMessage) => worker.email(m, env);
 
 let ownerSk: Uint8Array | undefined;
 

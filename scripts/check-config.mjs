@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+// Repository configuration guard (CI gate). Fails when a committed file would weaken the
+// security posture: instance-specific or remote bindings in wrangler.jsonc, unpinned GitHub
+// Actions or tool images, secrets tracked by git, or expired scanner exceptions.
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
+const root = new URL("..", import.meta.url).pathname;
+const problems = [];
+const fail = (m) => problems.push(m);
+const read = (p) => readFileSync(join(root, p), "utf8");
+
+/** Strip // and /* *\/ comments from JSONC without touching string contents. */
+export function stripJsonc(src) {
+  let out = "";
+  for (let i = 0, inStr = false; i < src.length; i++) {
+    const c = src[i];
+    if (inStr) {
+      out += c;
+      if (c === "\\") out += src[++i] ?? "";
+      else if (c === '"') inStr = false;
+    } else if (c === '"') {
+      inStr = true;
+      out += c;
+    } else if (c === "/" && src[i + 1] === "/") {
+      while (i < src.length && src[i] !== "\n") i++;
+      out += "\n";
+    } else if (c === "/" && src[i + 1] === "*") {
+      i = src.indexOf("*/", i + 2) + 1;
+      if (i === 0) break;
+    } else out += c;
+  }
+  return out.replace(/,(\s*[}\]])/g, "$1");
+}
+
+// 1. wrangler.jsonc is the generic dev template: no instance data, no remote resources.
+const wr = JSON.parse(stripJsonc(read("apps/server/wrangler.jsonc")));
+const walk = (o, path = "") => {
+  if (o && typeof o === "object")
+    for (const [k, v] of Object.entries(o)) {
+      if (k === "remote" && v === true) fail(`wrangler.jsonc: remote binding at ${path}`);
+      if (k === "database_id")
+        fail(`wrangler.jsonc: database_id committed at ${path} (instance-specific; belongs in wrangler.production.jsonc)`);
+      walk(v, `${path}/${k}`);
+    }
+};
+walk(wr);
+const expected = new Set(["DB", "FILES", "MAILER", "RATE_LIMITER", "SYNC_HUB"]);
+const bindings = [
+  ...(wr.d1_databases ?? []).map((b) => b.binding),
+  ...(wr.r2_buckets ?? []).map((b) => b.binding),
+  ...(wr.send_email ?? []).map((b) => b.name),
+  ...(wr.durable_objects?.bindings ?? []).map((b) => b.name),
+];
+for (const b of bindings) if (!expected.has(b)) fail(`wrangler.jsonc: unexpected binding "${b}"`);
+if (new Set(bindings).size !== bindings.length) fail("wrangler.jsonc: duplicate binding names");
+if (wr.routes) fail("wrangler.jsonc: routes are instance-specific (use the setup script)");
+if (!/^http:\/\/localhost(:\d+)?$/.test(wr.vars?.INSTANCE_ORIGIN ?? ""))
+  fail("wrangler.jsonc: INSTANCE_ORIGIN must stay the localhost dev default");
+const age = (Date.now() - Date.parse(wr.compatibility_date)) / 86_400_000;
+if (!(age <= 90)) fail(`wrangler.jsonc: compatibility_date ${wr.compatibility_date} is older than 90 days`);
+
+// 2. Files that must never be tracked.
+const tracked = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" }).split("\n");
+const forbidden = [
+  /(^|\/)\.dev\.vars$/,
+  /wrangler\.production\.jsonc$/,
+  /(^|\/)\.secrets-.*\.json$/,
+  /(^|\/)\.env(\..+)?$/,
+  /\.pem$/,
+  /\.p12$/,
+  /(^|\/)branding\/custom\//,
+];
+for (const f of tracked) if (forbidden.some((r) => r.test(f))) fail(`tracked file must not be committed: ${f}`);
+
+// 3. GitHub Actions pinned by full commit SHA.
+const wfDir = join(root, ".github/workflows");
+if (existsSync(wfDir))
+  for (const f of readdirSync(wfDir)) {
+    const lines = read(`.github/workflows/${f}`).split("\n");
+    lines.forEach((l, i) => {
+      const m = l.match(/^\s*-?\s*uses:\s*([^\s#]+)/);
+      if (m && !m[1].startsWith("./") && !/@[0-9a-f]{40}$/.test(m[1])) fail(`${f}:${i + 1}: action not pinned by commit SHA: ${m[1]}`);
+    });
+  }
+
+// 4. Tool images pinned by digest.
+const tools = JSON.parse(read("scripts/ci/tools.json"));
+for (const [n, t] of Object.entries(tools))
+  if (!n.startsWith("$") && !/^sha256:[0-9a-f]{64}$/.test(t.digest ?? "")) fail(`tools.json: ${n} has no digest`);
+
+// 5. Scanner exceptions must carry a reason and must not be expired.
+const today = new Date().toISOString().slice(0, 10);
+if (existsSync(join(root, "osv-scanner.toml"))) {
+  const blocks = read("osv-scanner.toml").split("[[IgnoredVulns]]").slice(1);
+  for (const b of blocks) {
+    const id = b.match(/id\s*=\s*"([^"]+)"/)?.[1];
+    const until = b.match(/ignoreUntil\s*=\s*([0-9-]{10})/)?.[1];
+    if (!/reason\s*=\s*"[^"]{10,}"/.test(b)) fail(`osv-scanner.toml: ${id} needs a reason`);
+    if (!until || until < today) fail(`osv-scanner.toml: ${id} exception expired or has no ignoreUntil`);
+  }
+}
+if (existsSync(join(root, ".trivyignore.yaml"))) {
+  for (const m of read(".trivyignore.yaml").matchAll(/expired_at:\s*([0-9-]{10})/g))
+    if (m[1] < today) fail(`.trivyignore.yaml: exception expired on ${m[1]}`);
+}
+
+if (problems.length) {
+  console.error(`check-config: ${problems.length} problem(s)\n` + problems.map((p) => `  ✗ ${p}`).join("\n"));
+  process.exit(1);
+}
+console.log("check-config: ok");

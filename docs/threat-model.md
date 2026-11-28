@@ -12,17 +12,18 @@ cryptographic constructions are specified in [crypto-spec.md](crypto-spec.md).
 
 ## Actors and trust
 
-| Actor | Trusted for | Not trusted for |
-|---|---|---|
-| Your device + browser + extension store | everything (if they are compromised, so is the vault) | — |
-| The PaoPass server (Worker) and its operator | availability, storing data, routing alias mail | confidentiality or integrity of vault data |
-| Cloudflare (TLS termination, D1, R2, logs) | availability | confidentiality or integrity of vault data |
-| Other members of your instance | what you explicitly share with them | anything else |
-| Network attacker | nothing | — |
+| Actor                                        | Trusted for                                           | Not trusted for                            |
+| -------------------------------------------- | ----------------------------------------------------- | ------------------------------------------ |
+| Your device + browser + extension store      | everything (if they are compromised, so is the vault) | —                                          |
+| The PaoPass server (Worker) and its operator | availability, storing data, routing alias mail        | confidentiality or integrity of vault data |
+| Cloudflare (TLS termination, D1, R2, logs)   | availability                                          | confidentiality or integrity of vault data |
+| Other members of your instance               | what you explicitly share with them                   | anything else                              |
+| Network attacker                             | nothing                                               | —                                          |
 
 ## Attacks and mitigations
 
 ### Server database leak (D1 dump, backups, Cloudflare insider)
+
 - Items, item keys, vault keys and private keys are ciphertext.
 - The OPAQUE registration record plus every wrapped key depend on the master password **and**
   the 128-bit Secret Key (crypto-spec §3.3). An offline guessing attack must guess both; the
@@ -31,6 +32,7 @@ cryptographic constructions are specified in [crypto-spec.md](crypto-spec.md).
   vaults, alias addresses and destination e-mails, IP addresses in the audit log.
 
 ### Malicious or compromised server
+
 - Cannot learn the password: OPAQUE never transmits a password-equivalent.
 - Cannot make a client use a vault key of its choosing: keys of vaults you own are wrapped with
   your Account Key; keys of vaults shared with you must match a commitment in the owner-signed
@@ -47,6 +49,7 @@ cryptographic constructions are specified in [crypto-spec.md](crypto-spec.md).
   serve a malicious web vault (see below), and observe metadata.
 
 ### Malicious web-vault JavaScript
+
 The web vault is served by the same server it talks to. A compromised server could ship JS
 that exfiltrates secrets after you unlock. This is inherent to every web-based vault.
 Mitigations: the browser extension contains the full client and is signed by the browser
@@ -54,6 +57,7 @@ store, not served by your server; strict CSP. Reproducible builds with published
 Recommendation: unlock in the extension; treat the web vault as convenience.
 
 ### Stolen session token / refresh token
+
 Every access token is bound to a non-extractable device key (ECDSA P-256 in WebCrypto) and
 every request carries a signed proof (method, path, time, token hash). A copied token is
 useless without the device. Refresh tokens rotate on use; presenting an old one revokes the
@@ -62,10 +66,12 @@ request checks that its session is still live, so revocation (and account recove
 signs everything out) takes effect immediately rather than when the access token expires.
 
 ### Stolen unlocked device / malware on the device
+
 Out of scope. Auto-lock (default 15 min), clipboard wipe after 30 s and memory clearing on
 lock reduce exposure but cannot defeat local malware.
 
 ### Stolen locked device (disk image)
+
 The device stores the Secret Key, an Argon2id(64 MiB, t=3)-wrapped Account Key, and a refresh
 token encrypted under that Account Key. An attacker must guess the master password at Argon2id
 cost per guess before they can decrypt anything or even talk to the server. Sensitive account
@@ -73,16 +79,19 @@ changes (recovery kit, two-factor) additionally need a fresh OPAQUE proof of the
 Use a strong master password.
 
 ### Phishing / look-alike domains (autofill)
+
 The extension never autofills on page load, only on explicit user action. A login is filled
 only into frames whose origin matches the saved URL by registrable domain (Public Suffix
 List incl. private suffixes), never from https to http. Look-alikes such as
 `example.com.evil.io` or `evil-example.com` do not match (tested).
 
 ### Online password guessing
+
 OPAQUE makes each guess an online round trip; per-account and per-IP rate limits apply
 (Durable Object counters). Unknown e-mails get a stable decoy response (no enumeration).
 
 ### Account takeover via e-mail / recovery
+
 E-mail is never a recovery channel. The optional Recovery Kit is a printed 256-bit key: whoever
 holds it can reset the master password (keeping the data), so it must be stored like a house
 key. The server stores only a hash of a value derived from it under a separate label; it can't
@@ -91,6 +100,7 @@ and replaces the key. Without the master password, the Emergency Kit and a Recov
 data is gone — deliberately.
 
 ### Alias abuse
+
 Unknown, disabled or suspended aliases are rejected at SMTP time; nothing is stored.
 
 ## Review log
@@ -106,7 +116,7 @@ Unknown, disabled or suspended aliases are rejected at SMTP time; nothing is sto
 
 ## Known limitations
 
-- Trust on first use: on a *brand-new* device (no local state), the client learns each shared
+- Trust on first use: on a _brand-new_ device (no local state), the client learns each shared
   vault's owner, the other users' signing keys, and the latest manifest/key versions from the
   server. A malicious server could, at that moment only, present one of your shared vaults as
   owned by an account it controls, or an older (but genuinely signed) state of a vault. Your

@@ -35,7 +35,13 @@ describe("Proton Pass import", () => {
 
     expect(r.vaults[0]!.items[1]!.tags).toContain(TRASHED_TAG);
     expect(r.vaults[0]!.items[2]).toMatchObject({ type: "alias", address: "shopping.abc123@passmail.example" });
-    expect(r.vaults[0]!.items[3] as CardItem).toMatchObject({ number: "4111111111111111", cvv: "123", expMonth: "07", expYear: "2029", pin: "0000" });
+    expect(r.vaults[0]!.items[3] as CardItem).toMatchObject({
+      number: "4111111111111111",
+      cvv: "123",
+      expMonth: "07",
+      expYear: "2029",
+      pin: "0000",
+    });
     const id = r.vaults[1]!.items[0] as IdentityItem;
     expect(id.fields?.find((f) => f.name === "Docs · CPF")).toMatchObject({ kind: "hidden", value: "000.000.000-00" });
     expect(id.fields?.find((f) => f.name === "Passport number")?.kind).toBe("hidden");
@@ -53,7 +59,8 @@ describe("Proton Pass import", () => {
     const bytes = zip({ "Proton Pass/data.pgp": "-----BEGIN PGP MESSAGE-----\nfake\n-----END PGP MESSAGE-----" });
     await expect(importFile(bytes)).rejects.toMatchObject({ code: "encrypted" });
     const decryptPgp = async (_d: Uint8Array, pass: string) => {
-      if (pass !== "export-pass") throw new Error("bad");
+      // eslint-disable-next-line security/detect-possible-timing-attacks -- test stub
+      if (pass !== "export-pass") throw new Error("bad"); // nosemgrep: ajinabraham.njsscan.crypto.timing_attack_node.node_timing_attack
       return JSON.stringify(protonExport);
     };
     await expect(importFile(bytes, "auto", { decryptPgp, passphrase: "nope" })).rejects.toMatchObject({ code: "bad_password" });
@@ -77,7 +84,9 @@ describe("Proton Pass import", () => {
   it("rejects unrelated files with a clear error", async () => {
     await expect(importFile(zip({ "readme.txt": "hi" }))).rejects.toBeInstanceOf(ImportError);
     await expect(importFile(new TextEncoder().encode('{"foo":1}'))).rejects.toBeInstanceOf(ImportError);
-    await expect(importFile(new TextEncoder().encode(JSON.stringify({ ...protonExport, encrypted: true })))).rejects.toMatchObject({ code: "encrypted" });
+    await expect(importFile(new TextEncoder().encode(JSON.stringify({ ...protonExport, encrypted: true })))).rejects.toMatchObject({
+      code: "encrypted",
+    });
   });
 });
 
@@ -88,7 +97,13 @@ describe("other importers", () => {
         encrypted: false,
         folders: [{ id: "f", name: "Work" }],
         items: [
-          { type: 1, name: "Git", folderId: "f", login: { username: "u", password: "p", uris: [{ uri: "https://git.example" }], totp: "JBSWY3DPEHPK3PXP" }, fields: [{ name: "x", value: "y", type: 1 }] },
+          {
+            type: 1,
+            name: "Git",
+            folderId: "f",
+            login: { username: "u", password: "p", uris: [{ uri: "https://git.example" }], totp: "JBSWY3DPEHPK3PXP" },
+            fields: [{ name: "x", value: "y", type: 1 }],
+          },
           { type: 2, name: "Note", notes: "n" },
         ],
       }),
@@ -103,7 +118,10 @@ describe("other importers", () => {
   });
 
   it("CSV parser handles quotes and CRLF", () => {
-    expect(parseCsv('a,"b ""c""",d\r\n1,2,3\r\n')).toEqual([["a", 'b "c"', "d"], ["1", "2", "3"]]);
+    expect(parseCsv('a,"b ""c""",d\r\n1,2,3\r\n')).toEqual([
+      ["a", 'b "c"', "d"],
+      ["1", "2", "3"],
+    ]);
   });
 });
 

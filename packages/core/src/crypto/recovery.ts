@@ -31,9 +31,9 @@ export function parseRecoveryKey(input: string): Bytes {
   s = s.slice(PREFIX.length);
   if (s.length !== 55) throw new SecretKeyFormatError("length");
   const raw = fromBase32(s, 34);
-  const rk = raw.subarray(0, 32) as Bytes;
+  const rk = raw.subarray(0, 32);
   if (!equalBytes(raw.subarray(32), checksum(rk))) throw new SecretKeyFormatError("checksum");
-  return rk.slice() as Bytes;
+  return rk.slice();
 }
 
 export async function recoveryAuth(rk: Uint8Array): Promise<string> {

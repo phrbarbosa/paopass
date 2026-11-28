@@ -15,7 +15,9 @@ import { now } from "../lib/util.ts";
 export const FRESH_MS = 5 * 60_000;
 
 export async function requireFreshAuth(c: Context<HonoEnv>): Promise<void> {
-  const r = await c.env.DB.prepare("SELECT reauth_at FROM sessions WHERE id = ?").bind(c.get("auth").sessionId).first<{ reauth_at: number | null }>();
+  const r = await c.env.DB.prepare("SELECT reauth_at FROM sessions WHERE id = ?")
+    .bind(c.get("auth").sessionId)
+    .first<{ reauth_at: number | null }>();
   if (!r?.reauth_at || r.reauth_at < now() - FRESH_MS) throw new ApiError("forbidden", "re-authentication required", { reauth: true });
 }
 

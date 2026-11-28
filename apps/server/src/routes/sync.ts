@@ -7,7 +7,10 @@ export const PAGE = 500;
 
 const SyncReq = v.strictObject({
   /** Last vault rev the client has fully applied, per vault. Missing = never synced. */
-  vaults: v.pipe(v.record(uuid, nonNegInt), v.check((r) => Object.keys(r).length <= 200, "too many vaults")),
+  vaults: v.pipe(
+    v.record(uuid, nonNegInt),
+    v.check((r) => Object.keys(r).length <= 200, "too many vaults"),
+  ),
 });
 
 interface VaultRow {

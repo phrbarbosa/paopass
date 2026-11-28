@@ -8,16 +8,7 @@
  * Everything is parsed locally; nothing leaves the device until it is encrypted.
  */
 import { unzipSync, strFromU8 } from "fflate";
-import type {
-  CardItem,
-  CustomField,
-  IdentityItem,
-  ItemPayload,
-  LoginItem,
-  Passkey,
-  SshKeyItem,
-  WifiItem,
-} from "../items/model.ts";
+import type { CardItem, CustomField, IdentityItem, ItemPayload, LoginItem, Passkey, SshKeyItem, WifiItem } from "../items/model.ts";
 import { csvObjects } from "./csv.ts";
 import { ImportError, type ImportResult, type ImportedVault, finalize } from "./types.ts";
 
@@ -33,6 +24,8 @@ export interface ProtonImportOptions {
 /** Returned items that were trashed in Proton carry this tag so the caller can trash them. */
 export const TRASHED_TAG = "proton:trashed";
 
+// Untrusted, schemaless import JSON: every field is narrowed with s()/typeof checks before use.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = Record<string, any>;
 
 export async function importProtonPass(input: Uint8Array | string, opts: ProtonImportOptions = {}): Promise<ImportResult> {
@@ -298,11 +291,13 @@ function mapItem(it: Json): ItemPayload | undefined {
 
 function fromCsv(text: string): ImportResult {
   const rows = csvObjects(text);
-  if (!rows.length || !("type" in rows[0]!) || !("name" in rows[0]!)) {
+  if (!rows.length || !("type" in rows[0]!) || !("name" in rows[0])) {
     throw new ImportError("Unrecognised CSV: expected the Proton Pass CSV export.", "unsupported");
   }
   const byVault = new Map<string, ItemPayload[]>();
-  const warnings = ["CSV exports from Proton Pass do not include custom fields, identities, cards or passkeys in full. Prefer the ZIP export."];
+  const warnings = [
+    "CSV exports from Proton Pass do not include custom fields, identities, cards or passkeys in full. Prefer the ZIP export.",
+  ];
   for (const r of rows) {
     const vault = r.vault || "Proton Pass";
     const base = {
@@ -320,7 +315,12 @@ function fromCsv(text: string): ImportResult {
         username: r.username || undefined,
         email: r.email || undefined,
         password: r.password || undefined,
-        urls: r.url ? r.url.split(/\s*,\s*/).filter(Boolean).map((url) => ({ url })) : undefined,
+        urls: r.url
+          ? r.url
+              .split(/\s*,\s*/)
+              .filter(Boolean)
+              .map((url) => ({ url }))
+          : undefined,
         totp: r.totp || undefined,
       };
     } else if (r.type === "alias") item = { ...base, type: "alias", address: r.email || r.name || "" };
@@ -328,5 +328,10 @@ function fromCsv(text: string): ImportResult {
     if (!byVault.has(vault)) byVault.set(vault, []);
     byVault.get(vault)!.push(item);
   }
-  return finalize("protonpass-csv", [...byVault].map(([name, items]) => ({ name, items })), warnings, 0);
+  return finalize(
+    "protonpass-csv",
+    [...byVault].map(([name, items]) => ({ name, items })),
+    warnings,
+    0,
+  );
 }

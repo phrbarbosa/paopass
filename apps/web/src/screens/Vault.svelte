@@ -94,10 +94,11 @@
 
   function newVault() {
     const name = prompt(t("Vault name"));
-    if (name?.trim()) void act(async () => {
-      const id = await s.createVault(name.trim());
-      go("items", { kind: "vault", id });
-    });
+    if (name?.trim())
+      void act(async () => {
+        const id = await s.createVault(name.trim());
+        go("items", { kind: "vault", id });
+      });
   }
 
   function onKey(e: KeyboardEvent) {
@@ -117,24 +118,43 @@
 
 <div class="shell" class:has-detail={!!(selected || editing)} class:nav-open={navOpen}>
   {#if app.offline}<div class="banner offline">{t("Offline — showing cached data")}</div>{/if}
-  {#if s.warnings.length}<div class="banner warn" title={t("integrity.explain")}>⚠ {t("Integrity warning")}: {t("integrity.explain")}</div>{/if}
+  {#if s.warnings.length}<div class="banner warn" title={t("integrity.explain")}>
+      ⚠ {t("Integrity warning")}: {t("integrity.explain")}
+    </div>{/if}
 
   <nav class="side" aria-label="PaoPass">
     <div class="logo small"><img src="/icon.svg" alt="" /> PaoPass</div>
     <button class="primary" onclick={newItem}>+ {t("New item")}</button>
     <div class="group">
-      <button class:active={view === "items" && filter.kind === "all"} onclick={() => go("items", { kind: "all" })}>{t("All items")}</button>
-      <button class:active={view === "items" && filter.kind === "favorites"} onclick={() => go("items", { kind: "favorites" })}>★ {t("Favorites")}</button>
+      <button class:active={view === "items" && filter.kind === "all"} onclick={() => go("items", { kind: "all" })}>
+        {t("All items")}
+      </button>
+      <button class:active={view === "items" && filter.kind === "favorites"} onclick={() => go("items", { kind: "favorites" })}>
+        ★ {t("Favorites")}
+      </button>
     </div>
     <div class="group">
       <div class="label">{t("Vaults")}</div>
       {#each vaults as v (v.id)}
         <div class="vault-row">
-          <button class:active={view === "items" && filter.kind === "vault" && filter.id === v.id} onclick={() => go("items", { kind: "vault", id: v.id })}>
+          <button
+            class:active={view === "items" && filter.kind === "vault" && filter.id === v.id}
+            onclick={() => go("items", { kind: "vault", id: v.id })}
+          >
             <span class="grow">{v.name}{v.memberCount > 1 ? " 👥" : ""}</span><span class="count">{v.itemCount}</span>
           </button>
           {#if v.kind === "shared"}
-            <button class="share-btn" title={t("Share")} aria-label="{t('Share')} {v.name}" onclick={() => { shareVaultId = v.id; go("share"); }}>⋯</button>
+            <button
+              class="share-btn"
+              title={t("Share")}
+              aria-label="{t('Share')} {v.name}"
+              onclick={() => {
+                shareVaultId = v.id;
+                go("share");
+              }}
+            >
+              ⋯
+            </button>
           {/if}
         </div>
       {/each}
@@ -147,7 +167,9 @@
       <button class:active={view === "send"} onclick={() => go("send")}>Send</button>
       <button class:active={view === "health"} onclick={() => go("health")}>{t("Password health")}</button>
       <button class:active={view === "import"} onclick={() => go("import")}>{t("Import")}</button>
-      <button class:active={view === "items" && filter.kind === "trash"} onclick={() => go("items", { kind: "trash" })}>{t("Trash")}</button>
+      <button class:active={view === "items" && filter.kind === "trash"} onclick={() => go("items", { kind: "trash" })}>
+        {t("Trash")}
+      </button>
       <button class:active={view === "settings"} onclick={() => go("settings")}>{t("Settings")}</button>
     </div>
     <span class="spacer"></span>
@@ -163,10 +185,19 @@
       <ul>
         {#each list as it (it.id)}
           <li>
-            <button class:active={selectedId === it.id} onclick={() => { selectedId = it.id; editing = null; }}>
+            <button
+              class:active={selectedId === it.id}
+              onclick={() => {
+                selectedId = it.id;
+                editing = null;
+              }}
+            >
               <span class="ico">{TYPE_ICON[it.payload.type]}</span>
               <span class="txt">
-                <span class="title">{it.payload.title}{#if it.payload.favorite} ★{/if}</span>
+                <span class="title">
+                  {it.payload.title}{#if it.payload.favorite}
+                    ★{/if}
+                </span>
                 <span class="sub muted small">{subtitle(it.payload)}</span>
               </span>
             </button>
@@ -185,7 +216,8 @@
           vaults={writableVaults}
           bind:vaultId={editing.vaultId}
           onsave={save}
-          oncancel={() => (editing = null)} />
+          oncancel={() => (editing = null)}
+        />
       {:else if selected}
         <button class="ghost back" onclick={() => (selectedId = null)}>← {t("Back")}</button>
         <ItemView
@@ -194,7 +226,14 @@
           onedit={() => (editing = { isNew: false, payload: selected.payload, vaultId: selected.vaultId })}
           ontrash={() => act(() => s.trashItem(selected.id))}
           onrestore={() => act(() => s.restoreItem(selected.id))}
-          ondelete={() => { if (confirm(t("Delete forever") + "?")) void act(async () => { await s.deleteItem(selected.id); selectedId = null; }); }} />
+          ondelete={() => {
+            if (confirm(t("Delete forever") + "?"))
+              void act(async () => {
+                await s.deleteItem(selected.id);
+                selectedId = null;
+              });
+          }}
+        />
       {:else}
         <div class="placeholder muted">{t("Select an item")}</div>
       {/if}
@@ -214,7 +253,12 @@
       {:else if view === "aliases"}
         <Aliases />
       {:else if view === "health"}
-        <Health onopen={(id) => { go("items", { kind: "all" }); selectedId = id; }} />
+        <Health
+          onopen={(id) => {
+            go("items", { kind: "all" });
+            selectedId = id;
+          }}
+        />
       {:else}
         <Settings />
       {/if}
@@ -229,8 +273,12 @@
     grid-template-rows: auto 1fr;
     height: 100%;
   }
-  .banner { grid-column: 1 / -1; }
-  .banner.warn { color: var(--warn); }
+  .banner {
+    grid-column: 1 / -1;
+  }
+  .banner.warn {
+    color: var(--warn);
+  }
   .side {
     grid-row: 2;
     display: flex;
@@ -241,34 +289,137 @@
     background: var(--surface);
     overflow-y: auto;
   }
-  .side .logo { margin: 0 0.25rem 0.25rem; font-size: 1.05rem; }
-  .side .logo img { width: 26px; height: 26px; }
-  .group { display: flex; flex-direction: column; gap: 2px; }
-  .group .label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0.25rem 0.5rem; }
-  .group button { border: none; background: none; justify-content: flex-start; padding: 0.45rem 0.6rem; }
-  .group button.active { background: var(--accent-soft); color: var(--text); font-weight: 600; }
-  .vault-row { display: flex; }
-  .vault-row > button:first-child { flex: 1; min-width: 0; }
-  .share-btn { padding: 0.3rem 0.5rem !important; color: var(--muted); }
-  .grow { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; }
-  .count { font-size: 0.75rem; color: var(--muted); }
-  .list { grid-row: 2; border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
-  .list-head { padding: 0.75rem; border-bottom: 1px solid var(--line); display: flex; gap: 0.4rem; }
-  .list ul { list-style: none; margin: 0; padding: 0.25rem; overflow-y: auto; flex: 1; }
-  .list li button { width: 100%; border: none; background: none; text-align: left; padding: 0.55rem 0.6rem; border-radius: 8px; }
-  .list li button.active { background: var(--accent-soft); }
-  .ico { font-size: 1.2rem; width: 1.6rem; text-align: center; }
-  .txt { display: flex; flex-direction: column; min-width: 0; }
-  .title, .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .title { font-weight: 500; }
-  .empty { padding: 2rem 1rem; text-align: center; }
-  .detail, .page { grid-row: 2; overflow-y: auto; padding: 1.5rem; min-width: 0; }
-  .page { grid-column: 2 / -1; max-width: 900px; }
-  .placeholder { height: 100%; display: grid; place-items: center; }
-  .menu, .back { display: none; }
+  .side .logo {
+    margin: 0 0.25rem 0.25rem;
+    font-size: 1.05rem;
+  }
+  .side .logo img {
+    width: 26px;
+    height: 26px;
+  }
+  .group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .group .label {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin: 0.25rem 0.5rem;
+  }
+  .group button {
+    border: none;
+    background: none;
+    justify-content: flex-start;
+    padding: 0.45rem 0.6rem;
+  }
+  .group button.active {
+    background: var(--accent-soft);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .vault-row {
+    display: flex;
+  }
+  .vault-row > button:first-child {
+    flex: 1;
+    min-width: 0;
+  }
+  .share-btn {
+    padding: 0.3rem 0.5rem !important;
+    color: var(--muted);
+  }
+  .grow {
+    flex: 1;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .count {
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+  .list {
+    grid-row: 2;
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .list-head {
+    padding: 0.75rem;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    gap: 0.4rem;
+  }
+  .list ul {
+    list-style: none;
+    margin: 0;
+    padding: 0.25rem;
+    overflow-y: auto;
+    flex: 1;
+  }
+  .list li button {
+    width: 100%;
+    border: none;
+    background: none;
+    text-align: left;
+    padding: 0.55rem 0.6rem;
+    border-radius: 8px;
+  }
+  .list li button.active {
+    background: var(--accent-soft);
+  }
+  .ico {
+    font-size: 1.2rem;
+    width: 1.6rem;
+    text-align: center;
+  }
+  .txt {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .title,
+  .sub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .title {
+    font-weight: 500;
+  }
+  .empty {
+    padding: 2rem 1rem;
+    text-align: center;
+  }
+  .detail,
+  .page {
+    grid-row: 2;
+    overflow-y: auto;
+    padding: 1.5rem;
+    min-width: 0;
+  }
+  .page {
+    grid-column: 2 / -1;
+    max-width: 900px;
+  }
+  .placeholder {
+    height: 100%;
+    display: grid;
+    place-items: center;
+  }
+  .menu,
+  .back {
+    display: none;
+  }
 
   @media (max-width: 900px) {
-    .shell { grid-template-columns: 1fr; }
+    .shell {
+      grid-template-columns: 1fr;
+    }
     .side {
       position: fixed;
       inset: 0 auto 0 0;
@@ -278,13 +429,33 @@
       transition: transform 0.2s;
       box-shadow: var(--shadow);
     }
-    .nav-open .side { transform: none; }
-    .list, .detail, .page { grid-column: 1; }
-    .detail { display: none; padding: 1rem; }
-    .has-detail .list { display: none; }
-    .has-detail .detail { display: block; }
-    .page { padding: 1rem; }
-    .menu, .back { display: inline-flex; }
-    .back { margin-bottom: 0.5rem; }
+    .nav-open .side {
+      transform: none;
+    }
+    .list,
+    .detail,
+    .page {
+      grid-column: 1;
+    }
+    .detail {
+      display: none;
+      padding: 1rem;
+    }
+    .has-detail .list {
+      display: none;
+    }
+    .has-detail .detail {
+      display: block;
+    }
+    .page {
+      padding: 1rem;
+    }
+    .menu,
+    .back {
+      display: inline-flex;
+    }
+    .back {
+      margin-bottom: 0.5rem;
+    }
   }
 </style>

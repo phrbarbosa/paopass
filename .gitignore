@@ -13,3 +13,7 @@ playwright-report/
 .output/
 apps/server/wrangler.production.jsonc
 .secrets-*.json
+.svelte-check
+reports/
+coverage/
+.stryker-tmp/

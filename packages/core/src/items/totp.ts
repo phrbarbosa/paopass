@@ -61,7 +61,9 @@ export function parseTotp(input: string): TotpParams {
 export async function hotp(p: Omit<TotpParams, "period">, counter: number): Promise<string> {
   const msg = new Uint8Array(8);
   new DataView(msg.buffer).setBigUint64(0, BigInt(counter));
-  const key = await crypto.subtle.importKey("raw", p.secret as Uint8Array<ArrayBuffer>, { name: "HMAC", hash: p.algorithm }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("raw", p.secret as Uint8Array<ArrayBuffer>, { name: "HMAC", hash: p.algorithm }, false, [
+    "sign",
+  ]);
   const h = new Uint8Array(await crypto.subtle.sign("HMAC", key, msg));
   const off = h[h.length - 1]! & 0x0f;
   let code = ((h[off]! & 0x7f) << 24) | (h[off + 1]! << 16) | (h[off + 2]! << 8) | h[off + 3]!;

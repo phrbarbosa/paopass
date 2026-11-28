@@ -55,7 +55,11 @@ export function publicKeyFingerprint(userId: string, pk: PublicKeys): string {
 }
 
 /** First-time account setup: fresh AK and key pairs, wrapped under KEK. */
-export async function createAccount(kek: SymKey, userId: string, personalVaultId?: string): Promise<{ bundle: AccountBundle; account: UnlockedAccount }> {
+export async function createAccount(
+  kek: SymKey,
+  userId: string,
+  personalVaultId?: string,
+): Promise<{ bundle: AccountBundle; account: UnlockedAccount }> {
   const akRaw = randomBytes(32);
   const enc = generateEncKeyPair();
   const sig = generateSignKeyPair();
@@ -120,8 +124,7 @@ export async function createVaultKey(vaultId: string, keyVersion = 1): Promise<V
   return { vaultId, keyVersion, raw, key: await importKey(raw) };
 }
 
-const vaultKeyAad = (vaultId: string, memberId: string, keyVersion: number) =>
-  aad("vault-key", vaultId, memberId, String(keyVersion));
+const vaultKeyAad = (vaultId: string, memberId: string, keyVersion: number) => aad("vault-key", vaultId, memberId, String(keyVersion));
 
 export async function sealVaultKey(vk: VaultKey, memberId: string, memberEncPk: string): Promise<string> {
   return b64u(await seal(fromB64u(memberEncPk), vk.raw, vaultKeyAad(vk.vaultId, memberId, vk.keyVersion)));
@@ -143,15 +146,14 @@ export async function openSelfVaultKey(account: UnlockedAccount, vaultId: string
 /** Commitment to a vault key, published in the owner-signed manifest so members can check the key they were given. */
 export async function vaultKeyCommitment(vk: VaultKey): Promise<string> {
   const k = await crypto.subtle.importKey("raw", vk.raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return b64u(new Uint8Array(await crypto.subtle.sign("HMAC", k, concat(lp("paopass/v1/vault-key-commit"), lp(vk.vaultId), lp(String(vk.keyVersion))))));
+  return b64u(
+    new Uint8Array(
+      await crypto.subtle.sign("HMAC", k, concat(lp("paopass/v1/vault-key-commit"), lp(vk.vaultId), lp(String(vk.keyVersion)))),
+    ),
+  );
 }
 
-export async function openVaultKey(
-  account: UnlockedAccount,
-  vaultId: string,
-  keyVersion: number,
-  sealed: string,
-): Promise<VaultKey> {
+export async function openVaultKey(account: UnlockedAccount, vaultId: string, keyVersion: number, sealed: string): Promise<VaultKey> {
   const raw = await open(account.encSk, fromB64u(sealed), vaultKeyAad(vaultId, account.userId, keyVersion));
   return { vaultId, keyVersion, raw, key: await importKey(raw) };
 }
@@ -168,8 +170,7 @@ export interface EncryptedItem {
   content: string;
 }
 
-const itemKeyAad = (vaultId: string, itemId: string, keyVersion: number) =>
-  aad("item-key", vaultId, itemId, String(keyVersion));
+const itemKeyAad = (vaultId: string, itemId: string, keyVersion: number) => aad("item-key", vaultId, itemId, String(keyVersion));
 const itemAad = (vaultId: string, itemId: string, version: number) => aad("item", vaultId, itemId, String(version));
 
 /**

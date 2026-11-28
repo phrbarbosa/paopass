@@ -25,24 +25,34 @@ export function usernameFieldFor(pw: HTMLInputElement): HTMLInputElement | undef
   const all = inputs(scope);
   const idx = all.indexOf(pw);
   const candidates = all.slice(0, idx < 0 ? all.length : idx).filter((i) => ["text", "email", "tel", ""].includes(i.type));
-  const hinted = candidates.filter((i) => i.autocomplete === "username" || USER_HINT.test(`${i.name} ${i.id} ${i.placeholder} ${i.getAttribute("aria-label") ?? ""}`));
+  const hinted = candidates.filter(
+    (i) => i.autocomplete === "username" || USER_HINT.test(`${i.name} ${i.id} ${i.placeholder} ${i.getAttribute("aria-label") ?? ""}`),
+  );
   return (hinted.length ? hinted : candidates).at(-1);
 }
 
 /** Username-only step of multi-page logins (no password field visible yet). */
 export function lonelyUsernameField(): HTMLInputElement | undefined {
-  return inputs().find((i) => i.autocomplete === "username" || (["email", "text"].includes(i.type) && USER_HINT.test(`${i.name} ${i.id} ${i.autocomplete}`)));
+  return inputs().find(
+    (i) => i.autocomplete === "username" || (["email", "text"].includes(i.type) && USER_HINT.test(`${i.name} ${i.id} ${i.autocomplete}`)),
+  );
 }
 
 export function otpField(): HTMLInputElement | undefined {
-  return inputs().find((i) => i.autocomplete === "one-time-code" || (i.type !== "password" && OTP_HINT.test(`${i.name} ${i.id} ${i.placeholder} ${i.autocomplete}`)));
+  return inputs().find(
+    (i) =>
+      i.autocomplete === "one-time-code" ||
+      (i.type !== "password" && OTP_HINT.test(`${i.name} ${i.id} ${i.placeholder} ${i.autocomplete}`)),
+  );
 }
 
 /** Set a value the way frameworks (React, Vue, Angular) notice. */
 export function setValue(el: HTMLInputElement, value: string) {
   el.focus();
+  // Native setter so React/Vue-controlled inputs see the change.
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- called with an explicit receiver
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-  setter.call(el, value);
+  Reflect.apply(setter, el, [value]);
   el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertReplacementText", data: value }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
   el.blur();

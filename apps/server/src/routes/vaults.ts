@@ -21,7 +21,12 @@ const CreateItems = v.strictObject({
   items: v.pipe(v.array(v.strictObject({ id: uuid, ...ItemBody })), v.minLength(1), v.maxLength(MAX_BATCH)),
 });
 const UpdateItem = v.strictObject({ expectedRev: posInt, trashed: v.optional(v.boolean()), ...ItemBody });
-const CreateVault = v.strictObject({ id: uuid, meta: b64u(4000), sealedKey: b64u(SEALED_KEY_MAX), manifest: v.optional(v.pipe(v.string(), v.maxLength(64_000))) });
+const CreateVault = v.strictObject({
+  id: uuid,
+  meta: b64u(4000),
+  sealedKey: b64u(SEALED_KEY_MAX),
+  manifest: v.optional(v.pipe(v.string(), v.maxLength(64_000))),
+});
 const UpdateVault = v.strictObject({ expectedRev: posInt, meta: b64u(4000) });
 
 export const vaults = new Hono<HonoEnv>();
@@ -35,7 +40,9 @@ vaults.post("/", async (c) => {
   try {
     await db.batch([
       db
-        .prepare("INSERT INTO vaults (id, owner_id, kind, meta, manifest, manifest_version, created_at, updated_at) VALUES (?, ?, 'shared', ?, ?, ?, ?, ?)")
+        .prepare(
+          "INSERT INTO vaults (id, owner_id, kind, meta, manifest, manifest_version, created_at, updated_at) VALUES (?, ?, 'shared', ?, ?, ?, ?, ?)",
+        )
         .bind(body.id, userId, body.meta, body.manifest ?? null, body.manifest ? 1 : 0, ts, ts),
       db
         .prepare(
@@ -126,20 +133,21 @@ vaults.put("/:vid/items/:iid", async (c) => {
   if (body.keyVersion !== m.keyVersion) throw new ApiError("conflict", "vault key was rotated, sync and retry");
   const ts = now();
   const db = c.env.DB;
-  const cond = "id = ? AND vault_id = ? AND rev = ? AND deleted_at IS NULL AND version < ? AND (SELECT key_version FROM vaults WHERE id = vault_id) = ?";
+  // Both statements below carry the same optimistic-concurrency condition (written out in full so
+  // that no SQL is ever built by interpolation).
   const res = await db.batch([
     db.prepare("UPDATE vaults SET rev = rev + 1, updated_at = ? WHERE id = ?").bind(ts, vid),
     db
       .prepare(
         `INSERT OR IGNORE INTO item_history (item_id, version, key_version, wrapped_key, content, created_at)
-         SELECT id, version, key_version, wrapped_key, content, updated_at FROM items WHERE ${cond}`,
+         SELECT id, version, key_version, wrapped_key, content, updated_at FROM items WHERE id = ? AND vault_id = ? AND rev = ? AND deleted_at IS NULL AND version < ? AND (SELECT key_version FROM vaults WHERE id = vault_id) = ?`,
       )
       .bind(iid, vid, body.expectedRev, body.version, body.keyVersion),
     db
       .prepare(
         `UPDATE items SET rev = (SELECT rev FROM vaults WHERE id = ?), version = ?, key_version = ?, wrapped_key = ?, content = ?,
            size = ?, updated_at = ?, trashed_at = CASE WHEN ? IS NULL THEN trashed_at WHEN ? = 1 THEN COALESCE(trashed_at, ?) ELSE NULL END
-         WHERE ${cond} RETURNING rev`,
+         WHERE id = ? AND vault_id = ? AND rev = ? AND deleted_at IS NULL AND version < ? AND (SELECT key_version FROM vaults WHERE id = vault_id) = ? RETURNING rev`,
       )
       .bind(
         vid,
@@ -161,9 +169,9 @@ vaults.put("/:vid/items/:iid", async (c) => {
     db
       .prepare(
         `DELETE FROM item_history WHERE item_id = ? AND version NOT IN
-           (SELECT version FROM item_history WHERE item_id = ? ORDER BY version DESC LIMIT ${HISTORY_KEEP})`,
+           (SELECT version FROM item_history WHERE item_id = ? ORDER BY version DESC LIMIT ?)`,
       )
-      .bind(iid, iid),
+      .bind(iid, iid, HISTORY_KEEP),
   ]);
   const updated = res[2]!.results[0] as { rev: number } | undefined;
   if (!updated) {
@@ -217,4 +225,3 @@ vaults.get("/:vid/items/:iid/history", async (c) => {
     .all();
   return c.json({ history: results });
 });
-

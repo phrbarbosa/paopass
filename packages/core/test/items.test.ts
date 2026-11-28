@@ -29,7 +29,9 @@ describe("TOTP (RFC 6238 Appendix B vectors)", () => {
   });
 
   it("parses otpauth URIs, bare secrets and steam", () => {
-    const p = parseTotp("otpauth://totp/ACME%20Co:john@example.com?secret=JBSWY3DPEHPK3PXP&issuer=ACME%20Co&algorithm=SHA256&digits=8&period=60");
+    const p = parseTotp(
+      "otpauth://totp/ACME%20Co:john@example.com?secret=JBSWY3DPEHPK3PXP&issuer=ACME%20Co&algorithm=SHA256&digits=8&period=60",
+    );
     expect(p).toMatchObject({ algorithm: "SHA-256", digits: 8, period: 60, issuer: "ACME Co", account: "john@example.com" });
     expect(parseTotp("jbsw y3dp ehpk 3pxp").secret).toEqual(p.secret);
     expect(parseTotp("steam://JBSWY3DPEHPK3PXP").steam).toBe(true);
@@ -95,7 +97,10 @@ import { findReused, pwnedCount, quickStrength } from "../src/items/health.ts";
 
 describe("health", () => {
   it("finds reused passwords", () => {
-    const mk = (id: string, password: string) => ({ id, payload: { type: "login" as const, title: id, password, createdAt: 0, updatedAt: 0 } });
+    const mk = (id: string, password: string) => ({
+      id,
+      payload: { type: "login" as const, title: id, password, createdAt: 0, updatedAt: 0 },
+    });
     expect(findReused([mk("a", "x"), mk("b", "y"), mk("c", "x")])).toEqual([["a", "c"]]);
   });
   it("queries HIBP by 5-char SHA-1 prefix only", async () => {

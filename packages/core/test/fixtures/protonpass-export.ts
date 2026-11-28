@@ -32,7 +32,17 @@ export const protonExport = {
               password: "correct-horse-battery-staple",
               urls: ["https://forum.example.org/login", "https://m.example.org"],
               totpUri: "otpauth://totp/Example:user123?secret=JBSWY3DPEHPK3PXP&issuer=Example",
-              passkeys: [{ keyId: "k1", rpId: "example.org", rpName: "Example", userName: "user123", userHandle: "aGFuZGxl", createTime: 1700000100, content: "opaque-proton-blob" }],
+              passkeys: [
+                {
+                  keyId: "k1",
+                  rpId: "example.org",
+                  rpName: "Example",
+                  userName: "user123",
+                  userHandle: "aGFuZGxl",
+                  createTime: 1700000100,
+                  content: "opaque-proton-blob",
+                },
+              ],
             },
           },
           files: [{ fileName: "scan.pdf" }],
@@ -72,7 +82,14 @@ export const protonExport = {
             type: "creditCard",
             metadata: { name: "Visa", note: "", itemUuid: "u4" },
             extraFields: [],
-            content: { cardholderName: "TEST USER", cardType: 0, number: "4111111111111111", verificationNumber: "123", expirationDate: "2029-07", pin: "0000" },
+            content: {
+              cardholderName: "TEST USER",
+              cardType: 0,
+              number: "4111111111111111",
+              verificationNumber: "123",
+              expirationDate: "2029-07",
+              pin: "0000",
+            },
           },
         },
       ],
@@ -95,7 +112,15 @@ export const protonExport = {
             type: "identity",
             metadata: { name: "Test Person", note: "", itemUuid: "u5" },
             extraFields: [],
-            content: { fullName: "Test Person", email: "t@example.org", city: "Cidade", passportNumber: "X0000000", extraSections: [{ sectionName: "Docs", sectionFields: [{ fieldName: "CPF", type: "hidden", data: { content: "000.000.000-00" } }] }] },
+            content: {
+              fullName: "Test Person",
+              email: "t@example.org",
+              city: "Cidade",
+              passportNumber: "X0000000",
+              extraSections: [
+                { sectionName: "Docs", sectionFields: [{ fieldName: "CPF", type: "hidden", data: { content: "000.000.000-00" } }] },
+              ],
+            },
           },
         },
         {
@@ -107,7 +132,12 @@ export const protonExport = {
           createTime: 1700000000,
           modifyTime: 1700000000,
           pinned: false,
-          data: { type: "wifi", metadata: { name: "Home", note: "", itemUuid: "u6" }, extraFields: [], content: { ssid: "HomeNet", password: "wifi-pass", security: 2 } },
+          data: {
+            type: "wifi",
+            metadata: { name: "Home", note: "", itemUuid: "u6" },
+            extraFields: [],
+            content: { ssid: "HomeNet", password: "wifi-pass", security: 2 },
+          },
         },
         {
           itemId: "b3",
@@ -118,7 +148,15 @@ export const protonExport = {
           createTime: 1700000000,
           modifyTime: 1700000000,
           pinned: false,
-          data: { type: "sshKey", metadata: { name: "server key", note: "", itemUuid: "u7" }, extraFields: [], content: { privateKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----", publicKey: "ssh-ed25519 AAAA test" } },
+          data: {
+            type: "sshKey",
+            metadata: { name: "server key", note: "", itemUuid: "u7" },
+            extraFields: [],
+            content: {
+              privateKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----",
+              publicKey: "ssh-ed25519 AAAA test",
+            },
+          },
         },
         {
           itemId: "b4",
@@ -129,7 +167,14 @@ export const protonExport = {
           createTime: 1700000000,
           modifyTime: 1700000000,
           pinned: false,
-          data: { type: "custom", metadata: { name: "Insurance", note: "", itemUuid: "u8" }, extraFields: [], content: { sections: [{ sectionName: "Policy", sectionFields: [{ fieldName: "Number", type: "text", data: { content: "P-123" } }] }] } },
+          data: {
+            type: "custom",
+            metadata: { name: "Insurance", note: "", itemUuid: "u8" },
+            extraFields: [],
+            content: {
+              sections: [{ sectionName: "Policy", sectionFields: [{ fieldName: "Number", type: "text", data: { content: "P-123" } }] }],
+            },
+          },
         },
       ],
     },

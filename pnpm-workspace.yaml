@@ -1,6 +1,29 @@
 packages:
   - "packages/*"
   - "apps/*"
+
+# Only these packages may run install scripts (native binaries).
 allowBuilds:
   esbuild: true
   workerd: true
+  lefthook: true
+
+# Supply-chain hardening (see docs/security/sdlc.md):
+# - refuse versions published less than 7 days ago (hijacked releases are usually caught and pulled
+#   within hours to days: event-stream, ua-parser-js, nx, shai-hulud, ...)
+# - refuse transitive dependencies from git/tarball URLs
+# - refuse a version whose publish trust level is lower than earlier versions (e.g. lost provenance)
+minimumReleaseAge: 10080
+blockExoticSubdeps: true
+trustPolicy: no-downgrade
+strictDepBuilds: true
+# Reviewed exceptions to trustPolicy (published before the maintainer adopted provenance
+# consistently; version is >1 year old and widely used). Re-review on every change.
+trustPolicyExclude:
+  - chokidar@4.0.3
+
+# Security overrides for transitive dev dependencies (OSV/pnpm audit findings). Remove once the
+# parent packages (web-ext, @stryker-mutator/core → typed-rest-client) ship fixed ranges.
+overrides:
+  "qs@<6.16.1": ^6.17.1 # GHSA-4mjr-xmp4-gh2g, GHSA-6pq8-jhm2-2vcw, GHSA-q8mj-m7cp-5q26, GHSA-x5fp-wj9c-mxmx
+  "minimatch@>=7.0.0 <11.0.1": ^11.0.9 # GHSA-g3hv-75wg-m249

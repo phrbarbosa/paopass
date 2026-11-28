@@ -36,7 +36,14 @@
   }
   const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
-  let { item, onedit, ontrash, onrestore, ondelete, readonly = false }: {
+  let {
+    item,
+    onedit,
+    ontrash,
+    onrestore,
+    ondelete,
+    readonly = false,
+  }: {
     item: DecryptedItem;
     onedit: () => void;
     ontrash: () => void;
@@ -101,7 +108,10 @@
   <header class="row">
     <span style="font-size:1.6rem">{TYPE_ICON[p.type]}</span>
     <div style="min-width:0">
-      <h2 style="margin:0;overflow-wrap:anywhere">{p.title || "—"} {#if p.favorite}<span title={t("Favorite")}>★</span>{/if}</h2>
+      <h2 style="margin:0;overflow-wrap:anywhere">
+        {p.title || "—"}
+        {#if p.favorite}<span title={t("Favorite")}>★</span>{/if}
+      </h2>
       <span class="muted small">{t(TYPE_LABEL[p.type])}{p.folder ? ` · ${p.folder}` : ""}</span>
     </div>
     <span class="spacer"></span>
@@ -128,11 +138,16 @@
     {#each p.fields ?? [] as f, i (i)}
       <dt>{f.name}</dt>
       <dd>
-        {#if f.kind === "totp"}<TotpCode uri={f.value} />{:else}<CopyField value={f.value} secret={f.kind === "hidden"} href={f.kind === "url" ? safeHref(f.value) : ""} />{/if}
+        {#if f.kind === "totp"}<TotpCode uri={f.value} />{:else}<CopyField
+            value={f.value}
+            secret={f.kind === "hidden"}
+            href={f.kind === "url" ? safeHref(f.value) : ""}
+          />{/if}
       </dd>
     {/each}
     {#if rows.length === 0 && !(p.fields ?? []).length && !(p.type === "login" && p.totp)}
-      <dt class="muted">—</dt><dd></dd>
+      <dt class="muted">—</dt>
+      <dd></dd>
     {/if}
   </dl>
 
@@ -150,16 +165,27 @@
 
   {#if (p.attachments ?? []).length || (!readonly && !item.trashed)}
     <section class="card stack">
-      <div class="row"><h3 style="margin:0">{t("Attachments")}</h3><span class="spacer"></span>
+      <div class="row">
+        <h3 style="margin:0">{t("Attachments")}</h3>
+        <span class="spacer"></span>
         {#if !readonly && !item.trashed}
-          <label class="btn small" class:disabled={uploading}>{uploading ? t("Working…") : `+ ${t("Attach file")}`}<input type="file" hidden disabled={uploading} onchange={attach} /></label>
+          <label class="btn small" class:disabled={uploading}>
+            {uploading ? t("Working…") : `+ ${t("Attach file")}`}<input type="file" hidden disabled={uploading} onchange={attach} />
+          </label>
         {/if}
       </div>
       {#each p.attachments ?? [] as a (a.id)}
         <div class="row small">
           <span>📎</span><span class="spacer" style="overflow-wrap:anywhere">{a.name}</span><span class="muted">{fmtSize(a.size)}</span>
           <button class="small" onclick={() => download(a.id)}>{t("Download")}</button>
-          {#if !readonly}<button class="small danger" onclick={() => confirm(`${t("Delete")} ${a.name}?`) && app.session!.removeAttachment(item.id, a.id).catch((e) => toast(String(e.message ?? e)))}>✕</button>{/if}
+          {#if !readonly}<button
+              class="small danger"
+              onclick={() =>
+                confirm(`${t("Delete")} ${a.name}?`) &&
+                app.session!.removeAttachment(item.id, a.id).catch((e) => toast(String(e.message ?? e)))}
+            >
+              ✕
+            </button>{/if}
         </div>
       {/each}
     </section>
@@ -172,5 +198,7 @@
     </section>
   {/if}
 
-  <p class="muted small">{t("Created")}: {fmtDate(p.createdAt)} · {t("Updated")}: {fmtDate(p.updatedAt)}{p.importedFrom ? ` · ${p.importedFrom}` : ""}</p>
+  <p class="muted small">
+    {t("Created")}: {fmtDate(p.createdAt)} · {t("Updated")}: {fmtDate(p.updatedAt)}{p.importedFrom ? ` · ${p.importedFrom}` : ""}
+  </p>
 </article>

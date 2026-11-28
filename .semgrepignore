@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.output/
+.wxt/
+.wrangler/
+.svelte-check/
+reports/
+coverage/
+.stryker-tmp/
+apps/server/src/vendor/
+security/semgrep/paopass.ts
+pnpm-lock.yaml

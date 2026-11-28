@@ -5,7 +5,7 @@ import { IdbKV } from "@paopass/core/client/idb";
 export const kv = new IdbKV("paopass-ext");
 
 export function makePlatform(baseUrl: string, onSessionLost: () => void): Platform {
-  return { baseUrl: `${baseUrl.replace(/\/$/, "")}/api/v1`, opaque: opaque as unknown as Platform["opaque"], kv, onSessionLost };
+  return { baseUrl: `${baseUrl.replace(/\/$/, "")}/api/v1`, opaque: opaque, kv, onSessionLost };
 }
 
 export function normalizeServer(input: string): string {

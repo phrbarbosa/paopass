@@ -10,16 +10,16 @@ export interface SignKeyPair {
 
 export function generateSignKeyPair(): SignKeyPair {
   const secretKey = randomBytes(32);
-  return { secretKey, publicKey: ed25519.getPublicKey(secretKey) as Bytes };
+  return { secretKey, publicKey: ed25519.getPublicKey(secretKey) };
 }
 
 export function signPublicKeyFromSecret(secretKey: Uint8Array): Bytes {
-  return ed25519.getPublicKey(secretKey) as Bytes;
+  return ed25519.getPublicKey(secretKey);
 }
 
 /** Sign `domain ‖ message`. Domain separation prevents cross-protocol signature reuse. */
 export function sign(secretKey: Uint8Array, domain: string, message: Uint8Array): Bytes {
-  return ed25519.sign(concat(utf8(domain), message), secretKey) as Bytes;
+  return ed25519.sign(concat(utf8(domain), message), secretKey);
 }
 
 export function verify(publicKey: Uint8Array, domain: string, message: Uint8Array, signature: Uint8Array): boolean {

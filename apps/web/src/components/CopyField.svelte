@@ -11,11 +11,16 @@
   {#if secret && !shown}••••••••••••{:else if href}<a {href} target="_blank" rel="noopener noreferrer">{value}</a>{:else}{value}{/if}
 </span>
 {#if secret}
-  <button class="icon ghost small" onclick={() => (shown = !shown)} aria-label={shown ? t("Hide") : t("Show")}>{shown ? t("Hide") : t("Show")}</button>
+  <button class="icon ghost small" onclick={() => (shown = !shown)} aria-label={shown ? t("Hide") : t("Show")}>
+    {shown ? t("Hide") : t("Show")}
+  </button>
 {/if}
 <button
   class="icon ghost small"
   onclick={async () => {
     await copySecret(value);
     toast(t("Copied — clipboard clears in 30 s"));
-  }}>{t("Copy")}</button>
+  }}
+>
+  {t("Copy")}
+</button>

@@ -28,12 +28,7 @@ export interface PasswordOptions {
 }
 
 export function generatePassword(o: PasswordOptions): string {
-  const sets = [
-    o.lower !== false ? LOWER : "",
-    o.upper !== false ? UPPER : "",
-    o.digits !== false ? DIGITS : "",
-    o.symbols ? SYMBOLS : "",
-  ]
+  const sets = [o.lower !== false ? LOWER : "", o.upper !== false ? UPPER : "", o.digits !== false ? DIGITS : "", o.symbols ? SYMBOLS : ""]
     .map((s) => (o.avoidAmbiguous ? s.replace(AMBIGUOUS, "") : s))
     .filter(Boolean);
   if (sets.length === 0) throw new Error("select at least one character set");

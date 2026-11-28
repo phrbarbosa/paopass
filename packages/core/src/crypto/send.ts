@@ -18,7 +18,15 @@ export interface SendPayload {
 
 export type SendKdf = (password: string, salt: Uint8Array) => Promise<Uint8Array>;
 const argon: SendKdf = (password, salt) =>
-  argon2id({ password: password.normalize("NFKC"), salt, iterations: 3, memorySize: 65536, parallelism: 4, hashLength: 32, outputType: "binary" });
+  argon2id({
+    password: password.normalize("NFKC"),
+    salt,
+    iterations: 3,
+    memorySize: 65536,
+    parallelism: 4,
+    hashLength: 32,
+    outputType: "binary",
+  });
 
 async function material(key: Uint8Array, password: string | undefined, salt: Uint8Array | undefined, kdf: SendKdf) {
   if (!password) return key;
@@ -36,11 +44,22 @@ export async function sealSend(payload: SendPayload, password?: string, kdf: Sen
   const salt = password ? randomBytes(16) : undefined;
   const m = await material(key, password, salt, kdf);
   const auth = await hkdf(m, "", "paopass/v1/send-auth");
-  const ciphertext = b64u(await encrypt(await importKey(await hkdf(m, "", "paopass/v1/send-enc")), utf8(JSON.stringify(payload)), aad("send", id)));
+  const ciphertext = b64u(
+    await encrypt(await importKey(await hkdf(m, "", "paopass/v1/send-enc")), utf8(JSON.stringify(payload)), aad("send", id)),
+  );
   return { id, key: b64u(key), passwordSalt: salt ? b64u(salt) : undefined, authHash: b64u(sha256(auth)), ciphertext };
 }
 
-export async function openSend(id: string, keyB64u: string, ciphertext: string, password?: string, salt?: string, kdf: SendKdf = argon): Promise<SendPayload> {
+export async function openSend(
+  id: string,
+  keyB64u: string,
+  ciphertext: string,
+  password?: string,
+  salt?: string,
+  kdf: SendKdf = argon,
+): Promise<SendPayload> {
   const m = await material(fromB64u(keyB64u), password, salt ? fromB64u(salt) : undefined, kdf);
-  return JSON.parse(fromUtf8(await decrypt(await importKey(await hkdf(m, "", "paopass/v1/send-enc")), fromB64u(ciphertext), aad("send", id))));
+  return JSON.parse(
+    fromUtf8(await decrypt(await importKey(await hkdf(m, "", "paopass/v1/send-enc")), fromB64u(ciphertext), aad("send", id))),
+  );
 }

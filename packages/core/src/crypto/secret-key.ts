@@ -74,7 +74,7 @@ export function parseSecretKey(input: string): Bytes {
   s = s.slice(PREFIX.length);
   if (s.length !== 29) throw new SecretKeyFormatError("length");
   const raw = fromBase32(s, SECRET_KEY_LEN + 2);
-  const sk = raw.subarray(0, SECRET_KEY_LEN) as Bytes;
+  const sk = raw.subarray(0, SECRET_KEY_LEN);
   if (!equalBytes(raw.subarray(SECRET_KEY_LEN), checksum(sk))) throw new SecretKeyFormatError("checksum");
-  return sk.slice() as Bytes;
+  return sk.slice();
 }

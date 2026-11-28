@@ -23,7 +23,10 @@ export function findReused(items: HealthItem[]): string[][] {
 
 async function sha1Hex(s: string): Promise<string> {
   const d = new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(s)));
-  return [...d].map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+  return [...d]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase();
 }
 
 /**

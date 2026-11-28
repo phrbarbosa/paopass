@@ -3,14 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 
 export type ErrorCode =
-  | "bad_request"
-  | "unauthorized"
-  | "forbidden"
-  | "not_found"
-  | "conflict"
-  | "rate_limited"
-  | "payload_too_large"
-  | "internal";
+  "bad_request" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "rate_limited" | "payload_too_large" | "internal";
 
 const STATUS: Record<ErrorCode, number> = {
   bad_request: 400,

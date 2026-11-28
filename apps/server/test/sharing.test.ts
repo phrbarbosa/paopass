@@ -8,9 +8,9 @@ function platform(): Platform {
   const worker = (exports as unknown as { default: Fetcher }).default;
   return {
     baseUrl: "https://pass.test/api/v1",
-    opaque: opaque as unknown as Platform["opaque"],
+    opaque: opaque,
     kv: new MemoryKV(),
-    fetch: ((i: RequestInfo | URL, init?: RequestInit) => worker.fetch(i as string, init)) as typeof fetch,
+    fetch: (i: RequestInfo | URL, init?: RequestInit) => worker.fetch(i, init),
     localKdf: fastKdf,
   };
 }
@@ -18,12 +18,29 @@ const now = () => Date.now();
 
 describe("family sharing", () => {
   it("shares a vault with signed membership, syncs edits both ways, and rotates keys on removal", async () => {
-    const { session: owner } = await register(platform(), { email: "mom@example.com", password: "mom password 123", bootstrap: "test-bootstrap-token", deviceName: "mom laptop" });
+    const { session: owner } = await register(platform(), {
+      email: "mom@example.com",
+      password: "mom password 123",
+      bootstrap: "test-bootstrap-token",
+      deviceName: "mom laptop",
+    });
     const inv = await owner.api.request<{ code: string }>("POST", "/admin/invites", { email: "kid@example.com", role: "member" });
-    const { session: kid, secretKey: kidSk } = await register(platform(), { email: "kid@example.com", password: "kid password 123", invite: inv.code, deviceName: "kid phone" });
+    const { session: kid, secretKey: kidSk } = await register(platform(), {
+      email: "kid@example.com",
+      password: "kid password 123",
+      invite: inv.code,
+      deviceName: "kid phone",
+    });
 
     const vaultId = await owner.createVault("Família");
-    const netflix = await owner.createItem(vaultId, { type: "login", title: "Netflix", username: "family", password: "n3tfl1x", createdAt: now(), updatedAt: now() });
+    const netflix = await owner.createItem(vaultId, {
+      type: "login",
+      title: "Netflix",
+      username: "family",
+      password: "n3tfl1x",
+      createdAt: now(),
+      updatedAt: now(),
+    });
 
     // personal vaults can't be shared; members must be verified by safety number if given
     await expect(owner.shareVault(owner.personalVaultId!, kid.userId, "read", "x")).rejects.toThrow(/personal/);
@@ -66,20 +83,27 @@ describe("family sharing", () => {
 
     // a malicious server rewrites a manifest to add an attacker: the owner's client flags it
     const v2 = await owner.createVault("Tamper target");
-    const row = await (env as unknown as { DB: D1Database }).DB.prepare("SELECT manifest FROM vaults WHERE id = ?").bind(v2).first<{ manifest: string }>();
+    const row = await (env as unknown as { DB: D1Database }).DB.prepare("SELECT manifest FROM vaults WHERE id = ?")
+      .bind(v2)
+      .first<{ manifest: string }>();
     const sm = JSON.parse(row!.manifest) as SignedManifest;
     const attacker = generateSignKeyPair();
-    const forged = signManifest({ ...sm.m, version: 2, members: [...sm.m.members, { userId: kid.userId, role: "write", fingerprint: "x" }] }, attacker.secretKey);
-    await (env as unknown as { DB: D1Database }).DB.prepare("UPDATE vaults SET manifest = ?, manifest_version = 2, rev = rev + 1 WHERE id = ?")
+    const forged = signManifest(
+      { ...sm.m, version: 2, members: [...sm.m.members, { userId: kid.userId, role: "write", fingerprint: "x" }] },
+      attacker.secretKey,
+    );
+    await (env as unknown as { DB: D1Database }).DB.prepare(
+      "UPDATE vaults SET manifest = ?, manifest_version = 2, rev = rev + 1 WHERE id = ?",
+    )
       .bind(JSON.stringify(forged), v2)
       .run();
     await owner.sync();
     expect(owner.warnings).toContainEqual({ vaultId: v2, reason: "manifest_invalid" });
 
     // a fresh login of the kid also has no access
-    const kid2 = (await login(platform(), { email: "kid@example.com", password: "kid password 123", secretKey: kidSk, deviceName: "kid tablet" })).session;
+    const kid2 = (
+      await login(platform(), { email: "kid@example.com", password: "kid password 123", secretKey: kidSk, deviceName: "kid tablet" })
+    ).session;
     expect(kid2.vaults().some((v) => v.id === vaultId)).toBe(false);
   });
-
 });
-

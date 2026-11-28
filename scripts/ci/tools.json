@@ -1,0 +1,63 @@
+{
+  "$comment": "Security tools run in containers pinned by digest. Update with: node scripts/ci/pin-tools.mjs (pulls each tag and records the digest). Versions are chosen >= 7 days after release.",
+  "gitleaks": {
+    "image": "ghcr.io/gitleaks/gitleaks",
+    "version": "v8.30.1",
+    "digest": "sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f",
+    "url": "https://github.com/gitleaks/gitleaks"
+  },
+  "trufflehog": {
+    "image": "trufflesecurity/trufflehog",
+    "version": "3.99.8",
+    "digest": "sha256:674b2f187620a19df77f44cf9a7d77efcc581a5662accef2f2739cbb46ba4a3a",
+    "url": "https://github.com/trufflesecurity/trufflehog"
+  },
+  "osv-scanner": {
+    "image": "ghcr.io/google/osv-scanner",
+    "version": "v2.7.1",
+    "digest": "sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde",
+    "url": "https://github.com/google/osv-scanner"
+  },
+  "trivy": {
+    "image": "aquasec/trivy",
+    "version": "0.76.2",
+    "digest": "sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb",
+    "url": "https://github.com/aquasecurity/trivy"
+  },
+  "syft": {
+    "image": "anchore/syft",
+    "version": "v1.57.2",
+    "digest": "sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a",
+    "url": "https://github.com/anchore/syft"
+  },
+  "grype": {
+    "image": "anchore/grype",
+    "version": "v0.122.1",
+    "digest": "sha256:661583704a253c0448ed63998b5ea2cd9d5a76ee71eedc4aed439b8ce3e93a1c",
+    "url": "https://github.com/anchore/grype"
+  },
+  "semgrep": {
+    "image": "semgrep/semgrep",
+    "version": "1.185.0",
+    "digest": "sha256:67518c174185a2043fdbed16c70631b79209499b3671178e7194379b48295a0d",
+    "url": "https://github.com/semgrep/semgrep"
+  },
+  "zizmor": {
+    "image": "ghcr.io/zizmorcore/zizmor",
+    "version": "1.32.0",
+    "digest": "sha256:3014cc8f68f663935f69b3c3e0e41f5ce102b268d97db13db0f62208747f860d",
+    "url": "https://github.com/zizmorcore/zizmor"
+  },
+  "actionlint": {
+    "image": "rhysd/actionlint",
+    "version": "1.7.12",
+    "digest": "sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667",
+    "url": "https://github.com/rhysd/actionlint"
+  },
+  "zap": {
+    "image": "ghcr.io/zaproxy/zaproxy",
+    "version": "2.17.0",
+    "digest": "sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af",
+    "url": "https://github.com/zaproxy/zaproxy"
+  }
+}

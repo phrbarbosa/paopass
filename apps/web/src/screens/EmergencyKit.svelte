@@ -55,7 +55,14 @@ ${rk ? `<div class="box"><b>Recovery key</b> (resets a forgotten master password
       {/if}
       <div class="row wrap">
         <button class="primary" onclick={download}>{t("Download Emergency Kit")}</button>
-        <button onclick={async () => { await copySecret(sk); toast(t("Copied — clipboard clears in 30 s")); }}>{t("Copy Secret Key")}</button>
+        <button
+          onclick={async () => {
+            await copySecret(sk);
+            toast(t("Copied — clipboard clears in 30 s"));
+          }}
+        >
+          {t("Copy Secret Key")}
+        </button>
       </div>
       <label class="check"><input type="checkbox" bind:checked={saved} /> {t("I saved my Secret Key somewhere safe")}</label>
       <button class="primary" disabled={!saved} onclick={done}>{t("Continue")}</button>

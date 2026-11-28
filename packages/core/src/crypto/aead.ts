@@ -34,11 +34,7 @@ export async function importKey(raw: Uint8Array, extractable = false): Promise<S
 export async function encrypt(key: SymKey, plaintext: Uint8Array, ad: Uint8Array): Promise<Bytes> {
   const nonce = randomBytes(NONCE_LEN);
   const ct = new Uint8Array(
-    await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv: nonce, additionalData: ad as Bytes, tagLength: 128 },
-      key,
-      plaintext as Bytes,
-    ),
+    await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: ad as Bytes, tagLength: 128 }, key, plaintext as Bytes),
   );
   return concat(new Uint8Array([ENC_VERSION]), nonce, ct);
 }

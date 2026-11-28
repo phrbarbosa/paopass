@@ -15,6 +15,12 @@ export default defineConfig({
       autofill: { suggested_key: { default: "Ctrl+Shift+L", mac: "Command+Shift+L" }, description: "Fill the login for this page" },
     },
     icons: { 128: "icon.png" },
-    ...(browser === "firefox" ? { browser_specific_settings: { gecko: { id: "paopass@paopass.dev", strict_min_version: "140.0", data_collection_permissions: { required: ["none"] } } } } : {}),
+    ...(browser === "firefox"
+      ? {
+          browser_specific_settings: {
+            gecko: { id: "paopass@paopass.dev", strict_min_version: "140.0", data_collection_permissions: { required: ["none"] } },
+          },
+        }
+      : {}),
   }),
 });

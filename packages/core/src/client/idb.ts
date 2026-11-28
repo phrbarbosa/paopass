@@ -8,7 +8,7 @@ export class IdbKV implements KV {
       const req = indexedDB.open(name, 1);
       req.onupgradeneeded = () => req.result.createObjectStore("kv");
       req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      req.onerror = () => reject(req.error ?? new Error("IndexedDB request failed"));
     });
   }
   private async tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest): Promise<T> {
@@ -17,7 +17,7 @@ export class IdbKV implements KV {
       const t = db.transaction("kv", mode);
       const r = fn(t.objectStore("kv"));
       t.oncomplete = () => resolve(r.result as T);
-      t.onerror = () => reject(t.error);
+      t.onerror = () => reject(t.error ?? new Error("IndexedDB transaction failed"));
     });
   }
   get<T>(key: string) {

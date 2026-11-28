@@ -2,6 +2,8 @@ import type { CustomField, ItemPayload } from "../items/model.ts";
 import { csvObjects } from "./csv.ts";
 import { ImportError, type ImportResult, finalize } from "./types.ts";
 
+// Untrusted, schemaless import JSON: every field is narrowed with s()/typeof checks before use.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = Record<string, any>;
 const s = (x: unknown) => (typeof x === "string" && x.length ? x : undefined);
 
@@ -78,7 +80,13 @@ export function importBitwardenJson(text: string): ImportResult {
         break;
       }
       case 5:
-        items.push({ ...base, type: "sshKey", privateKey: s(it.sshKey?.privateKey), publicKey: s(it.sshKey?.publicKey), fingerprint: s(it.sshKey?.keyFingerprint) });
+        items.push({
+          ...base,
+          type: "sshKey",
+          privateKey: s(it.sshKey?.privateKey),
+          publicKey: s(it.sshKey?.publicKey),
+          fingerprint: s(it.sshKey?.keyFingerprint),
+        });
         break;
       default:
         skipped++;

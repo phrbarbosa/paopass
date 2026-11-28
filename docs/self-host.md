@@ -31,7 +31,7 @@ The generated `apps/server/wrangler.production.jsonc` is gitignored: it is your 
 
 ## 2. Create the owner account
 
-Open `https://pass.example.com` → **Create account** → tick *First account on this server* →
+Open `https://pass.example.com` → **Create account** → tick _First account on this server_ →
 paste the bootstrap token printed by the setup script. Download the **Emergency Kit** and keep
 it safe. Then delete the bootstrap secret:
 
@@ -58,7 +58,7 @@ In the Cloudflare dashboard, on the zone of your alias domain:
 Aliases are created in the web vault (**E-mail aliases**) or from the extension popup
 (**New alias**, named after the current site). Disabling an alias makes senders get a bounce.
 
-Replying *from* an alias needs Email Sending to arbitrary recipients, which is a paid
+Replying _from_ an alias needs Email Sending to arbitrary recipients, which is a paid
 Workers feature; PaoPass does not do it on the free plan.
 
 ## 5. Attachments (optional)
@@ -102,13 +102,13 @@ pnpm --filter @paopass/server run deploy
 
 ## Free-tier limits that matter
 
-| Limit | Free plan | Typical family use |
-|---|---|---|
-| Worker requests | 100,000 / day | a few hundred per device per day (sync every minute while the vault is visible) |
-| Worker CPU | 10 ms / request | heaviest request (OPAQUE login) ≈ 1–2 ms of server CPU |
-| D1 | 5 GB total, 5 M reads + 100 k writes / day | well below |
-| Durable Objects | 100,000 requests / day | rate limiting on login only |
-| Email Routing | unlimited inbound | — |
+| Limit           | Free plan                                  | Typical family use                                                              |
+| --------------- | ------------------------------------------ | ------------------------------------------------------------------------------- |
+| Worker requests | 100,000 / day                              | a few hundred per device per day (sync every minute while the vault is visible) |
+| Worker CPU      | 10 ms / request                            | heaviest request (OPAQUE login) ≈ 1–2 ms of server CPU                          |
+| D1              | 5 GB total, 5 M reads + 100 k writes / day | well below                                                                      |
+| Durable Objects | 100,000 requests / day                     | rate limiting on login only                                                     |
+| Email Routing   | unlimited inbound                          | —                                                                               |
 
 ## Troubleshooting
 

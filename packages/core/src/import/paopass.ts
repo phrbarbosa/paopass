@@ -57,7 +57,7 @@ export function fromPaoPassExport(data: ExportFile): ImportResult {
     name: v.name,
     items: v.items.map(({ trashed: tr, ...p }) => {
       if (tr) trashed++;
-      return (tr ? { ...p, tags: [...(p.tags ?? []), TRASHED_TAG] } : p) as ItemPayload;
+      return tr ? { ...p, tags: [...(p.tags ?? []), TRASHED_TAG] } : p;
     }),
   }));
   return finalize("paopass", vaults, [], trashed);

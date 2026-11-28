@@ -34,8 +34,22 @@ export async function signProof(
   const bodyHash =
     body && typeof body === "object" && "stream" in body
       ? "stream"
-      : b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", (typeof body === "string" ? utf8(body) : (body ?? new Uint8Array(0))) as Uint8Array<ArrayBuffer>)));
-  const msg = concat(lp("paopass/v1/proof"), lp(method.toUpperCase()), lp(u.pathname + u.search), lp(String(iat)), lp(await sha256b64u(token)), lp(bodyHash));
+      : b64u(
+          new Uint8Array(
+            await crypto.subtle.digest(
+              "SHA-256",
+              (typeof body === "string" ? utf8(body) : (body ?? new Uint8Array(0))) as Uint8Array<ArrayBuffer>,
+            ),
+          ),
+        );
+  const msg = concat(
+    lp("paopass/v1/proof"),
+    lp(method.toUpperCase()),
+    lp(u.pathname + u.search),
+    lp(String(iat)),
+    lp(await sha256b64u(token)),
+    lp(bodyHash),
+  );
   const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key.privateKey, msg));
   return `${iat}.${b64u(sig)}`;
 }

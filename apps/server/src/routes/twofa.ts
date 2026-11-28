@@ -7,7 +7,7 @@ import { auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { b64u, json } from "../lib/schema.ts";
 import { openAtRest, openTicket, sealAtRest, sealTicket } from "../lib/tokens.ts";
-import { now, sha256b64u, utf8 } from "../lib/util.ts";
+import { now, sha256b64u, timingSafeEqual, utf8 } from "../lib/util.ts";
 import { requireFreshAuth } from "./reauth.ts";
 
 const STEP = 30;
@@ -35,7 +35,7 @@ async function totpMatches(secretB32: string, code: string, notBeforeStep: numbe
   const secret = base32Decode(secretB32);
   for (const step of [t - 1, t, t + 1]) {
     if (step <= notBeforeStep) continue;
-    if ((await hotp({ secret, algorithm: "SHA-1", digits: 6 }, step)) === code) return step;
+    if (timingSafeEqual(await hotp({ secret, algorithm: "SHA-1", digits: 6 }, step), code)) return step;
   }
   return null;
 }
@@ -56,9 +56,10 @@ export async function verifySecondFactor(env: AppEnv, userId: string, raw: strin
   }
   const hash = await sha256b64u(code.toLowerCase());
   const codes = JSON.parse(row.recovery_codes) as string[];
-  if (!codes.includes(hash)) return false;
+  // Constant-time membership test (the stored values are hashes, but keep the comparison uniform).
+  if (!codes.reduce((hit, c) => timingSafeEqual(c, hash) || hit, false)) return false;
   const r = await env.DB.prepare("UPDATE twofa SET recovery_codes = ? WHERE user_id = ? AND recovery_codes = ?")
-    .bind(JSON.stringify(codes.filter((x) => x !== hash)), userId, row.recovery_codes)
+    .bind(JSON.stringify(codes.filter((x) => !timingSafeEqual(x, hash))), userId, row.recovery_codes)
     .run();
   return r.meta.changes === 1;
 }
@@ -69,7 +70,11 @@ twofa.get("/", async (c) => {
   const row = await c.env.DB.prepare("SELECT enabled_at, recovery_codes FROM twofa WHERE user_id = ?")
     .bind(c.get("auth").userId)
     .first<{ enabled_at: number; recovery_codes: string }>();
-  return c.json(row ? { enabled: true, enabledAt: row.enabled_at, recoveryCodesLeft: (JSON.parse(row.recovery_codes) as string[]).length } : { enabled: false });
+  return c.json(
+    row
+      ? { enabled: true, enabledAt: row.enabled_at, recoveryCodesLeft: (JSON.parse(row.recovery_codes) as string[]).length }
+      : { enabled: false },
+  );
 });
 
 twofa.post("/totp/start", async (c) => {

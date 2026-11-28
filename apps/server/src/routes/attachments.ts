@@ -10,13 +10,15 @@ import { requireVaultRole } from "../lib/vault-access.ts";
 const MAX_FILE = 95 * 1024 * 1024;
 
 export function filesBucket(env: AppEnv): R2Bucket | null {
-  return ((env as unknown as { FILES?: R2Bucket }).FILES as R2Bucket | undefined) ?? null;
+  return (env as unknown as { FILES?: R2Bucket }).FILES ?? null;
 }
 const keyOf = (vaultId: string, aid: string) => `v/${vaultId}/${aid}`;
 
 export async function deleteItemAttachments(env: AppEnv, vaultId: string, itemId: string): Promise<void> {
   const bucket = filesBucket(env);
-  const { results } = await env.DB.prepare("SELECT id FROM attachments WHERE item_id = ? AND vault_id = ?").bind(itemId, vaultId).all<{ id: string }>();
+  const { results } = await env.DB.prepare("SELECT id FROM attachments WHERE item_id = ? AND vault_id = ?")
+    .bind(itemId, vaultId)
+    .all<{ id: string }>();
   if (!results.length) return;
   if (bucket) await bucket.delete(results.map((r) => keyOf(vaultId, r.id)));
   await env.DB.prepare("DELETE FROM attachments WHERE item_id = ? AND vault_id = ?").bind(itemId, vaultId).run();
@@ -39,11 +41,16 @@ attachments.put("/:vid/attachments/:aid", async (c) => {
   if (!Number.isSafeInteger(size) || size <= 0) throw new ApiError("bad_request", "Content-Length required");
   if (size > MAX_FILE) throw new ApiError("payload_too_large", "file too large");
   const quota = Number(c.env.ATTACHMENT_QUOTA_MB ?? 1024) * 1024 * 1024;
-  const used = (await c.env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS n FROM attachments WHERE user_id = ?").bind(userId).first<number>("n")) ?? 0;
+  const used =
+    (await c.env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS n FROM attachments WHERE user_id = ?").bind(userId).first<number>("n")) ?? 0;
   if (used + size > quota) throw new ApiError("forbidden", "attachment quota exceeded");
-  const item = await c.env.DB.prepare("SELECT 1 AS x FROM items WHERE id = ? AND vault_id = ? AND deleted_at IS NULL").bind(itemId, vid).first();
+  const item = await c.env.DB.prepare("SELECT 1 AS x FROM items WHERE id = ? AND vault_id = ? AND deleted_at IS NULL")
+    .bind(itemId, vid)
+    .first();
   if (!item) throw new ApiError("not_found", "item not found");
-  const ins = await c.env.DB.prepare("INSERT OR IGNORE INTO attachments (id, vault_id, item_id, user_id, size, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+  const ins = await c.env.DB.prepare(
+    "INSERT OR IGNORE INTO attachments (id, vault_id, item_id, user_id, size, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+  )
     .bind(aid, vid, itemId, userId, size, now())
     .run();
   if (ins.meta.changes !== 1) throw new ApiError("conflict", "attachment id already used");
@@ -63,7 +70,9 @@ attachments.get("/:vid/attachments/:aid", async (c) => {
   await requireVaultRole(c.env, vid, c.get("auth").userId, "read");
   const obj = await filesBucket(c.env)!.get(keyOf(vid, aid));
   if (!obj) throw new ApiError("not_found", "attachment not found");
-  return new Response(obj.body, { headers: { "Content-Type": "application/octet-stream", "Content-Length": String(obj.size), "Cache-Control": "no-store" } });
+  return new Response(obj.body, {
+    headers: { "Content-Type": "application/octet-stream", "Content-Length": String(obj.size), "Cache-Control": "no-store" },
+  });
 });
 
 attachments.delete("/:vid/attachments/:aid", async (c) => {

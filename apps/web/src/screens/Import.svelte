@@ -76,7 +76,13 @@
   </label>
 
   {#if needsPass}
-    <form class="stack" onsubmit={(e) => { e.preventDefault(); void parse(); }}>
+    <form
+      class="stack"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void parse();
+      }}
+    >
       <p class="small">{t("This export is encrypted. Enter the passphrase you chose when exporting.")}</p>
       <label class="field"><span>{t("Export passphrase")}</span><input type="password" autocomplete="off" bind:value={passphrase} /></label>
       <button class="primary" disabled={busy || !passphrase}>{busy ? t("Working…") : t("Continue")}</button>
@@ -89,8 +95,11 @@
     <div class="stack">
       <h2>{fileName}</h2>
       <p>
-        <b>{result.report.items}</b> {t("items")} · <b>{result.report.vaults}</b> {t("vaults")}
-        {#if result.report.trashed} · {result.report.trashed} {t("in trash")}{/if}
+        <b>{result.report.items}</b>
+        {t("items")} · <b>{result.report.vaults}</b>
+        {t("vaults")}
+        {#if result.report.trashed}
+          · {result.report.trashed} {t("in trash")}{/if}
       </p>
       <div class="row wrap">
         {#each Object.entries(result.report.byType) as [ty, n] (ty)}<span class="badge">{ty}: {n}</span>{/each}
@@ -98,18 +107,26 @@
       {#if result.report.warnings.length}
         <div>
           <h3>{t("Warnings")}</h3>
-          <ul class="small">{#each result.report.warnings as w (w)}<li>{w}</li>{/each}</ul>
+          <ul class="small">
+            {#each result.report.warnings as w (w)}<li>{w}</li>{/each}
+          </ul>
         </div>
       {/if}
-      <label class="check"><input type="radio" bind:group={mode} value="separate" /> {t("Keep the original vaults")} ({result.vaults.map((v) => v.name).join(", ")})</label>
       <label class="check">
-        <input type="radio" bind:group={mode} value="merge" /> {t("Put everything in")}
+        <input type="radio" bind:group={mode} value="separate" />
+        {t("Keep the original vaults")} ({result.vaults.map((v) => v.name).join(", ")})
+      </label>
+      <label class="check">
+        <input type="radio" bind:group={mode} value="merge" />
+        {t("Put everything in")}
         <select bind:value={target} style="width:auto" disabled={mode !== "merge"}>
           {#each vaults as v (v.id)}<option value={v.id}>{v.name}</option>{/each}
         </select>
       </label>
       {#if busy && total}<progress max={total} value={progress} style="width:100%"></progress>{/if}
-      <button class="primary" disabled={busy} onclick={run}>{busy ? t("Working…") : t("Import {n} items", { n: result.report.items })}</button>
+      <button class="primary" disabled={busy} onclick={run}>
+        {busy ? t("Working…") : t("Import {n} items", { n: result.report.items })}
+      </button>
     </div>
   {/if}
 </div>

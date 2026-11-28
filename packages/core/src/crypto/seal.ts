@@ -22,11 +22,11 @@ export interface EncKeyPair {
 export function generateEncKeyPair(): EncKeyPair {
   const seed = randomBytes(XWING_SK_LEN);
   const { publicKey } = xwing.keygen(seed);
-  return { secretKey: seed, publicKey: publicKey as Bytes };
+  return { secretKey: seed, publicKey: publicKey };
 }
 
 export function encPublicKeyFromSecret(secretKey: Uint8Array): Bytes {
-  return xwing.keygen(secretKey).publicKey as Bytes;
+  return xwing.keygen(secretKey).publicKey;
 }
 
 async function sealKey(ss: Uint8Array) {

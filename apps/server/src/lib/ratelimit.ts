@@ -1,5 +1,4 @@
 import type { AppEnv } from "../env.ts";
-import type { RateLimiter } from "../do/rate-limiter.ts";
 import { ApiError } from "./errors.ts";
 
 export const LIMITS = {
@@ -10,7 +9,7 @@ export const LIMITS = {
 } as const;
 
 function stub(env: AppEnv, key: string) {
-  const ns = env.RATE_LIMITER as unknown as DurableObjectNamespace<RateLimiter>;
+  const ns = env.RATE_LIMITER;
   return ns.get(ns.idFromName(key));
 }
 

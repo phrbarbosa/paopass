@@ -19,6 +19,7 @@ describe("URL matching", () => {
   it("never downgrades https to http and ignores non-web schemes", () => {
     expect(urlMatches("https://example.com", undefined, "http://example.com")).toBe(false);
     expect(urlMatches("http://example.com", undefined, "https://example.com")).toBe(true);
+    // eslint-disable-next-line no-script-url -- asserting that script URLs never match
     expect(urlMatches("https://example.com", undefined, "javascript:alert(1)")).toBe(false);
     expect(urlMatches("https://example.com", undefined, "file:///etc/passwd")).toBe(false);
   });
@@ -39,7 +40,13 @@ describe("URL matching", () => {
   });
 
   it("checks any of an item's URLs", () => {
-    const item = { type: "login" as const, title: "x", createdAt: 0, updatedAt: 0, urls: [{ url: "https://a.com" }, { url: "https://b.com" }] };
+    const item = {
+      type: "login" as const,
+      title: "x",
+      createdAt: 0,
+      updatedAt: 0,
+      urls: [{ url: "https://a.com" }, { url: "https://b.com" }],
+    };
     expect(loginMatches(item, "https://www.b.com")).toBe(true);
     expect(loginMatches({ ...item, urls: [] }, "https://www.b.com")).toBe(false);
     expect(registrableDomain("https://accounts.google.com/x")).toBe("google.com");

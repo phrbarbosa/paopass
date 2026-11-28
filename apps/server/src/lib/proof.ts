@@ -69,8 +69,8 @@ export async function verifyProof(req: Request, token: string, jwk: { x: string;
   const ok = await crypto.subtle.verify(
     { name: "ECDSA", hash: "SHA-256" },
     key,
-    sig as Uint8Array<ArrayBuffer>,
-    (await proofMessage(req.method, req.url, iat, token, bodyHash ?? (await requestBodyHash(req)))) as Uint8Array<ArrayBuffer>,
+    sig,
+    await proofMessage(req.method, req.url, iat, token, bodyHash ?? (await requestBodyHash(req))),
   );
   if (!ok) throw new ApiError("unauthorized", "invalid proof");
 }

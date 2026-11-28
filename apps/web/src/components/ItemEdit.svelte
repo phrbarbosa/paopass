@@ -5,7 +5,14 @@
   import { t } from "../lib/i18n.ts";
   import { TYPE_ICON, TYPE_LABEL, blank } from "../lib/types.ts";
 
-  let { initial, isNew, vaults, vaultId = $bindable(), onsave, oncancel }: {
+  let {
+    initial,
+    isNew,
+    vaults,
+    vaultId = $bindable(),
+    onsave,
+    oncancel,
+  }: {
     initial: ItemPayload;
     isNew: boolean;
     vaults: { id: string; name: string; writable: boolean }[];
@@ -14,8 +21,11 @@
     oncancel: () => void;
   } = $props();
 
+  // The draft is edited generically across item types (fields differ per type).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  type Draft = any;
   // Work on a deep copy so Cancel really cancels.
-  let p = $state<any>(untrack(() => structuredClone($state.snapshot(initial))));
+  let p = $state<Draft>(untrack(() => structuredClone($state.snapshot(initial))));
   let showGen = $state(false);
   let busy = $state(false);
   let error = $state("");
@@ -30,7 +40,7 @@
   });
 
   function changeType(type: ItemType) {
-    const b = blank(type) as any;
+    const b = blank(type) as Draft;
     p = { ...b, title: p.title, note: p.note, fields: p.fields, favorite: p.favorite, folder: p.folder };
   }
 
@@ -44,7 +54,7 @@
     busy = true;
     error = "";
     try {
-      const out = $state.snapshot(p) as any;
+      const out: Draft = $state.snapshot(p);
       if (out.urls) out.urls = out.urls.filter((u: { url: string }) => u.url.trim());
       if (out.fields) out.fields = out.fields.filter((f: CustomField) => f.name.trim() || f.value.trim());
       for (const k of Object.keys(out)) if (out[k] === "" || (Array.isArray(out[k]) && out[k].length === 0)) delete out[k];
@@ -96,7 +106,7 @@
 <form class="stack" onsubmit={save}>
   <div class="row wrap">
     {#if isNew}
-      <select aria-label={t("Type")} value={p.type} onchange={(e) => changeType((e.currentTarget as HTMLSelectElement).value as ItemType)} style="width:auto">
+      <select aria-label={t("Type")} value={p.type} onchange={(e) => changeType(e.currentTarget.value as ItemType)} style="width:auto">
         {#each ITEM_TYPES.filter((x) => x !== "alias") as ty (ty)}<option value={ty}>{TYPE_ICON[ty]} {t(TYPE_LABEL[ty])}</option>{/each}
       </select>
     {/if}
@@ -112,7 +122,15 @@
   <label class="field"><span>{t("Title")}</span><input required bind:value={p.title} /></label>
 
   {#each FIELDS[p.type as ItemType] as f (f.key)}
-    <label class="field"><span>{t(f.label)}</span><input type={f.type ?? "text"} class:mono={f.mono} autocomplete="off" spellcheck="false" bind:value={p[f.key]} /></label>
+    <label class="field">
+      <span>{t(f.label)}</span><input
+        type={f.type ?? "text"}
+        class:mono={f.mono}
+        autocomplete="off"
+        spellcheck="false"
+        bind:value={p[f.key]}
+      />
+    </label>
   {/each}
 
   {#if p.type === "login"}
@@ -124,17 +142,33 @@
       </div>
     </label>
     {#if showGen}
-      <div class="card"><Generator onuse={(pw) => { p.password = pw; showGen = false; }} /></div>
+      <div class="card">
+        <Generator
+          onuse={(pw) => {
+            p.password = pw;
+            showGen = false;
+          }}
+        />
+      </div>
     {/if}
     <fieldset class="stack" style="border:none;padding:0;margin:0">
       <legend class="small muted" style="margin-bottom:.3rem">{t("Websites")}</legend>
       {#each p.urls ?? [] as u, i (i)}
         <div class="row">
           <input type="url" inputmode="url" placeholder="https://" bind:value={u.url} />
-          <button type="button" class="ghost" onclick={() => (p.urls = p.urls.filter((_: unknown, j: number) => j !== i))} aria-label={t("Delete")}>✕</button>
+          <button
+            type="button"
+            class="ghost"
+            onclick={() => (p.urls = p.urls.filter((_: unknown, j: number) => j !== i))}
+            aria-label={t("Delete")}
+          >
+            ✕
+          </button>
         </div>
       {/each}
-      <button type="button" class="ghost small" style="align-self:flex-start" onclick={() => (p.urls = [...(p.urls ?? []), { url: "" }])}>+ {t("Add website")}</button>
+      <button type="button" class="ghost small" style="align-self:flex-start" onclick={() => (p.urls = [...(p.urls ?? []), { url: "" }])}>
+        + {t("Add website")}
+      </button>
     </fieldset>
     <label class="field">
       <span>{t("One-time code (TOTP)")}</span>
@@ -144,7 +178,9 @@
   {/if}
 
   {#if p.type === "sshKey"}
-    <label class="field"><span>{t("Private key")}</span><textarea class="mono" spellcheck="false" bind:value={p.privateKey}></textarea></label>
+    <label class="field">
+      <span>{t("Private key")}</span><textarea class="mono" spellcheck="false" bind:value={p.privateKey}></textarea>
+    </label>
   {/if}
 
   <label class="field"><span>{t("Notes")}</span><textarea bind:value={p.note}></textarea></label>
@@ -157,10 +193,19 @@
         <input style="flex:1 1 8rem" placeholder={t("Field name")} bind:value={f.name} />
         <select style="width:auto" bind:value={f.kind}>
           <option value="text">text</option><option value="hidden">hidden</option><option value="totp">totp</option>
-          <option value="url">url</option><option value="email">e-mail</option><option value="phone">phone</option><option value="date">date</option>
+          <option value="url">url</option><option value="email">e-mail</option><option value="phone">phone</option><option value="date">
+            date
+          </option>
         </select>
         <input style="flex:2 1 10rem" class:mono={f.kind === "hidden" || f.kind === "totp"} placeholder={t("Value")} bind:value={f.value} />
-        <button type="button" class="ghost" onclick={() => (p.fields = p.fields.filter((_: unknown, j: number) => j !== i))} aria-label={t("Delete")}>✕</button>
+        <button
+          type="button"
+          class="ghost"
+          onclick={() => (p.fields = p.fields.filter((_: unknown, j: number) => j !== i))}
+          aria-label={t("Delete")}
+        >
+          ✕
+        </button>
       </div>
     {/each}
     <button type="button" class="ghost small" style="align-self:flex-start" onclick={addField}>+ {t("Add field")}</button>

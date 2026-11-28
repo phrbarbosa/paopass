@@ -88,7 +88,13 @@ export class Api {
         headers: {
           ...headers,
           Authorization: `PP ${token}`,
-          "PP-Proof": await signProof(this.device!, method, url, token, body && method === "PUT" && path.includes("/attachments/") ? { stream: true } : body),
+          "PP-Proof": await signProof(
+            this.device!,
+            method,
+            url,
+            token,
+            body && method === "PUT" && path.includes("/attachments/") ? { stream: true } : body,
+          ),
           ...(body ? { "Content-Type": "application/octet-stream" } : {}),
         },
         body: body as BodyInit | undefined,
@@ -107,7 +113,10 @@ export class Api {
     const url = this.baseUrl + path;
     const token = this.tokens!.accessToken;
     const json = body === undefined ? undefined : JSON.stringify(body);
-    return this.raw(method, path, json, { Authorization: `PP ${token}`, "PP-Proof": await signProof(this.device!, method, url, token, json) });
+    return this.raw(method, path, json, {
+      Authorization: `PP ${token}`,
+      "PP-Proof": await signProof(this.device!, method, url, token, json),
+    });
   }
 
   private raw(method: string, path: string, body: unknown, headers: Record<string, string>): Promise<Response> {
@@ -121,6 +130,7 @@ export class Api {
 
   private async parse<T>(res: Response): Promise<T> {
     if (res.status === 204) return undefined as T;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- narrowed field by field below
     let data: any;
     try {
       data = await res.json();

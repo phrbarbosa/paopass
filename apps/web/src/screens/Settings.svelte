@@ -1,6 +1,6 @@
 <script lang="ts">
   import { encryptExport, publicKeyFingerprint } from "@paopass/core";
-  import { renderSVG } from "uqr";
+  import QrCode from "../components/QrCode.svelte";
   import CopyField from "../components/CopyField.svelte";
   import { app, toast } from "../lib/app.svelte.ts";
   import { fmtDate, getLang, setLang, t } from "../lib/i18n.ts";
@@ -35,7 +35,7 @@
       error = String((e as Error).message ?? e);
     }
   }
-  load();
+  void load();
 
   async function revoke(d: Device) {
     if (!confirm(`${t("Revoke")} "${d.name}"?`)) return;
@@ -94,7 +94,7 @@
   async function loadTfa() {
     tfa = await s.twoFactorStatus();
   }
-  loadTfa();
+  void loadTfa();
   async function confirmTfa(e: SubmitEvent) {
     e.preventDefault();
     try {
@@ -162,19 +162,24 @@
 <section class="card stack">
   <h2>{t("Account")}</h2>
   <dl class="kv">
-    <dt>{t("E-mail")}</dt><dd><span class="val">{s.email}</span> <span class="badge">{t(s.role)}</span></dd>
-    <dt>{t("Secret Key")}</dt><dd><CopyField value={s.secretKey} secret mono /></dd>
-    <dt>{t("Your fingerprint")}</dt><dd><span class="val mono small">{fingerprint}</span></dd>
+    <dt>{t("E-mail")}</dt>
+    <dd><span class="val">{s.email}</span> <span class="badge">{t(s.role)}</span></dd>
+    <dt>{t("Secret Key")}</dt>
+    <dd><CopyField value={s.secretKey} secret mono /></dd>
+    <dt>{t("Your fingerprint")}</dt>
+    <dd><span class="val mono small">{fingerprint}</span></dd>
   </dl>
   <p class="muted small">{t("fingerprint.explain")}</p>
   <div class="row wrap">
-    <label class="row small">{t("Auto-lock after")}
+    <label class="row small">
+      {t("Auto-lock after")}
       <select style="width:auto" value={String(app.autoLockMin)} onchange={setAutoLock}>
         {#each [1, 5, 15, 30, 60, 240] as m (m)}<option value={String(m)}>{m} {t("minutes")}</option>{/each}
       </select>
     </label>
-    <label class="row small">{t("Language")}
-      <select style="width:auto" value={getLang()} onchange={(e) => setLang((e.currentTarget as HTMLSelectElement).value)}>
+    <label class="row small">
+      {t("Language")}
+      <select style="width:auto" value={getLang()} onchange={(e) => setLang(e.currentTarget.value)}>
         <option value="en">English</option><option value="pt">Português</option>
       </select>
     </label>
@@ -184,32 +189,59 @@
 </section>
 
 <section class="card stack" style="margin-top:1rem">
-  <h2>{t("Recovery Kit")} {#if recEnabled}<span class="badge">{t("Enabled")}</span>{/if}</h2>
+  <h2>
+    {t("Recovery Kit")}
+    {#if recEnabled}<span class="badge">{t("Enabled")}</span>{/if}
+  </h2>
   <p class="muted small">{t("recovery.explain")}</p>
   {#if newRk}
     <div class="secret-key">{newRk}</div>
-    <div class="row"><CopyField value={newRk} mono /><span class="spacer"></span><button class="primary" onclick={() => (newRk = "")}>{t("Done")}</button></div>
+    <div class="row">
+      <CopyField value={newRk} mono /><span class="spacer"></span><button class="primary" onclick={() => (newRk = "")}>{t("Done")}</button>
+    </div>
   {:else}
     <form class="row wrap" onsubmit={createRecovery}>
-      <input type="password" autocomplete="current-password" placeholder={t("Master password")} required bind:value={recPw} style="flex:1 1 14rem" />
+      <input
+        type="password"
+        autocomplete="current-password"
+        placeholder={t("Master password")}
+        required
+        bind:value={recPw}
+        style="flex:1 1 14rem"
+      />
       <button class="primary">{recEnabled ? t("Replace recovery key") : t("Create recovery key")}</button>
     </form>
   {/if}
 </section>
 
 <section class="card stack" style="margin-top:1rem">
-  <h2>{t("Two-factor authentication")} {#if tfa?.enabled}<span class="badge">{t("Enabled")}</span>{/if}</h2>
+  <h2>
+    {t("Two-factor authentication")}
+    {#if tfa?.enabled}<span class="badge">{t("Enabled")}</span>{/if}
+  </h2>
   <p class="muted small">{t("2fa.explain")}</p>
   {#if recovery.length}
     <p>{t("2fa.recovery")}</p>
     <pre class="secret-key" style="text-align:left">{recovery.join("\n")}</pre>
-    <div class="row"><button onclick={downloadCodes}>{t("Download codes")}</button><button class="primary" onclick={() => (recovery = [])}>{t("Done")}</button></div>
+    <div class="row">
+      <button onclick={downloadCodes}>{t("Download codes")}</button><button class="primary" onclick={() => (recovery = [])}>
+        {t("Done")}
+      </button>
+    </div>
   {:else if enrol}
     <p class="small">{t("2fa.scan")}</p>
-    <div class="qr" style="width:180px;background:#fff;padding:8px;border-radius:8px">{@html renderSVG(enrol.uri)}</div>
+    <QrCode value={enrol.uri} label={t("2fa.scan")} />
     <div class="row"><CopyField value={enrol.secret} mono /></div>
     <form class="row" onsubmit={confirmTfa}>
-      <input class="mono" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" required bind:value={tfaCode} style="width:10rem" />
+      <input
+        class="mono"
+        inputmode="numeric"
+        autocomplete="one-time-code"
+        placeholder="123456"
+        required
+        bind:value={tfaCode}
+        style="width:10rem"
+      />
       <button class="primary">{t("Confirm")}</button>
       <button type="button" class="ghost" onclick={() => (enrol = null)}>{t("Cancel")}</button>
     </form>
@@ -217,15 +249,37 @@
     <p class="small muted">{tfa.recoveryCodesLeft} {t("recovery codes left")}</p>
     <form class="row wrap" onsubmit={disableTfa}>
       <input class="mono" placeholder={t("Code to disable")} required bind:value={tfaCode} style="width:12rem" />
-      <input type="password" autocomplete="current-password" placeholder={t("Master password")} required bind:value={tfaPw} style="width:14rem" />
+      <input
+        type="password"
+        autocomplete="current-password"
+        placeholder={t("Master password")}
+        required
+        bind:value={tfaPw}
+        style="width:14rem"
+      />
       <button class="danger">{t("Disable")}</button>
     </form>
   {:else if tfa}
-    <form class="row wrap" onsubmit={async (e) => {
-      e.preventDefault();
-      try { enrol = await s.startTotp(tfaPw); tfaPw = ""; } catch (err) { toast(String((err as Error).message ?? err)); }
-    }}>
-      <input type="password" autocomplete="current-password" placeholder={t("Master password")} required bind:value={tfaPw} style="flex:1 1 14rem" />
+    <form
+      class="row wrap"
+      onsubmit={async (e) => {
+        e.preventDefault();
+        try {
+          enrol = await s.startTotp(tfaPw);
+          tfaPw = "";
+        } catch (err) {
+          toast(String((err as Error).message ?? err));
+        }
+      }}
+    >
+      <input
+        type="password"
+        autocomplete="current-password"
+        placeholder={t("Master password")}
+        required
+        bind:value={tfaPw}
+        style="flex:1 1 14rem"
+      />
       <button class="primary">{t("Enable")}</button>
     </form>
   {/if}
@@ -235,8 +289,16 @@
   <h2>{t("Export")}</h2>
   <p class="muted small">{t("export.explain")}</p>
   <div class="row wrap">
-    <input type="password" autocomplete="new-password" placeholder={t("Export password (min. 8)")} bind:value={exportPw} style="flex:1 1 14rem" />
-    <button class="primary" disabled={exporting || exportPw.length < 8} onclick={() => doExport(true)}>{t("Download encrypted export")}</button>
+    <input
+      type="password"
+      autocomplete="new-password"
+      placeholder={t("Export password (min. 8)")}
+      bind:value={exportPw}
+      style="flex:1 1 14rem"
+    />
+    <button class="primary" disabled={exporting || exportPw.length < 8} onclick={() => doExport(true)}>
+      {t("Download encrypted export")}
+    </button>
     <button class="ghost small" disabled={exporting} onclick={() => doExport(false)}>{t("Unencrypted JSON")}</button>
   </div>
 </section>
@@ -247,9 +309,14 @@
     <tbody>
       {#each devices.filter((d) => !d.revokedAt) as d (d.id)}
         <tr>
-          <td>{d.name} {#if d.current}<span class="badge">{t("This device")}</span>{/if}</td>
+          <td>
+            {d.name}
+            {#if d.current}<span class="badge">{t("This device")}</span>{/if}
+          </td>
           <td class="small muted">{t("Last seen")}: {fmtDate(d.lastSeenAt)}</td>
-          <td style="text-align:right">{#if !d.current}<button class="danger small" onclick={() => revoke(d)}>{t("Revoke")}</button>{/if}</td>
+          <td style="text-align:right">
+            {#if !d.current}<button class="danger small" onclick={() => revoke(d)}>{t("Revoke")}</button>{/if}
+          </td>
         </tr>
       {/each}
     </tbody>
@@ -287,7 +354,9 @@
           </tr>
         {/each}
         {#each invites.filter((i) => !i.usedAt && i.expiresAt > Date.now()) as i (i.id)}
-          <tr class="muted"><td>{i.email} <span class="badge">{t(i.role)}</span></td><td class="small">⏳ {fmtDate(i.expiresAt)}</td><td></td></tr>
+          <tr class="muted">
+            <td>{i.email} <span class="badge">{t(i.role)}</span></td><td class="small">⏳ {fmtDate(i.expiresAt)}</td><td></td>
+          </tr>
         {/each}
       </tbody>
     </table>

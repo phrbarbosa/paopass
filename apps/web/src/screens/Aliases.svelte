@@ -23,7 +23,7 @@
       loaded = true;
     }
   }
-  load();
+  void load();
 
   async function create(mode: "random" | "custom") {
     busy = true;
@@ -74,7 +74,10 @@
       <tbody>
         {#each list as a (a.address)}
           <tr class:muted={!a.enabled}>
-            <td><div class="row"><CopyField value={a.address} mono /></div><span class="small muted">→ {a.destination}</span></td>
+            <td>
+              <div class="row"><CopyField value={a.address} mono /></div>
+              <span class="small muted">→ {a.destination}</span>
+            </td>
             <td class="small muted">{a.forwarded} {t("forwarded")} · {a.blocked} {t("blocked")}<br />{fmtDate(a.lastForwardedAt)}</td>
             <td style="text-align:right;white-space:nowrap">
               <button class="small" onclick={() => toggle(a)}>{a.enabled ? t("Disable") : t("Enable")}</button>

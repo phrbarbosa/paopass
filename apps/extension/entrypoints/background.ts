@@ -46,7 +46,7 @@ export default defineBackground({
     async function ensureResumed(): Promise<void> {
       if (session) return;
       resuming ??= (async () => {
-        const { ak } = (await chrome.storage.session.get("ak")) as { ak?: string };
+        const { ak } = await chrome.storage.session.get<{ ak?: string }>("ak");
         if (!ak) return;
         const locked = await LockedDevice.restore(await platform());
         if (!locked) return;
@@ -72,7 +72,7 @@ export default defineBackground({
     }
 
     function touch() {
-      chrome.alarms.create("autolock", { delayInMinutes: AUTOLOCK_MIN });
+      void chrome.alarms.create("autolock", { delayInMinutes: AUTOLOCK_MIN });
     }
     chrome.alarms.onAlarm.addListener((a) => {
       if (a.name === "autolock") void lock();
@@ -104,7 +104,15 @@ export default defineBackground({
 
     function summary(id: string, p: ItemPayload, tabUrl?: string): ItemSummary {
       const sub =
-        p.type === "login" ? (p.username ?? p.email ?? "") : p.type === "card" ? (p.number ? `•••• ${p.number.slice(-4)}` : "") : p.type === "alias" ? p.address : "";
+        p.type === "login"
+          ? (p.username ?? p.email ?? "")
+          : p.type === "card"
+            ? p.number
+              ? `•••• ${p.number.slice(-4)}`
+              : ""
+            : p.type === "alias"
+              ? p.address
+              : "";
       return {
         id,
         type: p.type,
@@ -120,7 +128,7 @@ export default defineBackground({
       const s = need();
       const it = s.item(id);
       if (!it || it.payload.type !== "login") throw new Error("not a login");
-      const p = it.payload as LoginItem;
+      const p = it.payload;
       const frames = (await chrome.webNavigation?.getAllFrames?.({ tabId }).catch(() => null)) ?? null;
       const tab = await chrome.tabs.get(tabId);
       // Fill every frame whose URL matches the item (top frame first). Never a non-matching frame.
@@ -128,7 +136,13 @@ export default defineBackground({
       if (!targets.length) throw new Error("This login is not saved for this site");
       const code = p.totp ? (await totp(parseTotp(p.totp))).code : undefined;
       for (const f of targets) {
-        const cmd: ContentCommand = { t: "fill", expectedOrigin: new URL(f.url).origin, username: p.username ?? p.email, password: p.password, totp: code };
+        const cmd: ContentCommand = {
+          t: "fill",
+          expectedOrigin: new URL(f.url).origin,
+          username: p.username ?? p.email,
+          password: p.password,
+          totp: code,
+        };
         await chrome.tabs.sendMessage(tabId, cmd, { frameId: f.frameId }).catch(() => {});
       }
     }
@@ -187,7 +201,11 @@ export default defineBackground({
         case "list": {
           const s = need();
           const items = m.q ? s.search(m.q) : s.items().filter((i) => !i.trashed);
-          return items.map((i) => summary(i.id, i.payload, m.tabUrl)).sort((a, b) => Number(b.matches) - Number(a.matches) || Number(b.favorite) - Number(a.favorite) || a.title.localeCompare(b.title));
+          return items
+            .map((i) => summary(i.id, i.payload, m.tabUrl))
+            .sort(
+              (a, b) => Number(b.matches) - Number(a.matches) || Number(b.favorite) - Number(a.favorite) || a.title.localeCompare(b.title),
+            );
         }
         case "item":
           return need().item(m.id)?.payload ?? null;
@@ -215,7 +233,15 @@ export default defineBackground({
           } else {
             const host = new URL(ps.url).hostname.replace(/^www\./, "");
             const now = Date.now();
-            await s.createItem(personalVault(s), { type: "login", title: host, username: ps.username || undefined, password: ps.password, urls: [{ url: new URL(ps.url).origin }], createdAt: now, updatedAt: now });
+            await s.createItem(personalVault(s), {
+              type: "login",
+              title: host,
+              username: ps.username || undefined,
+              password: ps.password,
+              urls: [{ url: new URL(ps.url).origin }],
+              createdAt: now,
+              updatedAt: now,
+            });
           }
           pending.delete(m.tabId);
           await chrome.action.setBadgeText({ tabId: m.tabId, text: "" });
@@ -225,11 +251,20 @@ export default defineBackground({
           const s = need();
           let prefix: string | undefined;
           try {
-            prefix = m.tabUrl ? (registrableDomain(m.tabUrl) ?? "").split(".")[0]?.replace(/[^a-z0-9-]/g, "").slice(0, 32) || undefined : undefined;
+            prefix = m.tabUrl
+              ? (registrableDomain(m.tabUrl) ?? "")
+                  .split(".")[0]
+                  ?.replace(/[^a-z0-9-]/g, "")
+                  .slice(0, 32) || undefined
+              : undefined;
           } catch {
             prefix = undefined;
           }
-          const r = await s.createAlias({ mode: prefix ? "custom" : "random", prefix, note: m.tabUrl ? `Created on ${new URL(m.tabUrl).hostname}` : undefined });
+          const r = await s.createAlias({
+            mode: prefix ? "custom" : "random",
+            prefix,
+            note: m.tabUrl ? `Created on ${new URL(m.tabUrl).hostname}` : undefined,
+          });
           return r.address;
         }
         case "createLogin": {
@@ -246,7 +281,7 @@ export default defineBackground({
       if (!/^https?:/.test(url) || !m.password || m.password.length > 512) return;
       await ensureResumed();
       if (!session) return; // locked: we cannot compare, so don't prompt
-      const logins = session.items().filter((i) => !i.trashed && i.payload.type === "login" && loginMatches(i.payload as LoginItem, url));
+      const logins = session.items().filter((i) => !i.trashed && i.payload.type === "login" && loginMatches(i.payload, url));
       const same = logins.find((i) => {
         const p = i.payload as LoginItem;
         return (p.username ?? p.email ?? "") === m.username || (!m.username && logins.length === 1);
@@ -269,17 +304,20 @@ export default defineBackground({
       return true;
     });
 
-    chrome.commands.onCommand.addListener(async (cmd, tab) => {
-      if (cmd !== "autofill" || !tab?.id || !tab.url) return;
-      await ensureResumed();
-      if (!session) {
-        await chrome.action.openPopup?.().catch(() => {});
-        return;
-      }
-      const match = session.items().filter((i) => !i.trashed && i.payload.type === "login" && loginMatches(i.payload as LoginItem, tab.url!));
-      if (match.length === 1) await fill(match[0]!.id, tab.id).catch(() => {});
-      else await chrome.action.openPopup?.().catch(() => {});
-    });
+    chrome.commands.onCommand.addListener(
+      (cmd, tab) =>
+        void (async () => {
+          if (cmd !== "autofill" || !tab?.id || !tab.url) return;
+          await ensureResumed();
+          if (!session) {
+            await chrome.action.openPopup?.().catch(() => {});
+            return;
+          }
+          const match = session.items().filter((i) => !i.trashed && i.payload.type === "login" && loginMatches(i.payload, tab.url!));
+          if (match.length === 1) await fill(match[0]!.id, tab.id).catch(() => {});
+          else await chrome.action.openPopup?.().catch(() => {});
+        })(),
+    );
 
     chrome.tabs.onRemoved.addListener((id) => pending.delete(id));
   },
@@ -288,6 +326,14 @@ export default defineBackground({
 function deviceName(): string {
   const ua = navigator.userAgent;
   const b = /Firefox\//.test(ua) ? "Firefox" : /Edg\//.test(ua) ? "Edge" : "Chrome";
-  const os = /Android/.test(ua) ? "Android" : /Mac OS X/.test(ua) ? "macOS" : /Windows/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : "";
+  const os = /Android/.test(ua)
+    ? "Android"
+    : /Mac OS X/.test(ua)
+      ? "macOS"
+      : /Windows/.test(ua)
+        ? "Windows"
+        : /Linux/.test(ua)
+          ? "Linux"
+          : "";
   return `${b}${os ? " on " + os : ""} (extension)`;
 }

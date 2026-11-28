@@ -5,37 +5,41 @@ on:
     branches: [main]
   pull_request:
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
+  ci:
+    name: Full pipeline (same as `pnpm run ci:full` locally)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # gitleaks/trufflehog scan the whole history
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Dev secrets for local Workers runtime
+      - run: pnpm --filter @paopass/web exec playwright install --with-deps chromium
+      - name: Dev secrets for the local Workers runtime
         run: pnpm --silent --filter @paopass/server run gen-secrets > apps/server/.dev.vars
-      - run: pnpm -r typecheck
-      - run: pnpm -r test
-      - run: pnpm --filter @paopass/web build
-      - run: pnpm --filter @paopass/extension build
-      - name: E2E (web vault, system Chrome)
-        run: pnpm --filter @paopass/web run e2e
+      - run: pnpm run ci:full
         env:
-          PW_CHANNEL: chrome
-      - name: E2E (extension, Chromium)
-        run: |
-          pnpm --filter @paopass/web exec playwright install --with-deps chromium
-          pnpm --filter @paopass/web exec playwright test -c playwright.ext.config.ts
-      - uses: actions/upload-artifact@v4
-        if: failure()
+          PW_CHANNEL: chromium
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
-          name: playwright-results
-          path: apps/web/test-results
+          name: security-reports
+          path: |
+            reports/
+            apps/web/test-results/
+          retention-days: 30

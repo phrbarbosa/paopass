@@ -13,7 +13,18 @@ import { newSession } from "../lib/sessions.ts";
 import { sendAlert } from "../lib/mail.ts";
 import { hasTwoFactor, verifySecondFactor } from "./twofa.ts";
 import { ACCESS_TTL_S, REFRESH_TTL_MS, issueAccessToken, keys, openTicket, sealTicket } from "../lib/tokens.ts";
-import { clientIp, fromB64u, hmac, hmacKey, jwkThumbprint, now, randomToken, sha256b64u, utf8, uuidFromBytes } from "../lib/util.ts";
+import {
+  clientIp,
+  fromB64u,
+  hmac,
+  hmacKey,
+  jwkThumbprint,
+  now,
+  randomToken,
+  sha256b64u,
+  timingSafeEqual,
+  uuidFromBytes,
+} from "../lib/util.ts";
 
 type Role = "owner" | "admin" | "member";
 
@@ -58,10 +69,6 @@ interface LoginTicket {
   known: boolean;
 }
 
-function timingSafeEqualStr(a: string, b: string): boolean {
-  return equalBytes(utf8(a), utf8(b));
-}
-
 /** Decoy id for unknown e-mails so login/start does not reveal which accounts exist. */
 async function decoyUserId(env: AppEnv, mail: string): Promise<string> {
   return uuidFromBytes(await hmac((await keys(env)).decoy, "decoy-user-id", mail));
@@ -69,9 +76,15 @@ async function decoyUserId(env: AppEnv, mail: string): Promise<string> {
 
 async function verifyDeviceLogin(jwk: { x: string; y: string }, sig: string, ticket: string, userId: string): Promise<boolean> {
   try {
-    const key = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y, ext: true }, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    const key = await crypto.subtle.importKey(
+      "jwk",
+      { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y, ext: true },
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"],
+    );
     const msg = concat(lp("paopass/v1/device-login"), lp(await sha256b64u(ticket)), lp(userId));
-    return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, fromB64u(sig) as Uint8Array<ArrayBuffer>, msg as Uint8Array<ArrayBuffer>);
+    return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, fromB64u(sig), msg);
   } catch {
     return false;
   }
@@ -90,7 +103,7 @@ auth.post("/register/start", async (c) => {
   let role: Role;
   let inviteHash: string | null = null;
   if (body.bootstrap !== undefined) {
-    if (!c.env.BOOTSTRAP_TOKEN || !timingSafeEqualStr(body.bootstrap, c.env.BOOTSTRAP_TOKEN)) {
+    if (!c.env.BOOTSTRAP_TOKEN || !timingSafeEqual(body.bootstrap, c.env.BOOTSTRAP_TOKEN)) {
       throw new ApiError("forbidden", "invalid bootstrap token");
     }
     const n = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<number>("n");
@@ -98,9 +111,7 @@ auth.post("/register/start", async (c) => {
     role = "owner";
   } else if (body.invite !== undefined) {
     inviteHash = await sha256b64u(body.invite);
-    const inv = await c.env.DB.prepare(
-      "SELECT email, role FROM invites WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?",
-    )
+    const inv = await c.env.DB.prepare("SELECT email, role FROM invites WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?")
       .bind(inviteHash, now())
       .first<{ email: string; role: Role }>();
     if (!inv || inv.email.toLowerCase() !== body.email) throw new ApiError("forbidden", "invalid invite");
@@ -150,13 +161,36 @@ auth.post("/register/finish", async (c) => {
             `INSERT INTO users (id, email, role, opaque_record, wrapped_ak, wrapped_private_keys, enc_pk, sign_pk, self_sig, created_at, updated_at)
              SELECT ?, ?, 'owner', ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)`,
           )
-          .bind(t.uid, t.email, body.registrationRecord, body.account.wrappedAk, body.account.wrappedPrivateKeys, pk.encPk, pk.signPk, pk.selfSig, ts, ts)
+          .bind(
+            t.uid,
+            t.email,
+            body.registrationRecord,
+            body.account.wrappedAk,
+            body.account.wrappedPrivateKeys,
+            pk.encPk,
+            pk.signPk,
+            pk.selfSig,
+            ts,
+            ts,
+          )
       : db
           .prepare(
             `INSERT INTO users (id, email, role, opaque_record, wrapped_ak, wrapped_private_keys, enc_pk, sign_pk, self_sig, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
-          .bind(t.uid, t.email, t.role, body.registrationRecord, body.account.wrappedAk, body.account.wrappedPrivateKeys, pk.encPk, pk.signPk, pk.selfSig, ts, ts);
+          .bind(
+            t.uid,
+            t.email,
+            t.role,
+            body.registrationRecord,
+            body.account.wrappedAk,
+            body.account.wrappedPrivateKeys,
+            pk.encPk,
+            pk.signPk,
+            pk.selfSig,
+            ts,
+            ts,
+          );
 
   const pv = body.personalVault;
   const stmts = [
@@ -242,7 +276,9 @@ auth.post("/login/finish", async (c) => {
   if (!(await verifyDeviceLogin(body.device.jwk, body.deviceSig, body.ticket, t.uid))) throw await fail();
 
   const user = await db
-    .prepare("SELECT id, email, role, wrapped_ak, wrapped_private_keys, enc_pk, sign_pk, self_sig FROM users WHERE id = ? AND disabled_at IS NULL")
+    .prepare(
+      "SELECT id, email, role, wrapped_ak, wrapped_private_keys, enc_pk, sign_pk, self_sig FROM users WHERE id = ? AND disabled_at IS NULL",
+    )
     .bind(t.uid)
     .first<{
       id: string;
@@ -264,7 +300,12 @@ auth.post("/login/finish", async (c) => {
 
   // A new device must pass the second factor (if enabled) before it gets a session.
   if (!existing && (await hasTwoFactor(c.env, user.id))) {
-    const ticket = await sealTicket(c.env, "login-2fa", { uid: user.id, name: body.device.name, jwk: body.device.jwk } satisfies TwoFactorTicket, 5 * 60_000);
+    const ticket = await sealTicket(
+      c.env,
+      "login-2fa",
+      { uid: user.id, name: body.device.name, jwk: body.device.jwk } satisfies TwoFactorTicket,
+      5 * 60_000,
+    );
     return c.json({ twoFactorRequired: true, ticket });
   }
   return c.json(await completeLogin(c, user, { name: body.device.name, jwk: body.device.jwk, jkt }, existing?.id));

@@ -57,12 +57,21 @@
             <td>{m.email} <span class="badge">{t(m.role)}</span><br /><span class="mono small muted">{m.fingerprint}</span></td>
             <td style="text-align:right;white-space:nowrap">
               {#if isOwner && m.role !== "owner"}
-                <select style="width:auto" value={m.role} disabled={busy}
-                  onchange={(e) => act(() => s.setMemberRole(vaultId, m.userId, (e.currentTarget as HTMLSelectElement).value as "write" | "read"))}>
+                <select
+                  style="width:auto"
+                  value={m.role}
+                  disabled={busy}
+                  onchange={(e) => act(() => s.setMemberRole(vaultId, m.userId, e.currentTarget.value as "write" | "read"))}
+                >
                   <option value="write">{t("write")}</option><option value="read">{t("read")}</option>
                 </select>
-                <button class="danger small" disabled={busy}
-                  onclick={() => confirm(t("share.removeWarn", { email: m.email })) && act(() => s.removeMember(vaultId, m.userId))}>{t("Remove")}</button>
+                <button
+                  class="danger small"
+                  disabled={busy}
+                  onclick={() => confirm(t("share.removeWarn", { email: m.email })) && act(() => s.removeMember(vaultId, m.userId))}
+                >
+                  {t("Remove")}
+                </button>
               {/if}
             </td>
           </tr>
@@ -81,14 +90,21 @@
           <select bind:value={pick} style="flex:1 1 14rem;width:auto" onchange={() => (compared = false)}>
             {#each people as p (p.id)}<option value={p.id}>{p.email}</option>{/each}
           </select>
-          <select bind:value={role} style="width:auto"><option value="write">{t("write")}</option><option value="read">{t("read")}</option></select>
+          <select bind:value={role} style="width:auto">
+            <option value="write">{t("write")}</option><option value="read">{t("read")}</option>
+          </select>
         </div>
         {#if chosen}
           <p class="small">{t("share.compare", { email: chosen.email })}</p>
           <div class="secret-key">{chosen.fingerprint}</div>
           <label class="check"><input type="checkbox" bind:checked={compared} /> {t("share.compared")}</label>
-          <button class="primary" disabled={busy || !compared}
-            onclick={() => act(() => s.shareVault(vaultId, chosen.id, role, chosen.fingerprint))}>{t("Share")}</button>
+          <button
+            class="primary"
+            disabled={busy || !compared}
+            onclick={() => act(() => s.shareVault(vaultId, chosen.id, role, chosen.fingerprint))}
+          >
+            {t("Share")}
+          </button>
         {/if}
       {/if}
     </div>

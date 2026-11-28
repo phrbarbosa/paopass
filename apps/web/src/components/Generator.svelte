@@ -29,7 +29,9 @@
     }
   });
   const bits = $derived(
-    Math.round(mode === "password" ? passwordEntropy({ length, lower, upper, digits, symbols }) : passphraseEntropy({ words, includeNumber })),
+    Math.round(
+      mode === "password" ? passwordEntropy({ length, lower, upper, digits, symbols }) : passphraseEntropy({ words, includeNumber }),
+    ),
   );
 </script>
 

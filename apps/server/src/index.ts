@@ -33,9 +33,14 @@ app.use("/api/*", async (c, next) => {
   c.header("Referrer-Policy", "no-referrer");
   c.header("Cross-Origin-Resource-Policy", "same-origin");
 });
-const jsonLimit = bodyLimit({ maxSize: 4 * 1024 * 1024, onError: () => { throw new ApiError("payload_too_large", "request body too large"); } });
+const jsonLimit = bodyLimit({
+  maxSize: 4 * 1024 * 1024,
+  onError: () => {
+    throw new ApiError("payload_too_large", "request body too large");
+  },
+});
 // Attachment uploads stream to R2 and enforce their own size limit.
-app.use("/api/*", (c, next) => (/\/attachments\//.test(c.req.path) ? next() : jsonLimit(c, next)));
+app.use("/api/*", (c, next) => (c.req.path.includes("/attachments/") ? next() : jsonLimit(c, next)));
 
 const api = new Hono<HonoEnv>();
 api.get("/health", (c) => c.json({ ok: true, origin: c.env.INSTANCE_ORIGIN, version: "0.1.0" }));

@@ -9,7 +9,9 @@ import { now } from "../lib/util.ts";
 const CreateAlias = v.strictObject({
   mode: v.picklist(["random", "custom"]),
   /** For custom aliases: a readable prefix, e.g. "netflix". A random suffix is always added. */
-  prefix: v.optional(v.pipe(v.string(), v.trim(), v.toLowerCase(), v.regex(/^[a-z0-9][a-z0-9._-]{0,31}$/, "use a-z, 0-9, dot, dash or underscore"))),
+  prefix: v.optional(
+    v.pipe(v.string(), v.trim(), v.toLowerCase(), v.regex(/^[a-z0-9][a-z0-9._-]{0,31}$/, "use a-z, 0-9, dot, dash or underscore")),
+  ),
 });
 const UpdateAlias = v.strictObject({ enabled: v.boolean() });
 

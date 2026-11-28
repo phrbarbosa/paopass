@@ -1,0 +1,122 @@
+# Project-specific invariants (OWASP ASVS V1/V5/V11 + our crypto rules). Run with the
+# registry packs by scripts/ci/run.mjs. Every rule here has a regression in
+# security/semgrep/tests/ (semgrep --test).
+rules:
+  - id: paopass.no-html-sinks
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: DOM XSS sink. Build nodes with Svelte templates or textContent instead.
+    pattern-either:
+      - pattern: $X.innerHTML = $Y
+      - pattern: $X.outerHTML = $Y
+      - pattern: $X.insertAdjacentHTML(...)
+      - pattern: document.write(...)
+      - pattern: new DOMParser().parseFromString(...)
+    metadata: { cwe: "CWE-79", asvs: "V3.2" }
+
+  - id: paopass.no-svelte-at-html
+    languages: [generic]
+    paths: { include: ["*.svelte"] }
+    severity: ERROR
+    message: "{@html} renders raw markup (XSS). Render data through the template instead."
+    pattern: "{@html ...}"
+    metadata: { cwe: "CWE-79" }
+
+  - id: paopass.no-math-random
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Math.random is not a CSPRNG. Use crypto.getRandomValues (packages/core/src/crypto/bytes.ts).
+    pattern: Math.random()
+    metadata: { cwe: "CWE-338", asvs: "V11.5" }
+
+  - id: paopass.d1-no-interpolated-sql
+    languages: [typescript]
+    severity: ERROR
+    message: SQL built by string interpolation. Use bound parameters (.prepare("... ?").bind(...)).
+    patterns:
+      - pattern-either:
+          - pattern: $DB.prepare(`...${$X}...`)
+          - pattern: $DB.prepare("..." + $X)
+          - pattern: $DB.prepare($X + "...")
+    metadata: { cwe: "CWE-89", asvs: "V1.2" }
+
+  - id: paopass.no-console-log-server
+    languages: [typescript]
+    paths: { include: ["apps/server/src/**"] }
+    severity: WARNING
+    message: console.log on the server can leak data into Workers logs. Use console.error/warn with non-sensitive context only.
+    pattern: console.log(...)
+    metadata: { cwe: "CWE-532", asvs: "V16.2" }
+
+  - id: paopass.postmessage-wildcard
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: postMessage with "*" delivers to any origin. Pass the exact target origin.
+    pattern: $W.postMessage($MSG, "*", ...)
+    metadata: { cwe: "CWE-345" }
+
+  - id: paopass.no-eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Dynamic code execution.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: setTimeout("...", ...)
+      - pattern: setInterval("...", ...)
+    metadata: { cwe: "CWE-95" }
+
+  - id: paopass.no-external-fetch
+    languages: [typescript, javascript]
+    paths: { include: ["apps/web/src/**", "apps/extension/**", "packages/core/src/**"] }
+    severity: ERROR
+    message: "Clients may only talk to the instance origin and the HIBP range API (CSP connect-src). Add the origin to the CSP and this rule if intentional."
+    patterns:
+      - pattern: fetch("$URL", ...)
+      - metavariable-regex:
+          metavariable: $URL
+          regex: ^https?://(?!api\.pwnedpasswords\.com/)
+    metadata: { cwe: "CWE-200" }
+
+  - id: paopass.no-weak-hash
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "MD5/SHA-1 are not acceptable for new code. The only allowed use is the HIBP k-anonymity prefix (sha1Hex in items/health.ts)."
+    patterns:
+      - pattern-either:
+          - pattern: crypto.subtle.digest("SHA-1", ...)
+          - pattern: crypto.subtle.digest("MD5", ...)
+          - pattern: createHash("md5")
+          - pattern: createHash("sha1")
+      - pattern-not-inside: |
+          async function sha1Hex(...) { ... }
+    metadata: { cwe: "CWE-328" }
+
+  - id: paopass.aes-gcm-needs-aad
+    languages: [typescript]
+    paths: { include: ["packages/core/src/**"] }
+    severity: ERROR
+    message: AES-GCM without additionalData. Every ciphertext must be bound to its context (crypto-spec §3).
+    patterns:
+      - pattern: |
+          crypto.subtle.encrypt({ name: "AES-GCM", ... }, ...)
+      - pattern-not: |
+          crypto.subtle.encrypt({ name: "AES-GCM", additionalData: $AD, ... }, ...)
+    metadata: { cwe: "CWE-345" }
+
+  - id: paopass.no-plain-compare-secret
+    languages: [typescript]
+    paths: { include: ["apps/server/src/**"] }
+    severity: WARNING
+    message: "Comparing secret-like values with === leaks timing. Use a constant-time comparison (lib/util.ts timingSafeEqual)."
+    patterns:
+      - pattern-either:
+          - pattern: $A === $B
+          - pattern: $A !== $B
+      - metavariable-regex:
+          metavariable: $A
+          regex: (?i).*(hash|token|secret|mac|tag|code)\b.*
+      - metavariable-regex:
+          metavariable: $B
+          regex: (?i).*(hash|token|secret|mac|tag|code)\b.*
+    metadata: { cwe: "CWE-208" }

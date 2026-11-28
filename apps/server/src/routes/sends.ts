@@ -24,7 +24,9 @@ export const sends = new Hono<HonoEnv>();
 sends.post("/", async (c) => {
   const { userId } = c.get("auth");
   const body = await json(c.req.raw, Create);
-  const n = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM sends WHERE user_id = ? AND expires_at > ?").bind(userId, now()).first<number>("n");
+  const n = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM sends WHERE user_id = ? AND expires_at > ?")
+    .bind(userId, now())
+    .first<number>("n");
   if ((n ?? 0) >= 200) throw new ApiError("forbidden", "too many active sends");
   const id = body.id;
   const ts = now();

@@ -24,7 +24,6 @@ import {
 import { opaquePassword } from "@paopass/core";
 import * as opaque from "../src/vendor/opaque/index.js";
 
-const ORIGIN = "http://localhost:8787";
 const KS = "memory-constrained" as const;
 
 export async function call(path: string, init: RequestInit = {}): Promise<Response> {
@@ -32,7 +31,7 @@ export async function call(path: string, init: RequestInit = {}): Promise<Respon
 }
 
 export async function jsonOf<T = any>(r: Response): Promise<T> {
-  return (await r.json()) as T;
+  return await r.json();
 }
 
 export class Device {
@@ -56,7 +55,10 @@ export class Device {
 
   async jkt(): Promise<string> {
     const { jwk } = this;
-    const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y })));
+    const d = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y })),
+    );
     return b64u(new Uint8Array(d));
   }
 
@@ -108,11 +110,7 @@ export class TestUser {
   }
 }
 
-export async function register(
-  emailAddr: string,
-  password: string,
-  auth: { bootstrap?: string; invite?: string },
-): Promise<TestUser> {
+export async function register(emailAddr: string, password: string, auth: { bootstrap?: string; invite?: string }): Promise<TestUser> {
   await opaque.ready;
   const sk = generateSecretKey();
   const pw = opaquePassword(password, sk);

@@ -31,7 +31,9 @@ const Finish = v.strictObject({
 /** Authenticated: enable or replace the Recovery Kit. */
 export const recoverySettings = new Hono<HonoEnv>();
 recoverySettings.get("/", async (c) => {
-  const r = await c.env.DB.prepare("SELECT recovery_verifier FROM users WHERE id = ?").bind(c.get("auth").userId).first<{ recovery_verifier: string | null }>();
+  const r = await c.env.DB.prepare("SELECT recovery_verifier FROM users WHERE id = ?")
+    .bind(c.get("auth").userId)
+    .first<{ recovery_verifier: string | null }>();
   return c.json({ enabled: !!r?.recovery_verifier });
 });
 recoverySettings.put("/", async (c) => {
@@ -39,7 +41,12 @@ recoverySettings.put("/", async (c) => {
   await requireFreshAuth(c);
   const body = await json(c.req.raw, SetRecovery);
   await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE users SET wrapped_ak_recovery = ?, recovery_verifier = ?, updated_at = ? WHERE id = ?").bind(body.wrappedAkRecovery, body.verifier, now(), userId),
+    c.env.DB.prepare("UPDATE users SET wrapped_ak_recovery = ?, recovery_verifier = ?, updated_at = ? WHERE id = ?").bind(
+      body.wrappedAkRecovery,
+      body.verifier,
+      now(),
+      userId,
+    ),
     auditStmt(c.env, c.req.raw, { userId, event: "recovery.set", deviceId }),
   ]);
   return c.body(null, 204);
@@ -61,18 +68,39 @@ recovery.post("/start", async (c) => {
     throw new ApiError("unauthorized", "invalid recovery key");
   }
   const { o, setup } = await opaqueServer(c.env);
-  const { registrationResponse } = o.createRegistrationResponse({ serverSetup: setup, userIdentifier: u.id, registrationRequest: body.registrationRequest });
+  const { registrationResponse } = o.createRegistrationResponse({
+    serverSetup: setup,
+    userIdentifier: u.id,
+    registrationRequest: body.registrationRequest,
+  });
   const ticket = await sealTicket(c.env, "recover", { uid: u.id }, 10 * 60_000);
-  return c.json({ userId: u.id, registrationResponse, ticket, serverIdentifier: c.env.INSTANCE_ORIGIN, wrappedAkRecovery: u.wrapped_ak_recovery });
+  return c.json({
+    userId: u.id,
+    registrationResponse,
+    ticket,
+    serverIdentifier: c.env.INSTANCE_ORIGIN,
+    wrappedAkRecovery: u.wrapped_ak_recovery,
+  });
 });
 
 recovery.post("/finish", async (c) => {
   const body = await json(c.req.raw, Finish);
   const t = await openTicket<{ uid: string }>(c.env, "recover", body.ticket);
-  const user = await c.env.DB.prepare("SELECT id, email, role, wrapped_private_keys, enc_pk, sign_pk, self_sig FROM users WHERE id = ? AND disabled_at IS NULL")
+  const user = await c.env.DB.prepare(
+    "SELECT id, email, role, wrapped_private_keys, enc_pk, sign_pk, self_sig FROM users WHERE id = ? AND disabled_at IS NULL",
+  )
     .bind(t.uid)
-    .first<{ id: string; email: string; role: "owner" | "admin" | "member"; wrapped_private_keys: string; enc_pk: string; sign_pk: string; self_sig: string }>();
-  if (!user || !verifyPublicKeys(user.id, { encPk: user.enc_pk, signPk: user.sign_pk, selfSig: user.self_sig })) throw new ApiError("unauthorized", "invalid ticket");
+    .first<{
+      id: string;
+      email: string;
+      role: "owner" | "admin" | "member";
+      wrapped_private_keys: string;
+      enc_pk: string;
+      sign_pk: string;
+      self_sig: string;
+    }>();
+  if (!user || !verifyPublicKeys(user.id, { encPk: user.enc_pk, signPk: user.sign_pk, selfSig: user.self_sig }))
+    throw new ApiError("unauthorized", "invalid ticket");
   const ts = now();
   const db = c.env.DB;
   const deviceId = crypto.randomUUID();
@@ -80,23 +108,36 @@ recovery.post("/finish", async (c) => {
   const { stmt, issued } = await newSession(c.env, { userId: user.id, deviceId, role: user.role, jwk: body.device.jwk });
   await db.batch([
     db
-      .prepare("UPDATE users SET opaque_record = ?, wrapped_ak = ?, wrapped_ak_recovery = ?, recovery_verifier = ?, updated_at = ? WHERE id = ?")
+      .prepare(
+        "UPDATE users SET opaque_record = ?, wrapped_ak = ?, wrapped_ak_recovery = ?, recovery_verifier = ?, updated_at = ? WHERE id = ?",
+      )
       .bind(body.registrationRecord, body.wrappedAk, body.recovery.wrappedAkRecovery, body.recovery.verifier, ts, user.id),
     // Everything that was logged in before is signed out; the old Secret Key no longer works.
     db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(ts, user.id),
     db.prepare("DELETE FROM twofa WHERE user_id = ?").bind(user.id),
-    db.prepare("INSERT OR IGNORE INTO devices (id, user_id, name, jkt, jwk, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(deviceId, user.id, body.device.name, jkt, JSON.stringify(body.device.jwk), ts, ts),
+    db
+      .prepare("INSERT OR IGNORE INTO devices (id, user_id, name, jkt, jwk, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(deviceId, user.id, body.device.name, jkt, JSON.stringify(body.device.jwk), ts, ts),
     stmt,
     auditStmt(c.env, c.req.raw, { userId: user.id, event: "recovery.used", deviceId }),
   ]);
   c.executionCtx.waitUntil(
-    sendAlert(c.env, user.email, "Your PaoPass account was recovered", `Your account (${user.email}) was recovered with the Recovery Kit at ${new Date(ts).toUTCString()}. All other devices were signed out and two-factor was reset.\n\nIf this wasn't you, contact your PaoPass admin immediately.`),
+    sendAlert(
+      c.env,
+      user.email,
+      "Your PaoPass account was recovered",
+      `Your account (${user.email}) was recovered with the Recovery Kit at ${new Date(ts).toUTCString()}. All other devices were signed out and two-factor was reset.\n\nIf this wasn't you, contact your PaoPass admin immediately.`,
+    ),
   );
   return c.json({
     userId: user.id,
     email: user.email,
     role: user.role,
-    account: { wrappedAk: body.wrappedAk, wrappedPrivateKeys: user.wrapped_private_keys, publicKeys: { encPk: user.enc_pk, signPk: user.sign_pk, selfSig: user.self_sig } },
+    account: {
+      wrappedAk: body.wrappedAk,
+      wrappedPrivateKeys: user.wrapped_private_keys,
+      publicKeys: { encPk: user.enc_pk, signPk: user.sign_pk, selfSig: user.self_sig },
+    },
     session: issued,
   });
 });

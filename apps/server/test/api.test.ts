@@ -75,7 +75,11 @@ describe("login", () => {
       const opaque = await import("../src/vendor/opaque/index.js");
       await opaque.ready;
       const { startLoginRequest } = opaque.client.startLogin({ password: "x" });
-      const r = await call("/auth/login/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, startLoginRequest }) });
+      const r = await call("/auth/login/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, startLoginRequest }),
+      });
       return jsonOf<{ userId: string }>(r);
     };
     const a = await start("ghost2@example.com");
@@ -91,7 +95,11 @@ describe("login", () => {
     const pw = opaquePassword(o.password, o.secretKey);
     const { clientLoginState, startLoginRequest } = opaque.client.startLogin({ password: pw });
     const s = await jsonOf<any>(
-      await call("/auth/login/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: o.email, startLoginRequest }) }),
+      await call("/auth/login/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: o.email, startLoginRequest }),
+      }),
     );
     const fin = opaque.client.finishLogin({
       password: pw,
@@ -104,7 +112,13 @@ describe("login", () => {
     const r = await call("/auth/login/finish", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ticket: s.ticket, finishLoginRequest: fin.finishLoginRequest, device: { name: "x", jwk: dev.jwk }, deviceMac: b64u(new Uint8Array(32)), deviceSig: await dev.loginSig(s.ticket, s.userId) }),
+      body: JSON.stringify({
+        ticket: s.ticket,
+        finishLoginRequest: fin.finishLoginRequest,
+        device: { name: "x", jwk: dev.jwk },
+        deviceMac: b64u(new Uint8Array(32)),
+        deviceSig: await dev.loginSig(s.ticket, s.userId),
+      }),
     });
     expect(r.status).toBe(401);
   });
@@ -118,15 +132,43 @@ describe("login", () => {
     const { opaquePassword, concat: cc, lp: l } = await import("@paopass/core");
     const pw = opaquePassword(o.password, o.secretKey);
     const { clientLoginState, startLoginRequest } = opaque.client.startLogin({ password: pw });
-    const s = await jsonOf<any>(await call("/auth/login/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: o.email, startLoginRequest }) }));
-    const fin = opaque.client.finishLogin({ password: pw, clientLoginState, loginResponse: s.loginResponse, identifiers: { client: s.userId, server: s.serverIdentifier }, keyStretching: "memory-constrained" })!;
-    const macKey = await crypto.subtle.importKey("raw", Uint8Array.from(atob(fin.sessionKey.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((fin.sessionKey.length + 3) % 4)), (ch) => ch.charCodeAt(0)), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-    const mac = b64u(new Uint8Array(await crypto.subtle.sign("HMAC", macKey, cc(l("paopass/v1/device-bind"), l(await known.jkt()), l(s.userId)))));
+    const s = await jsonOf<any>(
+      await call("/auth/login/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: o.email, startLoginRequest }),
+      }),
+    );
+    const fin = opaque.client.finishLogin({
+      password: pw,
+      clientLoginState,
+      loginResponse: s.loginResponse,
+      identifiers: { client: s.userId, server: s.serverIdentifier },
+      keyStretching: "memory-constrained",
+    })!;
+    const macKey = await crypto.subtle.importKey(
+      "raw",
+      Uint8Array.from(atob(fin.sessionKey.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((fin.sessionKey.length + 3) % 4)), (ch) =>
+        ch.charCodeAt(0),
+      ),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const mac = b64u(
+      new Uint8Array(await crypto.subtle.sign("HMAC", macKey, cc(l("paopass/v1/device-bind"), l(await known.jkt()), l(s.userId)))),
+    );
     const attacker = await Device.create("attacker");
     const r = await call("/auth/login/finish", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ticket: s.ticket, finishLoginRequest: fin.finishLoginRequest, device: { name: "x", jwk: known.jwk }, deviceMac: mac, deviceSig: await attacker.loginSig(s.ticket, s.userId) }),
+      body: JSON.stringify({
+        ticket: s.ticket,
+        finishLoginRequest: fin.finishLoginRequest,
+        device: { name: "x", jwk: known.jwk },
+        deviceMac: mac,
+        deviceSig: await attacker.loginSig(s.ticket, s.userId),
+      }),
     });
     expect(r.status).toBe(401);
   });
@@ -151,7 +193,10 @@ describe("device-bound tokens", () => {
     const wrongPath = await o.device.proof("POST", "https://pass.test/api/v1/account/audit", o.session.accessToken, undefined, body);
     // a valid proof replayed with a different body is rejected
     const goodProof = await o.device.proof("POST", url, o.session.accessToken, undefined, body);
-    expect((await call("/sync", { method: "POST", headers: headers(goodProof), body: JSON.stringify({ vaults: { [crypto.randomUUID()]: 0 } }) })).status).toBe(401);
+    expect(
+      (await call("/sync", { method: "POST", headers: headers(goodProof), body: JSON.stringify({ vaults: { [crypto.randomUUID()]: 0 } }) }))
+        .status,
+    ).toBe(401);
     expect((await call("/sync", { method: "POST", headers: headers(goodProof), body })).status).toBe(200);
     expect((await call("/sync", { method: "POST", headers: headers(wrongPath), body })).status).toBe(401);
     expect((await o.api("POST", "/sync", { vaults: {} })).status).toBe(200);
@@ -175,7 +220,10 @@ describe("device-bound tokens", () => {
     const refresh = async (rt: string) =>
       call("/auth/refresh", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "PP-Proof": await dev.proof("POST", "https://pass.test/api/v1/auth/refresh", rt, undefined, JSON.stringify({ refreshToken: rt })) },
+        headers: {
+          "Content-Type": "application/json",
+          "PP-Proof": await dev.proof("POST", "https://pass.test/api/v1/auth/refresh", rt, undefined, JSON.stringify({ refreshToken: rt })),
+        },
         body: JSON.stringify({ refreshToken: rt }),
       });
     const first = u.session.refreshToken;
@@ -195,7 +243,10 @@ describe("device-bound tokens", () => {
     const rt = user!.session.refreshToken;
     const r = await call("/auth/refresh", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "PP-Proof": await thief.proof("POST", "https://pass.test/api/v1/auth/refresh", rt, undefined, JSON.stringify({ refreshToken: rt })) },
+      headers: {
+        "Content-Type": "application/json",
+        "PP-Proof": await thief.proof("POST", "https://pass.test/api/v1/auth/refresh", rt, undefined, JSON.stringify({ refreshToken: rt })),
+      },
       body: JSON.stringify({ refreshToken: rt }),
     });
     expect(r.status).toBe(401);
@@ -211,7 +262,10 @@ describe("device-bound tokens", () => {
     const rt = user!.session.refreshToken;
     const r = await call("/auth/refresh", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "PP-Proof": await dev.proof("POST", "https://pass.test/api/v1/auth/refresh", rt, undefined, JSON.stringify({ refreshToken: rt })) },
+      headers: {
+        "Content-Type": "application/json",
+        "PP-Proof": await dev.proof("POST", "https://pass.test/api/v1/auth/refresh", rt, undefined, JSON.stringify({ refreshToken: rt })),
+      },
       body: JSON.stringify({ refreshToken: rt }),
     });
     expect(r.status).toBe(401);
@@ -317,8 +371,20 @@ describe("vaults, items and sync", () => {
     const o = await owner();
     const vid = o.personalVault.vaultId;
     expect((await o.api("POST", `/vaults/${vid}/items`, { items: [] })).status).toBe(400);
-    expect((await o.api("POST", `/vaults/${vid}/items`, { items: [{ id: "not-a-uuid", version: 1, keyVersion: 1, wrappedKey: "A", content: "A" }] })).status).toBe(400);
-    expect((await o.api("POST", `/vaults/${vid}/items`, { items: [{ id: crypto.randomUUID(), version: 1, keyVersion: 1, wrappedKey: "A", content: "A", extra: 1 }] })).status).toBe(400);
+    expect(
+      (
+        await o.api("POST", `/vaults/${vid}/items`, {
+          items: [{ id: "not-a-uuid", version: 1, keyVersion: 1, wrappedKey: "A", content: "A" }],
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await o.api("POST", `/vaults/${vid}/items`, {
+          items: [{ id: crypto.randomUUID(), version: 1, keyVersion: 1, wrappedKey: "A", content: "A", extra: 1 }],
+        })
+      ).status,
+    ).toBe(400);
     expect((await o.api("POST", "/sync", { vaults: { x: 1 } })).status).toBe(400);
   });
 });

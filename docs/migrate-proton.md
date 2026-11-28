@@ -10,7 +10,7 @@ export): **Settings → Export**.
 
 - **Recommended: ZIP, encrypted with PGP.** Choose a passphrase; you'll type it into PaoPass.
 - ZIP (unencrypted) and CSV also work. CSV loses custom fields, cards, identities and passkeys.
-- Tick "include attachments" if you have them (see *Limitations*).
+- Tick "include attachments" if you have them (see _Limitations_).
 
 ## 2. Import into PaoPass
 
@@ -25,16 +25,16 @@ Items that were in Proton's trash land in PaoPass's trash.
 
 ## What carries over
 
-| Proton Pass | PaoPass |
-|---|---|
-| Login (username, e-mail, password, URLs, TOTP, notes) | Login, all fields |
-| Extra fields (text, hidden, TOTP, date) | Custom fields of the same kind |
-| Pinned | Favorite |
-| Credit card (incl. PIN) | Card |
-| Identity (all sections, incl. passport/SSN/license, extra sections) | Identity + labelled custom fields |
-| Note, Wi-Fi, SSH key, custom item (with sections) | Same types |
-| Alias | Alias item with the address (see below) |
-| Passkeys | Reference only (see below) |
+| Proton Pass                                                         | PaoPass                                 |
+| ------------------------------------------------------------------- | --------------------------------------- |
+| Login (username, e-mail, password, URLs, TOTP, notes)               | Login, all fields                       |
+| Extra fields (text, hidden, TOTP, date)                             | Custom fields of the same kind          |
+| Pinned                                                              | Favorite                                |
+| Credit card (incl. PIN)                                             | Card                                    |
+| Identity (all sections, incl. passport/SSN/license, extra sections) | Identity + labelled custom fields       |
+| Note, Wi-Fi, SSH key, custom item (with sections)                   | Same types                              |
+| Alias                                                               | Alias item with the address (see below) |
+| Passkeys                                                            | Reference only (see below)              |
 
 ## Limitations (and what to do)
 

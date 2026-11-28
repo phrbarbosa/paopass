@@ -17,7 +17,7 @@
     // Sender for security alerts (new device sign-ins). Must be an address on a domain with
     // Email Routing enabled. Empty = no alerts. Free plan: recipients must be verified.
     "ALERT_FROM": "",
-    "ATTACHMENT_QUOTA_MB": "1024"
+    "ATTACHMENT_QUOTA_MB": "1024",
   },
   // Attachments (optional). R2's free tier is 10 GB; enabling R2 may require a payment method
   // on the account. Without this binding the server simply reports attachments as disabled.
@@ -27,21 +27,19 @@
   "assets": {
     "directory": "../web/dist",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*"],
   },
-  "d1_databases": [
-    { "binding": "DB", "database_name": "paopass", "migrations_dir": "./migrations" }
-  ],
+  "d1_databases": [{ "binding": "DB", "database_name": "paopass", "migrations_dir": "./migrations" }],
   "durable_objects": {
     "bindings": [
       { "name": "RATE_LIMITER", "class_name": "RateLimiter" },
-      { "name": "SYNC_HUB", "class_name": "SyncHub" }
-    ]
+      { "name": "SYNC_HUB", "class_name": "SyncHub" },
+    ],
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["RateLimiter"] },
-    { "tag": "v2", "new_sqlite_classes": ["SyncHub"] }
+    { "tag": "v2", "new_sqlite_classes": ["SyncHub"] },
   ],
-  "triggers": { "crons": ["17 3 * * *"] }
+  "triggers": { "crons": ["17 3 * * *"] },
   // Secrets (wrangler secret put): OPAQUE_SERVER_SETUP, TOKEN_KEY, BOOTSTRAP_TOKEN
 }

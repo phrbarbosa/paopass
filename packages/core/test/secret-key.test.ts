@@ -31,7 +31,14 @@ describe("Secret Key", () => {
   });
 });
 
-import { formatRecoveryKey, generateRecoveryKey, parseRecoveryKey, recoveryVerifier, unwrapAkWithRecovery, wrapAkForRecovery } from "../src/crypto/recovery.ts";
+import {
+  formatRecoveryKey,
+  generateRecoveryKey,
+  parseRecoveryKey,
+  recoveryVerifier,
+  unwrapAkWithRecovery,
+  wrapAkForRecovery,
+} from "../src/crypto/recovery.ts";
 
 describe("Recovery key", () => {
   it("round-trips its printed form and wraps the account key", async () => {

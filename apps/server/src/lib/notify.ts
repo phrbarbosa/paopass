@@ -1,9 +1,8 @@
 import type { Context } from "hono";
 import type { AppEnv, HonoEnv } from "../env.ts";
-import type { SyncHub } from "../do/sync-hub.ts";
 
 export function hub(env: AppEnv, userId: string) {
-  const ns = env.SYNC_HUB as unknown as DurableObjectNamespace<SyncHub>;
+  const ns = env.SYNC_HUB;
   return ns.get(ns.idFromName(userId));
 }
 
@@ -12,7 +11,9 @@ export function notifyVault(c: Context<HonoEnv>, vaultId: string, rev?: number) 
   const fromDevice = c.get("auth")?.deviceId;
   c.executionCtx.waitUntil(
     (async () => {
-      const { results } = await c.env.DB.prepare("SELECT user_id FROM vault_members WHERE vault_id = ?").bind(vaultId).all<{ user_id: string }>();
+      const { results } = await c.env.DB.prepare("SELECT user_id FROM vault_members WHERE vault_id = ?")
+        .bind(vaultId)
+        .all<{ user_id: string }>();
       await Promise.allSettled(results.map((r) => hub(c.env, r.user_id).notify({ vaultId, rev, fromDevice })));
     })().catch(() => {}),
   );

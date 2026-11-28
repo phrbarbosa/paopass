@@ -69,6 +69,6 @@ export function blank(type: ItemType): ItemPayload {
     case "alias":
       return { ...base, type, address: "" };
     default:
-      return { ...base, type } as ItemPayload;
+      return { ...base, type };
   }
 }

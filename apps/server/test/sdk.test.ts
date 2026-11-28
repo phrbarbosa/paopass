@@ -12,9 +12,9 @@ function platform(kv = new MemoryKV()): Platform {
   const worker = (exports as unknown as { default: Fetcher }).default;
   return {
     baseUrl: "https://pass.test/api/v1",
-    opaque: opaque as unknown as Platform["opaque"],
+    opaque: opaque,
     kv,
-    fetch: ((input: RequestInfo | URL, init?: RequestInit) => worker.fetch(input as string, init)) as typeof fetch,
+    fetch: (input: RequestInfo | URL, init?: RequestInit) => worker.fetch(input, init),
     localKdf: fastKdf,
   };
 }
@@ -57,7 +57,12 @@ describe("client SDK end to end", () => {
 
     // ---- wrong Secret Key is rejected client-side
     await expect(
-      login(platform(new MemoryKV()), { email: "sdk-owner@example.com", password: "a long master password", secretKey: "PP1-00000-00000-00000-00000-00000-0000", deviceName: "x" }),
+      login(platform(new MemoryKV()), {
+        email: "sdk-owner@example.com",
+        password: "a long master password",
+        secretKey: "PP1-00000-00000-00000-00000-00000-0000",
+        deviceName: "x",
+      }),
     ).rejects.toThrow();
 
     // ---- edit on B, sync on A

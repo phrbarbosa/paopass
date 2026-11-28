@@ -12,7 +12,7 @@
 //   6. prints the bootstrap token you use once to create the owner account
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,10 +20,14 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
 const rl = createInterface({ input: process.stdin, output: process.stdout });
-const ask = async (q, def) => ((await rl.question(def ? `${q} [${def}]: ` : `${q}: `)).trim() || def || "");
+const ask = async (q, def) => (await rl.question(def ? `${q} [${def}]: ` : `${q}: `)).trim() || def || "";
 const wr = (args, opts = {}) => {
   console.log(`\n$ wrangler ${args.join(" ")}`);
-  const r = spawnSync("npx", ["wrangler", ...args], { cwd: root, stdio: opts.capture ? ["inherit", "pipe", "inherit"] : "inherit", encoding: "utf8" });
+  const r = spawnSync("npx", ["wrangler", ...args], {
+    cwd: root,
+    stdio: opts.capture ? ["inherit", "pipe", "inherit"] : "inherit",
+    encoding: "utf8",
+  });
   if (r.status !== 0 && !opts.allowFail) throw new Error(`wrangler ${args[0]} failed`);
   return r.stdout ?? "";
 };
@@ -41,13 +45,18 @@ const cfg = JSON.parse(base);
 cfg.vars.INSTANCE_ORIGIN = `https://${host}`;
 cfg.vars.ALIAS_DOMAIN = aliasDomain;
 cfg.routes = [{ pattern: host, custom_domain: true }];
+// Keep only the bindings PaoPass expects (older wrangler versions may have appended extra
+// auto-provisioned bindings to wrangler.jsonc).
+cfg.d1_databases = cfg.d1_databases.filter((d) => d.binding === "DB").map(({ remote: _r, ...d }) => d);
+cfg.r2_buckets = (cfg.r2_buckets ?? []).filter((b) => b.binding === "FILES").map(({ remote: _r, ...b }) => b);
 cfg.d1_databases[0].database_name = dbName;
 cfg.$schema = "./node_modules/wrangler/config-schema.json";
 
 const list = wr(["d1", "list", "--json"], { capture: true });
 let db = JSON.parse(list || "[]").find((d) => d.name === dbName);
 if (!db) {
-  wr(["d1", "create", dbName]);
+  // --update-config=false: never let wrangler rewrite the committed wrangler.jsonc.
+  wr(["d1", "create", dbName, "--update-config=false"]);
   db = JSON.parse(wr(["d1", "list", "--json"], { capture: true })).find((d) => d.name === dbName);
 }
 cfg.d1_databases[0].database_id = db.uuid;
@@ -55,7 +64,11 @@ cfg.d1_databases[0].database_id = db.uuid;
 const bucket = cfg.r2_buckets?.[0]?.bucket_name;
 if (bucket) {
   const buckets = wr(["r2", "bucket", "list"], { capture: true, allowFail: true });
-  const ok = buckets.includes(bucket) || (console.log(""), spawnSync("npx", ["wrangler", "r2", "bucket", "create", bucket], { cwd: root, stdio: "inherit" }).status === 0);
+  const ok =
+    buckets.includes(bucket) ||
+    (console.log(""),
+    spawnSync("npx", ["wrangler", "r2", "bucket", "create", bucket, "--update-config=false"], { cwd: root, stdio: "inherit" }).status ===
+      0);
   if (!ok) {
     console.log("\n⚠ Could not create the R2 bucket (is R2 enabled on your account?). Attachments will be disabled.");
     delete cfg.r2_buckets;

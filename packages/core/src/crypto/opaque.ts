@@ -35,11 +35,6 @@ export function startLogin(password: string) {
 }
 
 /** Returns undefined when the password (or Secret Key) is wrong or the server is not genuine. */
-export function finishLogin(p: {
-  password: string;
-  clientLoginState: string;
-  loginResponse: string;
-  identifiers: Identifiers;
-}) {
+export function finishLogin(p: { password: string; clientLoginState: string; loginResponse: string; identifiers: Identifiers }) {
   return opaque.client.finishLogin({ ...p, keyStretching: KEY_STRETCHING });
 }

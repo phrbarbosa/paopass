@@ -33,9 +33,7 @@ describe("account key hierarchy", () => {
     const k = await kek();
     const a = await createAccount(k, "user-a");
     const b = await createAccount(await kek(), "user-a");
-    await expect(
-      unlockAccount(k, "user-a", { ...a.bundle, publicKeys: b.bundle.publicKeys }),
-    ).rejects.toBeInstanceOf(DecryptError);
+    await expect(unlockAccount(k, "user-a", { ...a.bundle, publicKeys: b.bundle.publicKeys })).rejects.toBeInstanceOf(DecryptError);
   });
 
   it("re-wraps the account key on password change", async () => {
@@ -96,7 +94,15 @@ import { rewrapItemKey } from "../src/crypto/keys.ts";
 describe("membership manifests", () => {
   it("are canonical, signed by the owner, and chained", () => {
     const owner = generateSignKeyPair();
-    const m1 = { vaultId: "v", version: 1, ownerId: "o", prevHash: "", keyVersion: 1, keyCommit: "c", members: [{ userId: "o", role: "owner" as const, fingerprint: "1" }] };
+    const m1 = {
+      vaultId: "v",
+      version: 1,
+      ownerId: "o",
+      prevHash: "",
+      keyVersion: 1,
+      keyCommit: "c",
+      members: [{ userId: "o", role: "owner" as const, fingerprint: "1" }],
+    };
     const s1 = signManifest(m1, owner.secretKey);
     expect(verifyManifest(s1, owner.publicKey)).toBe(true);
     // member order doesn't matter for the signature

@@ -1,0 +1,5 @@
+# Trivy exceptions. Each entry needs a statement and an expiry (scripts/check-config.mjs
+# rejects expired entries). Format: https://trivy.dev/latest/docs/configuration/filtering/
+vulnerabilities: []
+secrets: []
+misconfigurations: []

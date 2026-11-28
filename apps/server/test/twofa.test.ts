@@ -8,9 +8,9 @@ function platform(): Platform {
   const worker = (exports as unknown as { default: Fetcher }).default;
   return {
     baseUrl: "https://pass.test/api/v1",
-    opaque: opaque as unknown as Platform["opaque"],
+    opaque: opaque,
     kv: new MemoryKV(),
-    fetch: ((i: RequestInfo | URL, init?: RequestInit) => worker.fetch(i as string, init)) as typeof fetch,
+    fetch: (i: RequestInfo | URL, init?: RequestInit) => worker.fetch(i, init),
     localKdf: fastKdf,
   };
 }

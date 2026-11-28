@@ -8,7 +8,7 @@
   import SendView from "./screens/SendView.svelte";
 
   const isSend = location.pathname === "/send";
-  if (!isSend) boot();
+  if (!isSend) void boot();
 </script>
 
 {#if isSend}
