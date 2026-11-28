@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { app } from "../src/index.ts";
 import type { AppEnv } from "../src/env.ts";
+import { b64u, fromB64u } from "@paopass/core";
 import { call, register, type TestUser } from "./client.ts";
 
 let ownerPromise: Promise<TestUser> | undefined;
@@ -90,6 +91,51 @@ describe("cross-site request protection", () => {
       body: "{}",
     });
     expect(r.status).toBe(415);
+  });
+});
+
+describe("request body limit", () => {
+  it("applies to everything but the attachment upload itself", async () => {
+    const u = await owner();
+    const vid = u.personalVault.vaultId;
+    const big = "x".repeat(5 * 1024 * 1024);
+    const json = { "Content-Type": "application/json" };
+    for (const [method, path] of [
+      ["POST", `/vaults/${vid}/attachments/${crypto.randomUUID()}`],
+      ["DELETE", `/vaults/${vid}/attachments/${crypto.randomUUID()}`],
+      ["POST", "/attachments/x"],
+      ["PUT", `/vaults/${vid}/attachments/${crypto.randomUUID()}/extra`],
+    ] as const) {
+      const r = await call(path, { method, headers: json, body: big });
+      expect(r.status, `${method} ${path}`).toBe(413);
+    }
+  });
+});
+
+describe("device proof replay cache", () => {
+  it("rejects a replay whose signature was flipped to its malleable twin (r, n - s)", async () => {
+    const u = await owner();
+    const url = "https://pass.test/api/v1/realtime/ticket";
+    const token = u.session.accessToken;
+    const proof = await u.device.proof("POST", url, token);
+    const send = (p: string) => call("/realtime/ticket", { method: "POST", headers: { Authorization: `PP ${token}`, "PP-Proof": p } });
+    expect((await send(proof)).status).toBe(200);
+
+    const [iat, sigText] = proof.split(".") as [string, string];
+    const sig = fromB64u(sigText);
+    const n = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+    let s = 0n;
+    for (const b of sig.subarray(32)) s = (s << 8n) | BigInt(b);
+    let t = n - s;
+    const twin = new Uint8Array(sig);
+    for (let i = 63; i >= 32; i--) {
+      twin[i] = Number(t & 0xffn);
+      t >>= 8n;
+    }
+    const replay = await send(`${iat}.${b64u(twin)}`);
+    expect(replay.status).toBe(401);
+    expect(await replay.json()).toMatchObject({ message: "replayed request" });
+    expect((await send(proof)).status).toBe(401);
   });
 });
 

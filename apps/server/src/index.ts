@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import type { AppEnv, HonoEnv } from "./env.ts";
 import { requireAuth } from "./lib/auth.ts";
 import { ApiError, onError } from "./lib/errors.ts";
-import { configGuard, contentTypeGuard, originGuard, securityHeaders } from "./lib/guards.ts";
+import { configGuard, contentTypeGuard, isAttachmentUpload, originGuard, securityHeaders } from "./lib/guards.ts";
 import { account } from "./routes/account.ts";
 import { accountLifecycle } from "./routes/account-lifecycle.ts";
 import { aliases, handleEmail } from "./routes/aliases.ts";
@@ -40,8 +40,9 @@ const jsonLimit = bodyLimit({
     throw new ApiError("payload_too_large", "request body too large");
   },
 });
-// Attachment uploads stream to R2 and enforce their own size limit.
-app.use("/api/*", (c, next) => (c.req.path.includes("/attachments/") ? next() : jsonLimit(c, next)));
+// Only the attachment upload itself (PUT on the exact path) streams to R2 with its own size limit;
+// every other request, including other methods on attachment paths, gets the JSON limit.
+app.use("/api/*", (c, next) => (isAttachmentUpload(c.req.method, c.req.path) ? next() : jsonLimit(c, next)));
 
 const api = new Hono<HonoEnv>();
 api.route("/", meta);
