@@ -19,7 +19,10 @@
     "ci:full": "node scripts/ci/run.mjs full",
     "report": "node scripts/ci/report.mjs",
     "check-config": "node scripts/check-config.mjs",
-    "prepare": "lefthook install"
+    "prepare": "lefthook install",
+    "repro": "node scripts/repro.mjs",
+    "backup": "node scripts/backup.mjs",
+    "release:package": "node scripts/release/package.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

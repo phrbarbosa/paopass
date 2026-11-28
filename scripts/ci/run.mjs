@@ -388,6 +388,17 @@ const steps = [
     },
   },
   {
+    id: "repro",
+    title: "Reproducible build (two clean builds must be byte-identical)",
+    category: "Build",
+    tool: "repro.mjs",
+    stage: "full",
+    run: () => {
+      const r = sh("node", ["scripts/repro.mjs"], { id: "repro" });
+      return exitResult(r, { metric: r.stdout.match(/(\d+) files identical/)?.[0] ?? "builds differ" });
+    },
+  },
+  {
     id: "sbom",
     title: "SBOM (CycloneDX + SPDX) scanned for vulnerabilities",
     category: "SCA",

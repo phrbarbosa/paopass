@@ -20,3 +20,5 @@ coverage/
 .claude/
 branding/custom/
 packages/ui/types/
+backups/
+release/

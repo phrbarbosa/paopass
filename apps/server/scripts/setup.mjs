@@ -12,10 +12,11 @@
 //   6. prints the bootstrap token you use once to create the owner account
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseJsonc } from "../../../scripts/jsonc.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -40,10 +41,32 @@ if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host)) throw new Error("invalid domain");
 const aliasDomain = (await ask("Domain for e-mail aliases (empty to disable), e.g. alias.example.com", "")).toLowerCase();
 const dbName = await ask("D1 database name", "paopass");
 
-const base = readFileSync(join(root, "wrangler.jsonc"), "utf8").replace(/^\s*\/\/.*$/gm, "");
-const cfg = JSON.parse(base);
+// White-label (optional): your own name and color. Logos/icons: edit branding/custom/*.svg later.
+const brandDir = join(root, "../../branding/custom");
+let instanceName = "PaoPass";
+if (existsSync(join(brandDir, "brand.json"))) {
+  instanceName = JSON.parse(readFileSync(join(brandDir, "brand.json"), "utf8")).name;
+  console.log(`Using your brand from branding/custom ("${instanceName}").`);
+} else {
+  const name = (await ask("Name shown to your users (Enter keeps PaoPass)", "")).trim();
+  const color = (await ask("Brand color as #rrggbb (optional)", "")).trim();
+  if (name || color) {
+    if (color && !/^#[0-9a-fA-F]{6}$/.test(color)) throw new Error("brand color must look like #0a7d6f");
+    instanceName = name || "PaoPass";
+    cpSync(join(root, "../../branding/default"), brandDir, { recursive: true });
+    const brand = JSON.parse(readFileSync(join(brandDir, "brand.json"), "utf8"));
+    Object.assign(brand, { name: instanceName, shortName: instanceName.slice(0, 15), emailFromName: instanceName });
+    if (color) Object.assign(brand, { accent: color, defaultTheme: "brand", themes: "all", iconBackground: color });
+    writeFileSync(join(brandDir, "brand.json"), JSON.stringify(brand, null, 2) + "\n");
+    console.log("Created branding/custom (gitignored). Replace icon.svg/logo.svg there with your own and run setup again.");
+  }
+}
+
+const cfg = parseJsonc(readFileSync(join(root, "wrangler.jsonc"), "utf8"));
 cfg.vars.INSTANCE_ORIGIN = `https://${host}`;
 cfg.vars.ALIAS_DOMAIN = aliasDomain;
+cfg.vars.INSTANCE_NAME = instanceName;
+
 cfg.routes = [{ pattern: host, custom_domain: true }];
 // Keep only the bindings PaoPass expects (older wrangler versions may have appended extra
 // auto-provisioned bindings to wrangler.jsonc).
