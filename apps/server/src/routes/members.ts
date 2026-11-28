@@ -131,7 +131,11 @@ members.post("/:vid/rotate", async (c) => {
     db.prepare("SELECT id FROM items WHERE vault_id = ? AND deleted_at IS NULL").bind(vid),
   ]);
   const currentMembers = new Set((mRes!.results as { user_id: string }[]).map((r) => r.user_id));
-  if (body.removeUserId && !currentMembers.has(body.removeUserId)) throw new ApiError("not_found", "not a member");
+  if (body.removeUserId && !currentMembers.has(body.removeUserId)) {
+    // A member whose account was deleted is already gone from the table but still in the manifest.
+    const exists = await db.prepare("SELECT 1 AS x FROM users WHERE id = ?").bind(body.removeUserId).first();
+    if (exists) throw new ApiError("not_found", "not a member");
+  }
   const expectedMembers = [...currentMembers].filter((u) => u !== body.removeUserId).sort();
   const gotMembers = body.members.map((m) => m.userId).sort();
   if (expectedMembers.join() !== gotMembers.join()) throw new ApiError("conflict", "member set changed, sync and retry");

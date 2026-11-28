@@ -18,6 +18,7 @@ import {
   openSelfVaultKey,
   openVaultKey,
   publicKeyFingerprint,
+  rewrapAccountKey,
   rewrapItemKey,
   sealVaultKey,
   selfWrapVaultKey,
@@ -369,7 +370,7 @@ export async function login(
     /** Asked when the account has two-factor enabled and this is a new device. */
     twoFactorCode?: () => Promise<string>;
   },
-): Promise<{ session: Session; newDevice: boolean }> {
+): Promise<{ session: Session; newDevice: boolean; twofaRequired: boolean }> {
   await p.opaque.ready;
   const sk = parseSecretKey(o.secretKey);
   const pw = opaquePassword(o.password, sk);
@@ -405,6 +406,7 @@ export async function login(
     email: string;
     role: DeviceState["role"];
     newDevice: boolean;
+    twofa_required?: boolean;
     account: AccountBundle;
     session: { accessToken: string; refreshToken: string; expiresIn: number };
   };
@@ -448,7 +450,7 @@ export async function login(
   await p.kv.set(STATE_KEY, state);
   const session = new Session(p, state, account, tokensFrom(res.session));
   await session.sync();
-  return { session, newDevice: res.newDevice };
+  return { session, newDevice: res.newDevice, twofaRequired: !!res.twofa_required };
 }
 
 /**
@@ -735,6 +737,9 @@ export class Session {
 
   private resyncRequested = false;
 
+  /** The instance requires a second factor and this account has none: only reads and account settings work. */
+  twofaRequired = false;
+
   /**
    * Pull changes. Concurrent calls share one request; a call that arrives while a sync is
    * in flight schedules exactly one more round, so no change notification is lost.
@@ -825,6 +830,7 @@ export class Session {
         | {
             vaults: Array<Omit<VaultCache, "items" | "maxVersion" | "cursor"> & { cursor: number; more: boolean; items: ServerItem[] }>;
             removed: string[];
+            twofa_required?: boolean;
           }
         | { resync_required: true; stale: string[] }
       >("POST", "/sync", { vaults: cursors });
@@ -832,6 +838,7 @@ export class Session {
         await this.forgetSyncState(res.stale);
         continue;
       }
+      this.twofaRequired = !!res.twofa_required;
       let more = false;
       for (const v of res.vaults) {
         const prev = this.vaultCaches.get(v.id);
@@ -1415,6 +1422,11 @@ export class Session {
 
   /** Prove the master password (and Secret Key) again over OPAQUE; required for sensitive changes. */
   async reauthenticate(masterPassword: string): Promise<void> {
+    await this.reauthExportKey(masterPassword);
+  }
+
+  /** Step-up that also returns the OPAQUE export key (the current KEK's input). */
+  private async reauthExportKey(masterPassword: string): Promise<string> {
     await this.p.opaque.ready;
     const pw = opaquePassword(masterPassword, fromB64u(this.st.secretKey));
     const { clientLoginState, startLoginRequest } = this.p.opaque.client.startLogin({ password: pw });
@@ -1432,6 +1444,60 @@ export class Session {
     });
     if (!fin) throw new ApiError(401, "invalid_credentials", "wrong master password");
     await this.api.request("POST", "/account/reauth/finish", { ticket: start.ticket, finishLoginRequest: fin.finishLoginRequest });
+    return fin.exportKey;
+  }
+
+  // ----- account -----
+
+  /**
+   * Change the master password, keeping the Secret Key and the Account Key (crypto-spec §3.7):
+   * new OPAQUE registration, AK re-wrapped under the new KEK, local unlock re-wrapped with the new
+   * password. Every other session is signed out; other devices must log in with the new password.
+   */
+  async changeMasterPassword(currentPassword: string, newPassword: string): Promise<void> {
+    const oldKek = await deriveKek(await this.reauthExportKey(currentPassword), this.userId);
+    const sk = fromB64u(this.st.secretKey);
+    const pw = opaquePassword(newPassword, sk);
+    const { clientRegistrationState, registrationRequest } = this.p.opaque.client.startRegistration({ password: pw });
+    const start = await this.api.request<{ registrationResponse: string; ticket: string; serverIdentifier: string; wrappedAk: string }>(
+      "POST",
+      "/account/password/start",
+      { registrationRequest },
+    );
+    const fin = this.p.opaque.client.finishRegistration({
+      password: pw,
+      clientRegistrationState,
+      registrationResponse: start.registrationResponse,
+      identifiers: { client: this.userId, server: start.serverIdentifier },
+      keyStretching: KEY_STRETCHING,
+    });
+    const newKek = await deriveKek(fin.exportKey, this.userId);
+    const wrappedAk = await rewrapAccountKey(oldKek, newKek, this.userId, start.wrappedAk);
+    await this.api.request("POST", "/account/password/finish", {
+      ticket: start.ticket,
+      registrationRecord: fin.registrationRecord,
+      wrappedAk,
+      previousWrappedAk: start.wrappedAk,
+    });
+    const akRaw = await rawAk(newKek, this.userId, { ...this.st.bundle, wrappedAk });
+    try {
+      this.st.bundle = { ...this.st.bundle, wrappedAk };
+      this.st.local = await persistLocalUnlock(this.p.localKdf ?? defaultLocalKdf, pw, akRaw, this.userId);
+      await this.p.kv.set(STATE_KEY, this.st);
+    } finally {
+      akRaw.fill(0);
+    }
+  }
+
+  /**
+   * Delete this account and everything it owns, then wipe this device. Refused (409
+   * owns_shared_vault) while you own a vault shared with others, and for the instance owner.
+   */
+  async deleteAccount(masterPassword: string): Promise<void> {
+    await this.reauthenticate(masterPassword);
+    await this.api.request("DELETE", "/account");
+    this.lock();
+    await wipeDevice(this.p.kv, this.st);
   }
 
   // ----- devices and sessions -----
@@ -1478,6 +1544,18 @@ export class Session {
   async setUserDisabled(userId: string, disabled: boolean, masterPassword: string): Promise<void> {
     await this.reauthenticate(masterPassword);
     await this.api.request("PUT", `/admin/users/${encodeURIComponent(userId)}`, { disabled });
+  }
+
+  /** Owner only. */
+  async setUserRole(userId: string, role: "admin" | "member", masterPassword: string): Promise<void> {
+    await this.reauthenticate(masterPassword);
+    await this.api.request("PUT", `/admin/users/${encodeURIComponent(userId)}/role`, { role });
+  }
+
+  /** Same rules as deleteAccount (409 owns_shared_vault); you can't delete yourself or the owner. */
+  async deleteUser(userId: string, masterPassword: string): Promise<void> {
+    await this.reauthenticate(masterPassword);
+    await this.api.request("DELETE", `/admin/users/${encodeURIComponent(userId)}`);
   }
 
   // ----- activity log -----

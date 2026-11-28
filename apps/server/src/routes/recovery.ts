@@ -9,7 +9,7 @@ import { equalBytes, verifyPublicKeys } from "@paopass/core";
 import type { HonoEnv } from "../env.ts";
 import { auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
-import { sendAlert } from "../lib/mail.ts";
+import { alertUser } from "../lib/alerts.ts";
 import { opaqueServer } from "../lib/opaque.ts";
 import { requireFreshAuth } from "./reauth.ts";
 import { LIMITS, enforce, ipKey } from "../lib/ratelimit.ts";
@@ -123,14 +123,7 @@ recovery.post("/finish", async (c) => {
     stmt,
     await auditStmt(c.env, c.req.raw, { userId: user.id, event: "recovery.used", deviceId }),
   ]);
-  c.executionCtx.waitUntil(
-    sendAlert(
-      c.env,
-      user.email,
-      "Your PaoPass account was recovered",
-      `Your account (${user.email}) was recovered with the Recovery Kit at ${new Date(ts).toUTCString()}. All other devices were signed out and two-factor was reset.\n\nIf this wasn't you, contact your PaoPass admin immediately.`,
-    ),
-  );
+  alertUser(c, { email: user.email }, "recovered");
   return c.json({
     userId: user.id,
     email: user.email,

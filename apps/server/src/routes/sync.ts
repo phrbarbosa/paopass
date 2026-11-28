@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import * as v from "valibot";
 import type { HonoEnv } from "../env.ts";
+import { requireTwoFactor } from "../lib/config.ts";
 import { json, nonNegInt, uuid } from "../lib/schema.ts";
 
 export const PAGE = 500;
@@ -54,7 +55,11 @@ sync.post("/", async (c) => {
   const db = c.env.DB;
 
   const [acct, memberships] = await db.batch([
-    db.prepare("SELECT account_rev, email, role FROM users WHERE id = ?").bind(userId),
+    db
+      .prepare(
+        "SELECT account_rev, email, role, EXISTS (SELECT 1 FROM twofa t WHERE t.user_id = users.id) AS second_factor FROM users WHERE id = ?",
+      )
+      .bind(userId),
     db
       .prepare(
         `SELECT v.id, v.kind, v.owner_id, v.rev, v.key_version, v.meta, v.manifest, v.manifest_version, v.purged_rev,
@@ -64,7 +69,7 @@ sync.post("/", async (c) => {
       )
       .bind(userId),
   ]);
-  const account = acct!.results[0] as { account_rev: number; email: string; role: string };
+  const account = acct!.results[0] as { account_rev: number; email: string; role: string; second_factor: number };
   const rows = memberships!.results as unknown as VaultRow[];
 
   // A cursor older than a purged tombstone missed a deletion: that vault must be fetched from scratch.
@@ -126,5 +131,6 @@ sync.post("/", async (c) => {
     unchanged: rows.filter((r) => !changed.includes(r)).map((r) => r.id),
     removed: Object.keys(body.vaults).filter((id) => !known.has(id)),
     serverTime: Date.now(),
+    ...(requireTwoFactor(c.env) && !account.second_factor ? { twofa_required: true } : {}),
   });
 });

@@ -4,14 +4,14 @@ import { concat, equalBytes, lp, verifyPublicKeys } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
 import { requireAuth } from "../lib/auth.ts";
 import { AuditLog, auditStmt, writeAudit } from "../lib/audit.ts";
-import { sessionMaxMs } from "../lib/config.ts";
+import { requireTwoFactor, sessionMaxMs } from "../lib/config.ts";
 import { ApiError } from "../lib/errors.ts";
 import { identifiers, opaqueServer } from "../lib/opaque.ts";
 import { requestBodyHash, verifyProof } from "../lib/proof.ts";
 import { LIMITS, enforce, enforceBackoff, ipKey, resetLimit } from "../lib/ratelimit.ts";
 import { SEALED_KEY_MAX, b64u, deviceName, email, json, p256Jwk, publicKeys, uuid } from "../lib/schema.ts";
 import { newSession } from "../lib/sessions.ts";
-import { sendAlert } from "../lib/mail.ts";
+import { alertUser } from "../lib/alerts.ts";
 import { hasTwoFactor, verifySecondFactor } from "./twofa.ts";
 import { ACCESS_TTL_S, REFRESH_TTL_MS, decoyKey, issueAccessToken, openTicket, sealTicket } from "../lib/tokens.ts";
 import { fromB64u, hmac, hmacKey, jwkThumbprint, now, randomToken, sha256b64u, timingSafeEqual, uuidFromBytes } from "../lib/util.ts";
@@ -378,22 +378,15 @@ async function completeLogin(
   if (!existingId) {
     const cf = (c.req.raw as Request & { cf?: { country?: string; city?: string } }).cf;
     const where = [cf?.city, cf?.country].filter(Boolean).join(", ") || "unknown location";
-    c.executionCtx.waitUntil(
-      sendAlert(
-        c.env,
-        user.email,
-        "New sign-in to your PaoPass vault",
-        `A new device signed in to your PaoPass account (${user.email}).\n\n` +
-          `Device: ${device.name}\nWhere: ${where}\nWhen: ${new Date(ts).toUTCString()}\n\n` +
-          `If this wasn't you, open ${c.env.INSTANCE_ORIGIN} on a trusted device, go to Settings → Devices, revoke it, and change your master password.`,
-      ),
-    );
+    alertUser(c, { email: user.email }, "new_device", { Device: device.name, Where: where });
   }
+  const mustEnrol = requireTwoFactor(c.env) && !(await hasTwoFactor(c.env, user.id));
   return {
     userId: user.id,
     email: user.email,
     role: user.role,
     newDevice: !existingId,
+    ...(mustEnrol ? { twofa_required: true } : {}),
     account: {
       wrappedAk: user.wrapped_ak,
       wrappedPrivateKeys: user.wrapped_private_keys,

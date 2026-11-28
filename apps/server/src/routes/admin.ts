@@ -1,17 +1,21 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import * as v from "valibot";
 import type { HonoEnv } from "../env.ts";
 import { requireAdmin } from "../lib/auth.ts";
-import { auditStmt, writeAudit } from "../lib/audit.ts";
+import { alertUser } from "../lib/alerts.ts";
+import { AuditLog, auditStmt, writeAudit } from "../lib/audit.ts";
+import { notifyUsers } from "../lib/notify.ts";
 import { ApiError } from "../lib/errors.ts";
 import { LIMITS, enforce } from "../lib/ratelimit.ts";
 import { email, json, sha256Id, uuid } from "../lib/schema.ts";
 import { now, randomToken, sha256b64u } from "../lib/util.ts";
+import { deleteAccount } from "./account-lifecycle.ts";
 import { requireFreshAuth } from "./reauth.ts";
 
 const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
 const CreateInvite = v.strictObject({ email, role: v.picklist(["admin", "member"]) });
 const SetDisabled = v.strictObject({ disabled: v.boolean() });
+const SetRole = v.strictObject({ role: v.picklist(["admin", "member"]) });
 
 export const admin = new Hono<HonoEnv>();
 admin.use(requireAdmin);
@@ -67,22 +71,65 @@ admin.get("/users", async (c) => {
   return c.json({ users: results });
 });
 
-admin.put("/users/:id", async (c) => {
+/** Loads the target user and checks the actor may manage them (never yourself, never the owner). */
+async function manageable(c: Context<HonoEnv>, target: string, verb: string): Promise<{ role: string }> {
   const { userId, role } = c.get("auth");
-  const target = v.parse(uuid, c.req.param("id"));
-  const body = await json(c.req.raw, SetDisabled);
-  await requireFreshAuth(c);
-  if (target === userId) throw new ApiError("forbidden", "you cannot disable yourself");
+  if (target === userId) throw new ApiError("forbidden", `you cannot ${verb} yourself`);
   const t = await c.env.DB.prepare("SELECT role FROM users WHERE id = ?").bind(target).first<{ role: string }>();
   if (!t) throw new ApiError("not_found", "user not found");
   if (t.role === "owner" || (t.role === "admin" && role !== "owner")) throw new ApiError("forbidden", "insufficient role");
+  return t;
+}
+
+admin.put("/users/:id", async (c) => {
+  const { userId } = c.get("auth");
+  const target = v.parse(uuid, c.req.param("id"));
+  const body = await json(c.req.raw, SetDisabled);
+  await requireFreshAuth(c);
+  await manageable(c, target, "disable");
   const ts = now();
   const db = c.env.DB;
+  const event = body.disabled ? "user.disabled" : "user.enabled";
+  const log = new AuditLog(c.env, c.req.raw);
   const stmts = [
     db.prepare("UPDATE users SET disabled_at = ?, updated_at = ? WHERE id = ?").bind(body.disabled ? ts : null, ts, target),
-    await auditStmt(c.env, c.req.raw, { userId, event: body.disabled ? "user.disabled" : "user.enabled", detail: { target } }),
+    await log.stmt({ userId, event, detail: { target } }),
+    await log.stmt({ userId: target, event, detail: { by: userId } }),
   ];
   if (body.disabled) stmts.push(db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(ts, target));
   await db.batch(stmts);
+  if (body.disabled) alertUser(c, { userId: target }, "account_disabled");
+  return c.body(null, 204);
+});
+
+/** Only the owner changes roles (only the owner can create admins, too). */
+admin.put("/users/:id/role", async (c) => {
+  const { userId, role } = c.get("auth");
+  const target = v.parse(uuid, c.req.param("id"));
+  const body = await json(c.req.raw, SetRole);
+  await requireFreshAuth(c);
+  if (role !== "owner") throw new ApiError("forbidden", "only the owner can change roles");
+  const t = await manageable(c, target, "change the role of");
+  if (t.role === body.role) return c.body(null, 204);
+  const db = c.env.DB;
+  const log = new AuditLog(c.env, c.req.raw);
+  const [r] = await db.batch([
+    db.prepare("UPDATE users SET role = ?, updated_at = ? WHERE id = ? AND role != 'owner'").bind(body.role, now(), target),
+    await log.stmt({ userId, event: "admin.role_changed", detail: { target, role: body.role } }),
+    await log.stmt({ userId: target, event: "admin.role_changed", detail: { by: userId, role: body.role } }),
+  ]);
+  if (r!.meta.changes !== 1) throw new ApiError("not_found", "user not found");
+  if (body.role === "admin") alertUser(c, { userId: target }, "made_admin");
+  return c.body(null, 204);
+});
+
+/** Same rules as deleting your own account: refused while the user owns a vault shared with others. */
+admin.delete("/users/:id", async (c) => {
+  const { userId } = c.get("auth");
+  const target = v.parse(uuid, c.req.param("id"));
+  await requireFreshAuth(c);
+  await manageable(c, target, "delete");
+  const owners = await deleteAccount(c.env, c.req.raw, target, userId);
+  notifyUsers(c, [target, ...owners], "account-deleted");
   return c.body(null, 204);
 });
