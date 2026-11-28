@@ -775,7 +775,7 @@ export class Session {
       if (stopped) return;
       try {
         const { ticket } = await this.api.request<{ ticket: string }>("POST", "/realtime/ticket");
-        const sock = new WS(`${this.api.baseUrl.replace(/^http/, "ws")}/realtime/connect?ticket=${encodeURIComponent(ticket)}`);
+        const sock = new WS(`${this.api.baseUrl.replace(/^http/, "ws")}/realtime/connect`, ["paopass.v1", `paopass.ticket.${ticket}`]);
         ws = sock;
         sock.addEventListener("open", () => {
           retry = 1000;
