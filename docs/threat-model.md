@@ -164,7 +164,13 @@ IntersectionObserver v2 (Firefox), which hit tests cannot see.
 
 OPAQUE makes each guess an online round trip. Login attempts back off exponentially per
 (e-mail, client IP or IPv6 /64), so a guesser is slowed without locking the owner out from
-elsewhere; a much higher per-e-mail ceiling and a per-IP ceiling sit on top. Second-factor codes,
+elsewhere; a per-IP ceiling and a much higher per-account ceiling on failed logins sit on top.
+Only failures count against the account (a sprayed or abandoned login/start costs it nothing), and
+an (e-mail, IP) pair that signed in during the last 30 days is exempt, so a third party can't lock
+the owner out. Login, second-factor and recovery tickets are single use and bound to the account's
+current credentials, so none outlives a password change or a recovery. Failed logins write at most
+one activity row per account per 15 minutes; the next row reports how many were not logged, so a
+flood can't push real events out of view. Second-factor codes,
 re-authentication, registration and recovery, Send, alias, invite and realtime-ticket creation
 are limited too, plus a general 600 requests/min per account. A public Send locks for an hour
 after 10 wrong keys or passwords from anywhere, even for the right key. The first refusal per

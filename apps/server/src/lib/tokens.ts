@@ -121,7 +121,7 @@ async function openWithAny(keys: CryptoKey[], box: Uint8Array, ad: Uint8Array): 
   throw new Error("no key opens this box");
 }
 
-export async function openTicket<T>(env: AppEnv, purpose: string, ticket: string): Promise<T> {
+export async function openTicket<T>(env: AppEnv, purpose: string, ticket: string): Promise<T & { exp: number }> {
   try {
     const keys = (await keyRings(env)).map((r) => r.ticket);
     const { data } = await openWithAny(keys, fromB64u(ticket), aad("server-ticket", purpose));
@@ -131,6 +131,15 @@ export async function openTicket<T>(env: AppEnv, purpose: string, ticket: string
   } catch {
     throw new ApiError("unauthorized", "invalid or expired ticket");
   }
+}
+
+/**
+ * Short tag of an account's current credentials (the OPAQUE record, plus anything else the
+ * caller names, e.g. the recovery verifier). Tickets carry it, so a ticket minted before a
+ * password change or a recovery stops working afterwards.
+ */
+export function credentialsTag(...parts: (string | null | undefined)[]): Promise<string> {
+  return sha256b64u(concat(lp("paopass/v1/server/credentials"), ...parts.map((p) => lp(p ?? ""))));
 }
 
 /** Server-side encryption at rest for the few secrets the server itself must use (TOTP). */
