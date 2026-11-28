@@ -3,7 +3,7 @@ import * as v from "valibot";
 import { concat, equalBytes, lp, verifyPublicKeys } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
 import { requireAuth } from "../lib/auth.ts";
-import { auditStmt } from "../lib/audit.ts";
+import { AuditLog, auditStmt, writeAudit } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { identifiers, opaqueServer } from "../lib/opaque.ts";
 import { requestBodyHash, verifyProof } from "../lib/proof.ts";
@@ -207,7 +207,7 @@ auth.post("/register/finish", async (c) => {
       .prepare("INSERT INTO devices (id, user_id, name, jkt, jwk, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
       .bind(deviceId, t.uid, body.device.name, jkt, JSON.stringify(body.device.jwk), ts, ts),
     sessionStmt,
-    auditStmt(c.env, c.req.raw, { userId: t.uid, event: "account.created", deviceId, detail: { role: t.role } }),
+    await auditStmt(c.env, c.req.raw, { userId: t.uid, event: "account.created", deviceId, detail: { role: t.role } }),
   ];
   if (t.inviteHash) stmts.push(db.prepare("UPDATE invites SET used_by = ? WHERE code_hash = ?").bind(t.uid, t.inviteHash));
 
@@ -248,7 +248,7 @@ auth.post("/login/finish", async (c) => {
   const t = await openTicket<LoginTicket>(c.env, "login", body.ticket);
   const db = c.env.DB;
   const fail = async () => {
-    if (t.known) await auditStmt(c.env, c.req.raw, { userId: t.uid, event: "login.failure" }).run();
+    if (t.known) await writeAudit(c.env, c.req.raw, { userId: t.uid, event: "login.failure" });
     return new ApiError("unauthorized", "invalid credentials");
   };
   if (!t.known) throw await fail();
@@ -324,7 +324,7 @@ auth.post("/login/2fa", async (c) => {
   const t = await openTicket<TwoFactorTicket>(c.env, "login-2fa", body.ticket);
   await enforce(c.env, `2fa:acct:${t.uid}`, LIMITS.loginAccount);
   if (!(await verifySecondFactor(c.env, t.uid, body.code))) {
-    await auditStmt(c.env, c.req.raw, { userId: t.uid, event: "login.2fa_failure" }).run();
+    await writeAudit(c.env, c.req.raw, { userId: t.uid, event: "login.2fa_failure" });
     throw new ApiError("unauthorized", "invalid code");
   }
   const user = await c.env.DB.prepare(
@@ -361,6 +361,7 @@ async function completeLogin(
   const db = c.env.DB;
   const ts = now();
   const deviceId = existingId ?? crypto.randomUUID();
+  const log = new AuditLog(c.env, c.req.raw);
   const stmts: D1PreparedStatement[] = [];
   if (existingId) {
     stmts.push(db.prepare("UPDATE devices SET last_seen_at = ?, name = ? WHERE id = ?").bind(ts, device.name, deviceId));
@@ -369,11 +370,11 @@ async function completeLogin(
       db
         .prepare("INSERT INTO devices (id, user_id, name, jkt, jwk, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
         .bind(deviceId, user.id, device.name, device.jkt, JSON.stringify(device.jwk), ts, ts),
-      auditStmt(c.env, c.req.raw, { userId: user.id, event: "device.new", deviceId, detail: { name: device.name } }),
+      await log.stmt({ userId: user.id, event: "device.new", deviceId, detail: { name: device.name } }),
     );
   }
   const { stmt, issued } = await newSession(c.env, { userId: user.id, deviceId, role: user.role, jwk: device.jwk });
-  stmts.push(stmt, auditStmt(c.env, c.req.raw, { userId: user.id, event: "login.success", deviceId }));
+  stmts.push(stmt, await log.stmt({ userId: user.id, event: "login.success", deviceId }));
   await db.batch(stmts);
   await resetLimit(c.env, `login:acct:${user.email}`);
   if (!existingId) {
@@ -436,7 +437,7 @@ auth.post("/refresh", async (c) => {
       .bind(ts, hash)
       .first<{ id: string; user_id: string; device_id: string }>();
     if (stolen) {
-      await auditStmt(c.env, c.req.raw, { userId: stolen.user_id, event: "session.refresh_reuse", deviceId: stolen.device_id }).run();
+      await writeAudit(c.env, c.req.raw, { userId: stolen.user_id, event: "session.refresh_reuse", deviceId: stolen.device_id });
     }
     throw new ApiError("unauthorized", "invalid refresh token");
   }
@@ -469,7 +470,7 @@ auth.post("/logout", requireAuth, async (c) => {
   const a = c.get("auth");
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), a.sessionId),
-    auditStmt(c.env, c.req.raw, { userId: a.userId, event: "session.logout", deviceId: a.deviceId }),
+    await auditStmt(c.env, c.req.raw, { userId: a.userId, event: "session.logout", deviceId: a.deviceId }),
   ]);
   return c.body(null, 204);
 });

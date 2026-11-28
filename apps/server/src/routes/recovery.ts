@@ -47,7 +47,7 @@ recoverySettings.put("/", async (c) => {
       now(),
       userId,
     ),
-    auditStmt(c.env, c.req.raw, { userId, event: "recovery.set", deviceId }),
+    await auditStmt(c.env, c.req.raw, { userId, event: "recovery.set", deviceId }),
   ]);
   return c.body(null, 204);
 });
@@ -119,7 +119,7 @@ recovery.post("/finish", async (c) => {
       .prepare("INSERT OR IGNORE INTO devices (id, user_id, name, jkt, jwk, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
       .bind(deviceId, user.id, body.device.name, jkt, JSON.stringify(body.device.jwk), ts, ts),
     stmt,
-    auditStmt(c.env, c.req.raw, { userId: user.id, event: "recovery.used", deviceId }),
+    await auditStmt(c.env, c.req.raw, { userId: user.id, event: "recovery.used", deviceId }),
   ]);
   c.executionCtx.waitUntil(
     sendAlert(

@@ -27,18 +27,26 @@ account.delete("/devices/:id", async (c) => {
   const [r] = await db.batch([
     db.prepare("UPDATE devices SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL").bind(ts, id, userId),
     db.prepare("UPDATE sessions SET revoked_at = ? WHERE device_id = ? AND user_id = ? AND revoked_at IS NULL").bind(ts, id, userId),
-    auditStmt(c.env, c.req.raw, { userId, event: "device.revoked", deviceId: id }),
+    await auditStmt(c.env, c.req.raw, { userId, event: "device.revoked", deviceId: id }),
   ]);
   if (r!.meta.changes !== 1) throw new ApiError("not_found", "device not found");
   return c.body(null, 204);
 });
 
+const AuditPage = v.object({
+  before: v.optional(v.pipe(v.string(), v.toNumber(), v.integer(), v.minValue(1))),
+  limit: v.optional(v.pipe(v.string(), v.toNumber(), v.integer(), v.minValue(1), v.maxValue(500))),
+});
+
+/** The caller's activity log, newest first, with the hash-chain fields needed to verify it. */
 account.get("/audit", async (c) => {
   const { userId } = c.get("auth");
+  const q = v.parse(AuditPage, c.req.query());
   const { results } = await c.env.DB.prepare(
-    `SELECT at, event, device_id AS deviceId, ip, country, ua FROM audit_log WHERE user_id = ? ORDER BY at DESC LIMIT 200`,
+    `SELECT id, at, event, device_id AS deviceId, ip, country, ua, detail, prev_hash AS prevHash, hash
+     FROM audit_log WHERE user_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
   )
-    .bind(userId)
+    .bind(userId, q.before ?? Number.MAX_SAFE_INTEGER, q.limit ?? 200)
     .all();
   return c.json({ events: results });
 });

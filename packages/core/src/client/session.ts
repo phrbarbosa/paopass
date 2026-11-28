@@ -49,6 +49,7 @@ import {
   unwrapAkWithRecovery,
   wrapAkForRecovery,
 } from "../crypto/recovery.ts";
+import { type ChainCheck, type ChainedAuditRow, verifyAuditChain } from "../crypto/audit-chain.ts";
 import type { ImportResult } from "../import/types.ts";
 import type { ExportFile } from "../import/paopass.ts";
 import { TRASHED_TAG } from "../import/protonpass.ts";
@@ -169,6 +170,8 @@ interface DeviceState {
   vaultPins?: Record<string, { ownerId: string; kind: "personal" | "shared" }>;
   /** Highest vault key version accepted per vault: a server can't roll a vault back to a retired key. */
   keySeen?: Record<string, number>;
+  /** Newest activity-log row verified on this device: a later rewrite or truncation is detected. */
+  auditPin?: { id: number; hash: string };
 }
 
 const STATE_KEY = "paopass:state";
@@ -214,6 +217,8 @@ export interface AliasInfo {
   lastForwardedAt: number | null;
 }
 
+export type ActivityEvent = Omit<ChainedAuditRow, "userId">;
+
 export interface IntegrityWarning {
   vaultId: string;
   itemId?: string;
@@ -235,6 +240,11 @@ async function persistLocalUnlock(kdf: LocalKdf, pw: string, ak: Uint8Array, use
   const salt = randomBytes(16);
   const luk = await importKey(await kdf(pw, salt));
   return { salt: b64u(salt), wrappedAk: b64u(await encrypt(luk, ak, aad("local-account-key", userId))) };
+}
+
+/** Trust-on-first-use state that survives re-logins of the same user (a server can force a re-login). */
+function trustState(st: DeviceState): Pick<DeviceState, "pins" | "vaultPins" | "manifestSeen" | "keySeen" | "auditPin"> {
+  return { pins: st.pins, vaultPins: st.vaultPins, manifestSeen: st.manifestSeen, keySeen: st.keySeen, auditPin: st.auditPin };
 }
 
 function tokensFrom(s: { accessToken: string; refreshToken: string; expiresIn: number }): Tokens {
@@ -404,9 +414,7 @@ export async function login(
     local: await persistLocalUnlock(p.localKdf ?? defaultLocalKdf, pw, ak, res.userId),
     vaultIds: sameUser ? existing.vaultIds : [],
     // Trust-on-first-use state survives re-logins of the same user (a server can force a re-login).
-    ...(sameUser
-      ? { pins: existing.pins, vaultPins: existing.vaultPins, manifestSeen: existing.manifestSeen, keySeen: existing.keySeen }
-      : {}),
+    ...(sameUser ? trustState(existing) : {}),
   };
   ak.fill(0);
   if (existing && !sameUser) await wipeDevice(p.kv, existing);
@@ -463,10 +471,7 @@ export async function recoverAccount(
   });
   const account = await unlockAccount(kek, res.userId, res.account);
   const existing = await p.kv.get<DeviceState>(STATE_KEY);
-  const keep =
-    existing?.userId === res.userId
-      ? { pins: existing.pins, vaultPins: existing.vaultPins, manifestSeen: existing.manifestSeen, keySeen: existing.keySeen }
-      : {};
+  const keep = existing?.userId === res.userId ? trustState(existing) : {};
   if (existing) await wipeDevice(p.kv, existing);
   const state: DeviceState = {
     ...keep,
@@ -1372,6 +1377,44 @@ export class Session {
     });
     if (!fin) throw new ApiError(401, "invalid_credentials", "wrong master password");
     await this.api.request("POST", "/account/reauth/finish", { ticket: start.ticket, finishLoginRequest: fin.finishLoginRequest });
+  }
+
+  // ----- activity log -----
+
+  /** The account's activity log, newest first. */
+  async activity(o: { before?: number; limit?: number } = {}): Promise<ActivityEvent[]> {
+    const q = new URLSearchParams();
+    if (o.before !== undefined) q.set("before", String(o.before));
+    if (o.limit !== undefined) q.set("limit", String(o.limit));
+    const qs = q.size ? `?${q.toString()}` : "";
+    return (await this.api.request<{ events: ActivityEvent[] }>("GET", `/account/audit${qs}`)).events;
+  }
+
+  /**
+   * Checks the hash chain of the newest 500 activity rows and that the newest row verified
+   * earlier on this device is still there, unchanged. Then pins the current head.
+   */
+  async verifyActivityChain(): Promise<ChainCheck> {
+    const events = await this.activity({ limit: 500 });
+    const rows = events.map((e) => ({ ...e, userId: this.userId })).sort((a, b) => a.id - b.id);
+    const res = verifyAuditChain(rows);
+    if (!res.ok) return res;
+    const pin = this.st.auditPin;
+    const oldest = rows[0];
+    const newest = rows[rows.length - 1];
+    if (pin) {
+      const covered = !!oldest && oldest.id <= pin.id;
+      const pinned = rows.find((r) => r.id === pin.id);
+      if (!newest || newest.id < pin.id || (covered && pinned?.hash !== pin.hash)) {
+        return { ok: false, checked: res.checked, brokenAt: pin.id };
+      }
+    }
+    const head = [...rows].reverse().find((r) => r.hash !== null);
+    if (head?.hash && (head.id !== pin?.id || head.hash !== pin.hash)) {
+      this.st.auditPin = { id: head.id, hash: head.hash };
+      await this.p.kv.set(STATE_KEY, this.st);
+    }
+    return res;
   }
 
   // ----- recovery kit -----

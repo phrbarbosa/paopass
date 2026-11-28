@@ -109,7 +109,7 @@ twofa.post("/totp/confirm", async (c) => {
         JSON.stringify(hashes),
         now(),
       ),
-      auditStmt(c.env, c.req.raw, { userId, event: "2fa.enabled", deviceId }),
+      await auditStmt(c.env, c.req.raw, { userId, event: "2fa.enabled", deviceId }),
     ]);
   } catch {
     throw new ApiError("conflict", "two-factor is already enabled");
@@ -126,7 +126,7 @@ twofa.post("/disable", async (c) => {
   if (!(await verifySecondFactor(c.env, userId, body.code))) throw new ApiError("unauthorized", "invalid code");
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM twofa WHERE user_id = ?").bind(userId),
-    auditStmt(c.env, c.req.raw, { userId, event: "2fa.disabled", deviceId }),
+    await auditStmt(c.env, c.req.raw, { userId, event: "2fa.disabled", deviceId }),
   ]);
   return c.body(null, 204);
 });
