@@ -9,6 +9,7 @@ import Health from "./Health.svelte";
 import Settings from "./Settings.svelte";
 import Aliases from "./Aliases.svelte";
 import Share from "./Share.svelte";
+import Send from "./Send.svelte";
 import { app, lockNow, toast } from "../lib/app.svelte.ts";
 import { t } from "../lib/i18n.ts";
 import { TYPE_ICON, blank, subtitle } from "../lib/types.ts";
@@ -26,8 +27,9 @@ function $$render() {
   
   
   
+  
 
-  type View = "items" | "generator" | "import" | "health" | "aliases" | "settings" | "share";
+  type View = "items" | "generator" | "import" | "health" | "aliases" | "settings" | "share" | "send";
   type Filter = { kind: "all" } | { kind: "favorites" } | { kind: "trash" } | { kind: "vault"; id: string };
 
   let view = $state<View>("items");
@@ -154,6 +156,7 @@ async () => {
        { svelteHTML.createElement("div", { "class":`label`,});t("Tools"); }
        { svelteHTML.createElement("button", {   "onclick":() => go("generator"),});view === "generator";t("Generator"); }
        { svelteHTML.createElement("button", {   "onclick":() => go("aliases"),});view === "aliases";t("E-mail aliases"); }
+       { svelteHTML.createElement("button", {   "onclick":() => go("send"),});view === "send";  }
        { svelteHTML.createElement("button", {   "onclick":() => go("health"),});view === "health";t("Password health"); }
        { svelteHTML.createElement("button", {   "onclick":() => go("import"),});view === "import";t("Import"); }
        { svelteHTML.createElement("button", {   "onclick":() => go("items", { kind: "trash" }),});view === "items" && filter.kind === "trash";t("Trash"); }
@@ -204,6 +207,8 @@ async () => {
          { svelteHTML.createElement("div", { "class":`card`,}); { const $$_rotareneG3C = __sveltets_2_ensureComponent(Generator); new $$_rotareneG3C({ target: __sveltets_2_any(), props: {}});} }
       } else if (view === "import"){
          { const $$_tropmI2C = __sveltets_2_ensureComponent(Import); new $$_tropmI2C({ target: __sveltets_2_any(), props: {  "ondone":() => go("items", { kind: "all" }),}});}
+      } else if (view === "send"){
+         { const $$_dneS2C = __sveltets_2_ensureComponent(Send); new $$_dneS2C({ target: __sveltets_2_any(), props: {}});}
       } else if (view === "share"){
          { const $$_erahS2C = __sveltets_2_ensureComponent(Share); new $$_erahS2C({ target: __sveltets_2_any(), props: {  "vaultId":shareVaultId,}});}
       } else if (view === "aliases"){

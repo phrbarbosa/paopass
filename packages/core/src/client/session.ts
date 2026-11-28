@@ -26,6 +26,7 @@ import {
 import { type Manifest, type ManifestMember, type ManifestRole, type SignedManifest, nextManifest, signManifest, verifyManifest } from "../crypto/manifest.ts";
 import { KEY_STRETCHING, opaquePassword } from "../crypto/opaque-input.ts";
 import { formatSecretKey, generateSecretKey, parseSecretKey } from "../crypto/secret-key.ts";
+import { sealSend } from "../crypto/send.ts";
 import { formatRecoveryKey, generateRecoveryKey, parseRecoveryKey, recoveryAuth, recoveryVerifier, unwrapAkWithRecovery, wrapAkForRecovery } from "../crypto/recovery.ts";
 import type { ImportResult } from "../import/types.ts";
 import type { ExportFile } from "../import/paopass.ts";
@@ -1108,6 +1109,30 @@ export class Session {
           .map((i) => (i.trashed ? { ...i.payload, trashed: true } : i.payload)),
       })),
     };
+  }
+
+  // ----- send -----
+
+  /** Create a Send and return its shareable link (the key lives only in the #fragment). */
+  async createSend(o: { text: string; title?: string; password?: string; maxViews: number; expiresInHours: number; origin: string }): Promise<string> {
+    const s = await sealSend({ text: o.text, title: o.title }, o.password || undefined);
+    await this.api.request("POST", "/sends", {
+      id: s.id,
+      ciphertext: s.ciphertext,
+      authHash: s.authHash,
+      ...(s.passwordSalt ? { passwordSalt: s.passwordSalt } : {}),
+      maxViews: o.maxViews,
+      expiresInHours: o.expiresInHours,
+    });
+    return `${o.origin.replace(/\/$/, "")}/send#${s.id}.${s.key}`;
+  }
+
+  listSends(): Promise<{ sends: { id: string; maxViews: number; views: number; expiresAt: number; createdAt: number; hasPassword: number }[] }> {
+    return this.api.request("GET", "/sends");
+  }
+
+  deleteSend(id: string): Promise<void> {
+    return this.api.request("DELETE", `/sends/${encodeURIComponent(id)}`);
   }
 
   // ----- recovery kit -----

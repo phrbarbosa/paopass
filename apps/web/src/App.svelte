@@ -5,11 +5,15 @@
   import Unlock from "./screens/Unlock.svelte";
   import EmergencyKit from "./screens/EmergencyKit.svelte";
   import Vault from "./screens/Vault.svelte";
+  import SendView from "./screens/SendView.svelte";
 
-  boot();
+  const isSend = location.pathname === "/send";
+  if (!isSend) boot();
 </script>
 
-{#if app.phase === "loading"}
+{#if isSend}
+  <SendView />
+{:else if app.phase === "loading"}
   <div class="center-screen muted">{t("Working…")}</div>
 {:else if app.phase === "welcome"}
   <Welcome />

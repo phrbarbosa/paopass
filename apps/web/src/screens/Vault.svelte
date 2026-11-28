@@ -8,11 +8,12 @@
   import Settings from "./Settings.svelte";
   import Aliases from "./Aliases.svelte";
   import Share from "./Share.svelte";
+  import Send from "./Send.svelte";
   import { app, lockNow, toast } from "../lib/app.svelte.ts";
   import { t } from "../lib/i18n.ts";
   import { TYPE_ICON, blank, subtitle } from "../lib/types.ts";
 
-  type View = "items" | "generator" | "import" | "health" | "aliases" | "settings" | "share";
+  type View = "items" | "generator" | "import" | "health" | "aliases" | "settings" | "share" | "send";
   type Filter = { kind: "all" } | { kind: "favorites" } | { kind: "trash" } | { kind: "vault"; id: string };
 
   let view = $state<View>("items");
@@ -138,6 +139,7 @@
       <div class="label">{t("Tools")}</div>
       <button class:active={view === "generator"} onclick={() => go("generator")}>{t("Generator")}</button>
       <button class:active={view === "aliases"} onclick={() => go("aliases")}>{t("E-mail aliases")}</button>
+      <button class:active={view === "send"} onclick={() => go("send")}>Send</button>
       <button class:active={view === "health"} onclick={() => go("health")}>{t("Password health")}</button>
       <button class:active={view === "import"} onclick={() => go("import")}>{t("Import")}</button>
       <button class:active={view === "items" && filter.kind === "trash"} onclick={() => go("items", { kind: "trash" })}>{t("Trash")}</button>
@@ -200,6 +202,8 @@
         <div class="card"><Generator /></div>
       {:else if view === "import"}
         <Import ondone={() => go("items", { kind: "all" })} />
+      {:else if view === "send"}
+        <Send />
       {:else if view === "share"}
         <Share vaultId={shareVaultId} />
       {:else if view === "aliases"}

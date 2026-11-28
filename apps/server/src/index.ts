@@ -12,6 +12,7 @@ import { realtime } from "./routes/realtime.ts";
 import { twofa } from "./routes/twofa.ts";
 import { members } from "./routes/members.ts";
 import { recovery, recoverySettings } from "./routes/recovery.ts";
+import { publicSends, sends } from "./routes/sends.ts";
 import { vaults } from "./routes/vaults.ts";
 import { runMaintenance } from "./maintenance.ts";
 
@@ -42,6 +43,8 @@ api.use("/account/*", requireAuth);
 api.use("/admin/*", requireAuth);
 api.use("/aliases/*", requireAuth);
 api.use("/aliases", requireAuth);
+api.use("/sends/*", requireAuth);
+api.use("/sends", requireAuth);
 api.route("/sync", sync);
 api.route("/vaults", members);
 api.route("/vaults", vaults);
@@ -51,6 +54,8 @@ api.route("/account", account);
 api.route("/admin", admin);
 api.route("/aliases", aliases);
 api.route("/realtime", realtime);
+api.route("/sends", sends);
+api.route("/public/sends", publicSends);
 app.route("/api/v1", api);
 
 export default {

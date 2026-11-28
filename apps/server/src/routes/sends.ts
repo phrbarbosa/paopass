@@ -1,0 +1,87 @@
+import { Hono } from "hono";
+import * as v from "valibot";
+import { equalBytes } from "@paopass/core";
+import type { HonoEnv } from "../env.ts";
+import { ApiError } from "../lib/errors.ts";
+import { enforce } from "../lib/ratelimit.ts";
+import { b64u, json } from "../lib/schema.ts";
+import { clientIp, fromB64u, now, sha256b64u, utf8 } from "../lib/util.ts";
+
+const Create = v.strictObject({
+  /** 16 random bytes chosen by the client (bound into the AEAD associated data). */
+  id: v.pipe(b64u(22), v.length(22)),
+  ciphertext: b64u(70_000),
+  authHash: b64u(43),
+  passwordSalt: v.optional(b64u(24)),
+  maxViews: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100)),
+  expiresInHours: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(24 * 30)),
+});
+const Open = v.strictObject({ auth: b64u(43) });
+
+/** Authenticated management. */
+export const sends = new Hono<HonoEnv>();
+
+sends.post("/", async (c) => {
+  const { userId } = c.get("auth");
+  const body = await json(c.req.raw, Create);
+  const n = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM sends WHERE user_id = ? AND expires_at > ?").bind(userId, now()).first<number>("n");
+  if ((n ?? 0) >= 200) throw new ApiError("forbidden", "too many active sends");
+  const id = body.id;
+  const ts = now();
+  const ins = await c.env.DB.prepare(
+    "INSERT INTO sends (id, user_id, ciphertext, auth_hash, password_salt, max_views, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  )
+    .bind(id, userId, body.ciphertext, body.authHash, body.passwordSalt ?? null, body.maxViews, ts + body.expiresInHours * 3600_000, ts)
+    .run()
+    .catch(() => null);
+  if (!ins) throw new ApiError("conflict", "id already used");
+  return c.json({ id, expiresAt: ts + body.expiresInHours * 3600_000 }, 201);
+});
+
+sends.get("/", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, max_views AS maxViews, views, expires_at AS expiresAt, created_at AS createdAt, password_salt IS NOT NULL AS hasPassword
+     FROM sends WHERE user_id = ? AND expires_at > ? AND views < max_views ORDER BY created_at DESC`,
+  )
+    .bind(c.get("auth").userId, now())
+    .all();
+  return c.json({ sends: results });
+});
+
+sends.delete("/:id", async (c) => {
+  const r = await c.env.DB.prepare("DELETE FROM sends WHERE id = ? AND user_id = ?").bind(c.req.param("id"), c.get("auth").userId).run();
+  if (r.meta.changes !== 1) throw new ApiError("not_found", "send not found");
+  return c.body(null, 204);
+});
+
+/** Public, unauthenticated. POST (not GET) so link previews and crawlers don't consume views. */
+export const publicSends = new Hono<HonoEnv>();
+
+/** Step 1: is there such a send, and does it need a password (salt)? Doesn't count a view. */
+publicSends.post("/:id/info", async (c) => {
+  await enforce(c.env, `send:ip:${clientIp(c.req.raw)}`, { limit: 60, windowMs: 10 * 60_000 });
+  const s = await c.env.DB.prepare("SELECT password_salt FROM sends WHERE id = ? AND views < max_views AND expires_at > ?")
+    .bind(c.req.param("id"), now())
+    .first<{ password_salt: string | null }>();
+  if (!s) throw new ApiError("not_found", "this link has expired or was already used");
+  return c.json({ passwordSalt: s.password_salt });
+});
+
+/** Step 2: prove you hold the key (and password); only then is a view counted. */
+publicSends.post("/:id/open", async (c) => {
+  await enforce(c.env, `send:ip:${clientIp(c.req.raw)}`, { limit: 60, windowMs: 10 * 60_000 });
+  const body = await json(c.req.raw, Open);
+  const id = c.req.param("id");
+  const s = await c.env.DB.prepare("SELECT auth_hash FROM sends WHERE id = ? AND views < max_views AND expires_at > ?")
+    .bind(id, now())
+    .first<{ auth_hash: string }>();
+  if (!s) throw new ApiError("not_found", "this link has expired or was already used");
+  if (!equalBytes(utf8(await sha256b64u(fromB64u(body.auth))), utf8(s.auth_hash))) throw new ApiError("unauthorized", "wrong password");
+  const r = await c.env.DB.prepare(
+    "UPDATE sends SET views = views + 1 WHERE id = ? AND views < max_views AND expires_at > ? RETURNING ciphertext, max_views - views AS remaining",
+  )
+    .bind(id, now())
+    .first<{ ciphertext: string; remaining: number }>();
+  if (!r) throw new ApiError("not_found", "this link has expired or was already used");
+  return c.json({ ciphertext: r.ciphertext, remainingViews: r.remaining });
+});

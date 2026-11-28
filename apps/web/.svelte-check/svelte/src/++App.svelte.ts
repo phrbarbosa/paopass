@@ -6,6 +6,7 @@ import Welcome from "./screens/Welcome.svelte";
 import Unlock from "./screens/Unlock.svelte";
 import EmergencyKit from "./screens/EmergencyKit.svelte";
 import Vault from "./screens/Vault.svelte";
+import SendView from "./screens/SendView.svelte";
 function $$render() {
 
   
@@ -14,12 +15,16 @@ function $$render() {
   
   
   
+  
 
-  boot();
+  const isSend = location.pathname === "/send";
+  if (!isSend) boot();
 ;
 async () => {
 
-if(app.phase === "loading"){
+if(isSend){
+   { const $$_weiVdneS0C = __sveltets_2_ensureComponent(SendView); new $$_weiVdneS0C({ target: __sveltets_2_any(), props: {}});}
+} else if (app.phase === "loading"){
    { svelteHTML.createElement("div", { "class":`center-screen muted`,});t("Working…"); }
 } else if (app.phase === "welcome"){
    { const $$_emocleW0C = __sveltets_2_ensureComponent(Welcome); new $$_emocleW0C({ target: __sveltets_2_any(), props: {}});}

@@ -18,3 +18,4 @@ export * from "./items/health.ts";
 export * from "./items/match.ts";
 export { EFF_LARGE } from "./items/wordlist-en.ts";
 export * from "./crypto/recovery.ts";
+export * from "./crypto/send.ts";

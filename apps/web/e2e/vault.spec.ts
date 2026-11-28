@@ -205,6 +205,24 @@ test("create account, import Proton Pass, use items, lock/unlock, second device 
   await waitVault(p3);
   await ctx3.close();
 
+  // ---- Send: one-view link opened by someone without an account
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByLabel("Text", { exact: true }).fill("guest wifi: pao-de-queijo");
+  await page.getByRole("button", { name: "Create link" }).click();
+  const sendLink = (await page.locator(".val.mono").filter({ hasText: "/send#" }).innerText()).trim();
+  const guestCtx = await browser.newContext();
+  const guest = await guestCtx.newPage();
+  await guest.addInitScript(() => localStorage.setItem("paopass:lang", "en"));
+  await guest.goto(sendLink.replace(/^https?:\/\/[^/]+/, ""));
+  await guest.getByRole("button", { name: "Reveal" }).click();
+  await expect(guest.getByText("guest wifi: pao-de-queijo").first()).toBeVisible();
+  await expect(guest.getByText("This was the last view.")).toBeVisible();
+  const again = await guestCtx.newPage();
+  await again.goto(sendLink.replace(/^https?:\/\/[^/]+/, ""));
+  await expect(again.getByText(/expired or was already used/)).toBeVisible();
+  await guestCtx.close();
+  await page.getByRole("button", { name: "Settings" }).click();
+
   // ---- Recovery Kit: create it, then reset a "forgotten" master password from a new browser
   await page.getByPlaceholder("Master password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create recovery key" }).click();

@@ -31,6 +31,8 @@
     "../src/screens/EmergencyKit.svelte",
     "../src/screens/Health.svelte",
     "../src/screens/Import.svelte",
+    "../src/screens/Send.svelte",
+    "../src/screens/SendView.svelte",
     "../src/screens/Settings.svelte",
     "../src/screens/Share.svelte",
     "../src/screens/Unlock.svelte",

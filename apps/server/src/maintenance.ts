@@ -20,5 +20,6 @@ export async function runMaintenance(env: AppEnv): Promise<void> {
     db.prepare("DELETE FROM sessions WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)").bind(t, t - 7 * DAY),
     db.prepare("DELETE FROM invites WHERE used_at IS NULL AND expires_at < ?").bind(t - 7 * DAY),
     db.prepare("DELETE FROM audit_log WHERE at < ?").bind(t - 365 * DAY),
+    db.prepare("DELETE FROM sends WHERE expires_at < ? OR views >= max_views").bind(t),
   ]);
 }

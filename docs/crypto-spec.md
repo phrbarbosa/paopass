@@ -228,7 +228,23 @@ those passwords.
 Encrypted export: `PPX1` magic ‖ salt[16] ‖ Argon2id(m=64 MiB, t=3, p=4) params ‖ `enc(K, json(export), aad("export"))`.
 Plaintext export is JSON and the UI warns about it.
 
-## 7. Known limitations (documented on purpose)
+## 7. Send links
+
+`https://host/send#<id>.<key>` — `id` is 16 random bytes and `key` 32 random bytes, both chosen
+by the client; the fragment never reaches the server.
+
+```
+M      = key                                                   (no password)
+M      = HKDF(key ‖ Argon2id(password, salt), info="paopass/v1/send-password")   (with password)
+body   = enc(HKDF(M, info="paopass/v1/send-enc"), json{text, title}, aad("send", id))
+auth   = HKDF(M, info="paopass/v1/send-auth");  server stores SHA-256(auth)
+```
+
+Opening is a POST that must present `auth`; only then is a view counted, so someone who only
+knows the id (or a link-preview bot doing GETs) can neither read nor burn the link, and a wrong
+password costs nothing. Views and expiry are enforced by the server.
+
+## 8. Known limitations (documented on purpose)
 
 - JavaScript cannot guarantee secret erasure from memory; keys live as long as the unlocked
   session. Auto-lock clears references and, where possible, uses non-extractable `CryptoKey`s.
