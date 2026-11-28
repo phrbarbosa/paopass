@@ -1,11 +1,12 @@
 /**
- * Background service worker: the only context that holds keys. The popup and content
- * scripts talk to it through messages; content scripts never receive secrets except a
- * fill payload for a frame whose origin matches the item, triggered by a user action.
+ * Background service worker: the only context that holds keys. The popup, the inline menu
+ * iframe and content scripts talk to it through messages (lib/messages.ts); content scripts
+ * never receive secrets except a fill payload for a frame whose origin matches the item, sent
+ * after a user action and only when lib/policy.ts allows it.
  *
  * MV3 may suspend this worker at any time. While unlocked, the raw Account Key is kept in
- * chrome.storage.session (memory-only, cleared when the browser closes, not readable by
- * content scripts) so the session can be resumed after a suspension.
+ * chrome.storage.session (memory-only, cleared when the browser closes, and restricted to
+ * TRUSTED_CONTEXTS so content scripts cannot read it) so the session can be resumed.
  */
 import {
   ApiError,
@@ -15,23 +16,185 @@ import {
   login,
   loginMatches,
   parseTotp,
+  randomBytes,
   registrableDomain,
   totp,
+  type CardItem,
+  type DecryptedItem,
+  type IdentityItem,
   type ItemPayload,
   type LoginItem,
   type Session,
 } from "@paopass/core";
-import type { ContentCommand, ContentRequest, ItemSummary, PendingSave, PopupRequest, Reply, Status } from "../lib/messages.ts";
+import { cardExpiry, type MenuKind } from "../lib/fields.ts";
+import { CLIP_CLEAR_MS, copySecret, onClipAlarm } from "../lib/clipboard-bg.ts";
+import {
+  isContentRequest,
+  isInlineRequest,
+  isPopupRequest,
+  type ConfirmInfo,
+  type ContentCommand,
+  type ContentRequest,
+  type FillResult,
+  type FillValues,
+  type InlineFillResult,
+  type InlineItem,
+  type InlineKind,
+  type InlineRequest,
+  type InlineState,
+  type ItemSummary,
+  type LoginDraft,
+  type LoginResult,
+  type PendingSave,
+  type PopupRequest,
+  type Reply,
+  type Status,
+} from "../lib/messages.ts";
+import { sanitizeInstanceName } from "../lib/instance.ts";
 import { makePlatform, normalizeServer } from "../lib/platform.ts";
+import { allowedWith, fillDecision, fillDecisionNoSite, type FillDecision } from "../lib/policy.ts";
+import { DEFAULT_SETTINGS, loadSettings, parseSettings, type Settings } from "../lib/settings.ts";
 
-const AUTOLOCK_MIN = 15;
+/** Errors shown to the user travel as i18n keys (lib/i18n.ts). */
+const fail = (key: string): never => {
+  throw new Error(key);
+};
+
+class NeedsTwoFactor extends Error {
+  constructor(readonly invalid: boolean) {
+    super("two-factor code required");
+  }
+}
+
+interface InlineSession {
+  tabId: number;
+  /** Frame whose content script opened the menu (the frame that will be filled). */
+  frameId: number;
+  origin: string;
+  kind: InlineKind;
+  email: boolean;
+  /** Frame id of our inline.html iframe, bound on its first `inline.hello`. */
+  iframeId?: number;
+  createdAt: number;
+}
+
+interface StoredPending extends PendingSave {
+  at: number;
+}
+
+interface FrameInfo {
+  frameId: number;
+  parentFrameId: number;
+  url: string;
+}
+
+type SenderKind = "popup" | "inline" | "offscreen" | "content" | "unknown";
+
+const INLINE_TTL = 10 * 60_000;
+const PROMPT_TTL = 3 * 60_000;
+
+/**
+ * Who sent a message, from browser-provided fields only. Extension pages have our own scheme;
+ * which page it is comes from the path (popup.html is not web-accessible, so a web page cannot
+ * frame it; inline.html is, but it gets only the token-bound inline API).
+ */
+function classify(sender: chrome.runtime.MessageSender): SenderKind {
+  if (sender.id !== chrome.runtime.id || !sender.url) return "unknown";
+  let url: URL;
+  try {
+    url = new URL(sender.url);
+  } catch {
+    return "unknown";
+  }
+  if (url.protocol === "chrome-extension:" || url.protocol === "moz-extension:") {
+    if (url.pathname === "/popup.html") return "popup";
+    if (url.pathname === "/inline.html") return sender.tab?.id !== undefined && sender.frameId !== undefined ? "inline" : "unknown";
+    if (url.pathname === "/offscreen.html") return "offscreen";
+    return "unknown";
+  }
+  if (sender.tab?.id !== undefined && sender.frameId !== undefined && (url.protocol === "https:" || url.protocol === "http:"))
+    return "content";
+  return "unknown";
+}
+
+function compact(v: Record<string, string | undefined>): FillValues {
+  return Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === "string" && e[1] !== "")) as FillValues;
+}
+
+function hostOf(u: string): string {
+  try {
+    return new URL(u).hostname;
+  } catch {
+    return "";
+  }
+}
 
 export default defineBackground({
   type: "module",
   main() {
+    // Explicit, even though it is Chrome's default: content scripts must never see the AK.
+    void chrome.storage.session.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" }).catch(() => {});
+
     let session: Session | null = null;
     let resuming: Promise<void> | null = null;
-    const pending = new Map<number, PendingSave>();
+    let settings: Settings = DEFAULT_SETTINGS;
+    const settingsReady = loadSettings().then((s) => applySettings(s));
+
+    // ------------------------------------------------------------ storage.session-backed maps
+
+    // Loaded once per worker lifetime and mutated in memory (synchronously after the load), then
+    // written through, so concurrent handlers never lose each other's updates.
+    const maps = new Map<string, Promise<Record<string, unknown>>>();
+    function getMap<T>(key: "pending" | "inline"): Promise<Record<string, T>> {
+      let m = maps.get(key);
+      if (!m) {
+        m = chrome.storage.session.get(key).then((r) => (r[key] as Record<string, unknown> | undefined) ?? {});
+        maps.set(key, m);
+      }
+      return m as Promise<Record<string, T>>;
+    }
+    async function setMap(key: "pending" | "inline", v: Record<string, unknown>) {
+      await chrome.storage.session.set({ [key]: v });
+    }
+
+    async function getPending(tabId: number): Promise<StoredPending | undefined> {
+      return (await getMap<StoredPending>("pending"))[tabId];
+    }
+    async function setPending(tabId: number, p: StoredPending | undefined) {
+      const all = await getMap<StoredPending>("pending");
+      if (p) all[tabId] = p;
+      else delete all[tabId];
+      await setMap("pending", all);
+      if (!p) await chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
+    }
+
+    // ------------------------------------------------------------ settings, auto-lock
+
+    function applySettings(s: Settings) {
+      settings = s;
+      // Idle = no input for the auto-lock period (min 15 s per the API); "never" keeps 1 h for system-lock events.
+      chrome.idle?.setDetectionInterval(Math.max(15, (s.autoLockMin || 60) * 60));
+      if (session) touch();
+    }
+    chrome.storage.onChanged.addListener((ch, area) => {
+      if (area === "local" && ch.settings) applySettings(parseSettings(ch.settings.newValue));
+    });
+
+    chrome.idle?.onStateChanged.addListener((state) => {
+      if (state === "locked" && settings.lockOnSystemLock) void lock();
+      else if (state === "idle" && settings.autoLockMin !== 0) void lock();
+    });
+
+    function touch() {
+      if (settings.autoLockMin === 0) void chrome.alarms.clear("autolock");
+      else void chrome.alarms.create("autolock", { delayInMinutes: settings.autoLockMin });
+    }
+    chrome.alarms.onAlarm.addListener((a) => {
+      if (a.name === "autolock") void lock();
+      else onClipAlarm(a.name);
+    });
+
+    // ------------------------------------------------------------ session
 
     async function baseUrl(): Promise<string | undefined> {
       return (await chrome.storage.local.get("server")).server as string | undefined;
@@ -60,131 +223,513 @@ export default defineBackground({
       session = s;
       await chrome.storage.session.set({ ak: b64u(akRaw) });
       akRaw.fill(0);
+      await settingsReady;
       touch();
     }
 
     async function lock() {
       session?.lock();
       session = null;
-      await chrome.storage.session.remove("ak");
-      pending.clear();
+      const tabs = Object.keys(await getMap("pending")).map(Number);
+      maps.clear();
+      await chrome.storage.session.remove(["ak", "pending", "inline"]);
+      for (const tabId of tabs) await chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
       await chrome.alarms.clear("autolock");
+      await chrome.action.setBadgeText({ text: "" }).catch(() => {});
     }
 
-    function touch() {
-      void chrome.alarms.create("autolock", { delayInMinutes: AUTOLOCK_MIN });
+    async function instanceName(url: string): Promise<string | undefined> {
+      type Cached = { origin: string; name?: string; checkedAt: number };
+      const { instance } = await chrome.storage.local.get<{ instance?: Cached }>("instance");
+      const fresh = instance?.origin === url && Date.now() - instance.checkedAt < 3_600_000;
+      if (!fresh) {
+        // Optional endpoint: a 404 (older server) or network error just means "no name".
+        void fetch(`${url}/api/v1/instance`, { credentials: "omit", cache: "no-store", redirect: "error" })
+          .then(async (r) => (r.ok ? sanitizeInstanceName(((await r.json()) as { name?: unknown }).name) : undefined))
+          .catch(() => undefined)
+          .then((name) => chrome.storage.local.set({ instance: { origin: url, name, checkedAt: Date.now() } }));
+      }
+      return instance?.origin === url ? instance.name : undefined;
     }
-    chrome.alarms.onAlarm.addListener((a) => {
-      if (a.name === "autolock") void lock();
-    });
 
     async function status(): Promise<Status> {
       const url = await baseUrl();
       if (!url) return { state: "setup" };
+      const name = await instanceName(url);
+      const extra = name ? { instanceName: name } : {};
       await ensureResumed();
       if (session) {
         session.sync().catch(() => {}); // popup opened: refresh in the background
-        return { state: "unlocked", baseUrl: url, email: session.email };
+        return { state: "unlocked", baseUrl: url, email: session.email, ...extra };
       }
       const locked = await LockedDevice.restore(await platform());
-      return locked ? { state: "locked", baseUrl: url, email: locked.email } : { state: "login", baseUrl: url };
+      return locked ? { state: "locked", baseUrl: url, email: locked.email, ...extra } : { state: "login", baseUrl: url, ...extra };
     }
 
     function need(): Session {
-      if (!session) throw new Error("locked");
+      if (!session) fail("err.locked");
       touch();
-      return session;
+      return session!;
     }
 
     function personalVault(s: Session): string {
-      const id = s.personalVaultId;
-      if (!id) throw new Error("Your personal vault failed verification. Open the web vault and check Settings → Activity.");
-      return id;
+      return s.personalVaultId ?? fail("err.personalVault");
+    }
+
+    function live(s: Session): DecryptedItem[] {
+      return s.items().filter((i) => !i.trashed);
+    }
+
+    function subtitle(p: ItemPayload): string {
+      switch (p.type) {
+        case "login":
+          return p.username ?? p.email ?? "";
+        case "card":
+          return p.number ? `•••• ${p.number.slice(-4)}` : (p.cardholder ?? "");
+        case "alias":
+          return p.address;
+        case "identity":
+          return p.fullName ?? ([p.firstName, p.lastName].filter(Boolean).join(" ") || (p.email ?? ""));
+        default:
+          return "";
+      }
     }
 
     function summary(id: string, p: ItemPayload, tabUrl?: string): ItemSummary {
-      const sub =
-        p.type === "login"
-          ? (p.username ?? p.email ?? "")
-          : p.type === "card"
-            ? p.number
-              ? `•••• ${p.number.slice(-4)}`
-              : ""
-            : p.type === "alias"
-              ? p.address
-              : "";
       return {
         id,
         type: p.type,
         title: p.title,
-        subtitle: sub,
+        subtitle: subtitle(p),
         favorite: !!p.favorite,
         matches: !!tabUrl && p.type === "login" && loginMatches(p, tabUrl),
         hasTotp: p.type === "login" && !!p.totp,
       };
     }
 
-    async function fill(id: string, tabId: number) {
+    // ------------------------------------------------------------ filling
+
+    async function frames(tabId: number): Promise<FrameInfo[]> {
+      const all = await chrome.webNavigation.getAllFrames({ tabId }).catch(() => null);
+      if (all?.length) return all.map((f) => ({ frameId: f.frameId, parentFrameId: f.parentFrameId, url: f.url }));
+      const tab = await chrome.tabs.get(tabId);
+      return [{ frameId: 0, parentFrameId: -1, url: tab.url ?? "" }];
+    }
+
+    async function frameUrl(tabId: number, frameId: number): Promise<string | undefined> {
+      return (await chrome.webNavigation.getFrame({ tabId, frameId }).catch(() => null))?.url;
+    }
+
+    async function sendFill(tabId: number, frame: FrameInfo, mode: MenuKind, values: FillValues, token?: string): Promise<boolean> {
+      const cmd: ContentCommand = { t: "fill", expectedOrigin: new URL(frame.url).origin, mode, values, ...(token ? { token } : {}) };
+      const r = (await chrome.tabs.sendMessage(tabId, cmd, { frameId: frame.frameId }).catch(() => null)) as { filled?: boolean } | null;
+      return !!r?.filled;
+    }
+
+    function confirmInfo(d: FillDecision, frame: string, top: string | undefined): ConfirmInfo {
+      return { reason: "confirm" in d ? d.confirm : "crossSite", frameHost: hostOf(frame), topHost: hostOf(top ?? frame) };
+    }
+
+    async function loginValues(p: LoginItem): Promise<FillValues> {
+      const code = p.totp ? (await totp(parseTotp(p.totp))).code : undefined;
+      return compact({ username: p.username ?? p.email, "current-password": p.password, "one-time-code": code });
+    }
+
+    /** Popup / shortcut: fill every frame of the tab that the policy allows (top frame first). */
+    async function fillTab(id: string, tabId: number, confirm: boolean): Promise<FillResult> {
       const s = need();
       const it = s.item(id);
-      if (!it || it.payload.type !== "login") throw new Error("not a login");
+      if (!it || it.payload.type !== "login") return fail("err.notLogin");
       const p = it.payload;
-      const frames = (await chrome.webNavigation?.getAllFrames?.({ tabId }).catch(() => null)) ?? null;
-      const tab = await chrome.tabs.get(tabId);
-      // Fill every frame whose URL matches the item (top frame first). Never a non-matching frame.
-      const targets = (frames ?? [{ frameId: 0, url: tab.url ?? "" }]).filter((f) => f.url && loginMatches(p, f.url));
-      if (!targets.length) throw new Error("This login is not saved for this site");
-      const code = p.totp ? (await totp(parseTotp(p.totp))).code : undefined;
-      for (const f of targets) {
-        const cmd: ContentCommand = {
-          t: "fill",
-          expectedOrigin: new URL(f.url).origin,
-          username: p.username ?? p.email,
-          password: p.password,
-          totp: code,
-        };
-        await chrome.tabs.sendMessage(tabId, cmd, { frameId: f.frameId }).catch(() => {});
+      const all = await frames(tabId);
+      const top = all.find((f) => f.frameId === 0)?.url;
+      const decided = all
+        .map((f) => ({ f, d: fillDecision({ frameUrl: f.url, topUrl: top, isTop: f.frameId === 0, matches: loginMatches(p, f.url) }) }))
+        .sort((a, b) => a.f.frameId - b.f.frameId);
+      const allowed = decided.filter((x) => x.d.allow);
+      const confirmable = decided.filter((x) => "confirm" in x.d);
+      if (!allowed.length && !confirmable.length) return fail("err.notForSite");
+      if (!allowed.length && !confirm) return { confirm: confirmInfo(confirmable[0]!.d, confirmable[0]!.f.url, top) };
+      const targets = allowed.length ? allowed : confirmable.filter((x) => allowedWith(x.d, confirm));
+      const values = await loginValues(p);
+      let filled = false;
+      for (const { f } of targets) filled = (await sendFill(tabId, f, "login", values)) || filled;
+      return filled ? true : fail("err.noForm");
+    }
+
+    function cardValues(c: CardItem): FillValues {
+      const exp = cardExpiry(c.expMonth, c.expYear);
+      return compact({
+        "cc-name": c.cardholder,
+        "cc-number": c.number?.replace(/\s+/g, ""),
+        "cc-exp": exp ? `${exp.mm}/${exp.yy}` : undefined,
+        "cc-exp-month": exp?.mm,
+        "cc-exp-year": exp?.yyyy,
+        "cc-csc": c.cvv,
+        "cc-type": c.brand,
+      });
+    }
+
+    function identityValues(i: IdentityItem): FillValues {
+      const name = i.fullName ?? ([i.firstName, i.middleName, i.lastName].filter(Boolean).join(" ") || undefined);
+      return compact({
+        name,
+        "given-name": i.firstName,
+        "additional-name": i.middleName,
+        "family-name": i.lastName,
+        email: i.email,
+        tel: i.phone,
+        organization: i.company,
+        "street-address": [i.address1, i.address2].filter(Boolean).join("\n") || undefined,
+        "address-line1": i.address1,
+        "address-line2": i.address2,
+        "address-level2": i.city,
+        "address-level1": i.state,
+        "postal-code": i.postalCode,
+        "country-name": i.country,
+        bday: i.birthdate,
+      });
+    }
+
+    // ------------------------------------------------------------ inline sessions
+
+    async function inlineSessions() {
+      const all = await getMap<InlineSession>("inline");
+      const now = Date.now();
+      for (const [k, v] of Object.entries(all)) if (now - v.createdAt > INLINE_TTL) delete all[k];
+      return all;
+    }
+
+    /** The session for a token, checked against the browser-provided sender of the iframe. */
+    async function inlineSession(token: string, sender: chrome.runtime.MessageSender, bind = false): Promise<InlineSession> {
+      const all = await inlineSessions();
+      const s = all[token];
+      if (!s || sender.tab?.id !== s.tabId || sender.frameId === undefined) return fail("err.expired");
+      if (bind) {
+        if (s.iframeId !== undefined && s.iframeId !== sender.frameId) return fail("err.expired");
+        // Our iframe must be a direct child of the frame whose content script asked for it.
+        // (The token itself is the main guarantee: it only ever reaches the extension origin.)
+        const f = await chrome.webNavigation.getFrame({ tabId: s.tabId, frameId: sender.frameId }).catch(() => null);
+        if (f && f.parentFrameId !== s.frameId) return fail("err.expired");
+        s.iframeId = sender.frameId;
+        await setMap("inline", all);
+      } else if (s.iframeId !== sender.frameId) return fail("err.expired");
+      return s;
+    }
+
+    async function dropInline(token: string) {
+      const all = await getMap<InlineSession>("inline");
+      if (!all[token]) return;
+      delete all[token];
+      await setMap("inline", all);
+    }
+
+    async function toContent(s: InlineSession, cmd: ContentCommand) {
+      await chrome.tabs.sendMessage(s.tabId, cmd, { frameId: s.frameId }).catch(() => {});
+    }
+
+    /** The URL of the session's frame now; the session dies if the frame navigated away. */
+    async function sessionFrame(s: InlineSession): Promise<{ frame: FrameInfo; top: string | undefined }> {
+      const url = await frameUrl(s.tabId, s.frameId);
+      if (!url || new URL(url).origin !== s.origin) return fail("err.expired");
+      const top = s.frameId === 0 ? url : await frameUrl(s.tabId, 0);
+      return { frame: { frameId: s.frameId, parentFrameId: -1, url }, top };
+    }
+
+    function inlineItems(sess: Session, kind: InlineKind, url: string): InlineItem[] {
+      const pick = (i: DecryptedItem): InlineItem => ({
+        id: i.id,
+        type: i.payload.type,
+        title: i.payload.title,
+        subtitle: subtitle(i.payload),
+      });
+      const items = live(sess);
+      const byTitle = (a: DecryptedItem, b: DecryptedItem) =>
+        Number(!!b.payload.favorite) - Number(!!a.payload.favorite) || a.payload.title.localeCompare(b.payload.title);
+      switch (kind) {
+        case "login":
+        case "signup":
+          return items
+            .filter((i) => i.payload.type === "login" && loginMatches(i.payload, url))
+            .sort(byTitle)
+            .slice(0, 50)
+            .map(pick);
+        case "otp":
+          return items
+            .filter((i) => i.payload.type === "login" && !!i.payload.totp && loginMatches(i.payload, url))
+            .sort(byTitle)
+            .map(pick);
+        case "card":
+          return items
+            .filter((i) => i.payload.type === "card")
+            .sort(byTitle)
+            .slice(0, 50)
+            .map(pick);
+        case "identity":
+          return items
+            .filter((i) => i.payload.type === "identity")
+            .sort(byTitle)
+            .slice(0, 50)
+            .map(pick);
+        case "save":
+          return [];
       }
     }
+
+    async function openPopup() {
+      const ok = await chrome.action
+        .openPopup?.()
+        .then(() => true)
+        .catch(() => false);
+      if (!ok) await chrome.windows.create({ url: chrome.runtime.getURL("/popup.html"), type: "popup", width: 400, height: 600 });
+    }
+
+    async function handleInline(m: InlineRequest, sender: chrome.runtime.MessageSender): Promise<unknown> {
+      const s = await inlineSession(m.token, sender, m.t === "inline.hello");
+      switch (m.t) {
+        case "inline.hello": {
+          const { frame } = await sessionFrame(s);
+          const host = hostOf(frame.url);
+          await ensureResumed();
+          if (!session) return { kind: s.kind, host, locked: true } satisfies InlineState;
+          const state: InlineState = { kind: s.kind, host, locked: false, items: inlineItems(need(), s.kind, frame.url), email: s.email };
+          if (s.kind === "save") {
+            const p = await getPending(s.tabId);
+            if (p) state.save = { host: hostOf(p.url), username: p.username, update: !!p.existingId };
+          }
+          return state;
+        }
+        case "inline.fill": {
+          const sess = need();
+          const it = sess.item(m.id);
+          if (!it || it.trashed) return fail("err.expired");
+          const { frame, top } = await sessionFrame(s);
+          const p = it.payload;
+          let d: FillDecision;
+          let mode: MenuKind;
+          let values: FillValues;
+          if (p.type === "login") {
+            d = fillDecision({ frameUrl: frame.url, topUrl: top, isTop: s.frameId === 0, matches: loginMatches(p, frame.url) });
+            if (s.kind === "otp") {
+              if (!p.totp) return fail("err.noTotp");
+              mode = "otp";
+              values = { "one-time-code": (await totp(parseTotp(p.totp))).code };
+            } else {
+              mode = "login";
+              values = await loginValues(p);
+            }
+          } else if (p.type === "card" || p.type === "identity") {
+            d = fillDecisionNoSite({ frameUrl: frame.url, topUrl: top, isTop: s.frameId === 0 });
+            mode = p.type;
+            values = p.type === "card" ? cardValues(p) : identityValues(p);
+          } else return fail("err.notLogin");
+          if (!allowedWith(d, !!m.confirm)) {
+            if ("confirm" in d) return { filled: false, confirm: confirmInfo(d, frame.url, top) } satisfies InlineFillResult;
+            return fail("err.notForSite");
+          }
+          const filled = await sendFill(s.tabId, frame, mode, values, m.token);
+          await dropInline(m.token);
+          return filled ? ({ filled: true } satisfies InlineFillResult) : fail("err.noForm");
+        }
+        case "inline.fillPassword": {
+          const { frame } = await sessionFrame(s);
+          const filled = await sendFill(s.tabId, frame, "signup", { "new-password": m.password }, m.token);
+          await dropInline(m.token);
+          return filled ? { filled: true } : fail("err.noForm");
+        }
+        case "inline.alias": {
+          const sess = need();
+          const { frame } = await sessionFrame(s);
+          const address = await newAlias(sess, frame.url);
+          const filled = await sendFill(s.tabId, frame, "signup", { email: address }, m.token);
+          await dropInline(m.token);
+          return { filled, address };
+        }
+        case "inline.save": {
+          if (m.action === "save") await savePending(s.tabId);
+          else if (m.action === "never") await neverPending(s.tabId);
+          else await setPending(s.tabId, undefined);
+          await toContent(s, { t: "inline.close", token: m.token });
+          await dropInline(m.token);
+          return true;
+        }
+        case "inline.unlock":
+          await toContent(s, { t: "inline.close", token: m.token });
+          await dropInline(m.token);
+          await openPopup();
+          return true;
+        case "inline.resize":
+          await toContent(s, { t: "inline.resize", token: m.token, height: m.height });
+          return true;
+        case "inline.close":
+          await toContent(s, { t: "inline.close", token: m.token });
+          await dropInline(m.token);
+          return true;
+      }
+    }
+
+    // ------------------------------------------------------------ saving
+
+    async function neverList(): Promise<string[]> {
+      const { neverSave } = await chrome.storage.local.get<{ neverSave?: string[] }>("neverSave");
+      return Array.isArray(neverSave) ? neverSave : [];
+    }
+
+    async function savePending(tabId: number) {
+      const s = need();
+      const ps = await getPending(tabId);
+      if (!ps) return fail("err.nothingToSave");
+      const existing = ps.existingId ? s.item(ps.existingId) : undefined;
+      if (existing?.payload.type === "login") {
+        await s.updateItem(existing.id, { ...existing.payload, password: ps.password, passwordUpdatedAt: Date.now() });
+      } else {
+        const host = new URL(ps.url).hostname.replace(/^www\./, "");
+        const now = Date.now();
+        await s.createItem(personalVault(s), {
+          type: "login",
+          title: host,
+          username: ps.username || undefined,
+          password: ps.password,
+          urls: [{ url: new URL(ps.url).origin }],
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      await setPending(tabId, undefined);
+    }
+
+    async function neverPending(tabId: number) {
+      const ps = await getPending(tabId);
+      if (ps) {
+        const origin = new URL(ps.url).origin;
+        const list = await neverList();
+        if (!list.includes(origin)) await chrome.storage.local.set({ neverSave: [...list, origin].slice(-500) });
+      }
+      await setPending(tabId, undefined);
+    }
+
+    async function newAlias(s: Session, tabUrl: string | undefined): Promise<string> {
+      let prefix: string | undefined;
+      try {
+        prefix = tabUrl
+          ? (registrableDomain(tabUrl) ?? "")
+              .split(".")[0]
+              ?.replace(/[^a-z0-9-]/g, "")
+              .slice(0, 32) || undefined
+          : undefined;
+      } catch {
+        prefix = undefined;
+      }
+      const r = await s.createAlias({
+        mode: prefix ? "custom" : "random",
+        prefix,
+        note: tabUrl ? `Created on ${hostOf(tabUrl)}` : undefined,
+      });
+      return r.address;
+    }
+
+    function itemUrl(u: string | undefined): string | undefined {
+      const v = u?.trim();
+      if (!v) return undefined;
+      try {
+        const url = new URL(v.includes("://") ? v : `https://${v}`);
+        if (url.protocol !== "https:" && url.protocol !== "http:") return fail("err.badUrl");
+        return url.href;
+      } catch {
+        return fail("err.badUrl");
+      }
+    }
+
+    function checkTotp(v: string | undefined): string | undefined {
+      const s = v?.trim();
+      if (!s) return undefined;
+      try {
+        parseTotp(s);
+      } catch {
+        return fail("err.badTotp");
+      }
+      return s;
+    }
+
+    function draftPayload(d: LoginDraft, cur?: LoginItem): LoginItem {
+      const now = Date.now();
+      const url = itemUrl(d.url);
+      const keepEmail = !!cur && !cur.username && !!cur.email && d.username === cur.email;
+      const rest = cur?.urls?.slice(1) ?? [];
+      return {
+        ...(cur ?? { type: "login", createdAt: now }),
+        type: "login",
+        title: d.title.trim(),
+        username: keepEmail ? undefined : d.username?.trim() || undefined,
+        password: d.password || undefined,
+        urls: url ? [{ ...(cur?.urls?.[0] ?? {}), url }, ...rest] : rest.length ? rest : undefined,
+        totp: checkTotp(d.totp),
+        note: d.note?.trim() || undefined,
+        updatedAt: now,
+        ...(cur && cur.password !== d.password ? { passwordUpdatedAt: now } : {}),
+      };
+    }
+
+    // ------------------------------------------------------------ popup API
 
     async function handlePopup(m: PopupRequest): Promise<unknown> {
       switch (m.t) {
         case "status":
           return status();
         case "setServer": {
-          const url = normalizeServer(m.url);
-          const res = await fetch(`${url}/api/v1/health`).catch(() => null);
-          if (!res?.ok) throw new Error("No PaoPass server answered at that address");
+          let url: string;
+          try {
+            url = normalizeServer(m.url);
+          } catch {
+            return fail("err.https");
+          }
+          const res = await fetch(`${url}/api/v1/health`, { credentials: "omit" }).catch(() => null);
+          if (!res?.ok) return fail("err.noServer");
           await chrome.storage.local.set({ server: url });
+          await chrome.storage.local.remove("instance");
           return status();
         }
         case "login": {
           let used = false;
-          const { session: s } = await login(await platform(), {
-            email: m.email,
-            password: m.password,
-            secretKey: m.secretKey,
-            deviceName: deviceName(),
-            // One shot: the popup asks again (with a fresh code) if this one is rejected.
-            twoFactorCode: async () => {
-              if (!m.code || used) throw new Error(m.code ? "invalid two-factor code" : "two-factor code required");
-              used = true;
-              return m.code;
-            },
-          });
+          let s: Session;
+          try {
+            ({ session: s } = await login(await platform(), {
+              email: m.email,
+              password: m.password,
+              secretKey: m.secretKey,
+              deviceName: deviceName(),
+              // Driven by state: without a code we stop and tell the popup to ask for one; a
+              // rejected code makes the SDK ask again, and we report it as invalid.
+              twoFactorCode: async () => {
+                if (!m.code) throw new NeedsTwoFactor(false);
+                if (used) throw new NeedsTwoFactor(true);
+                used = true;
+                return m.code;
+              },
+            }));
+          } catch (e) {
+            if (e instanceof NeedsTwoFactor) return { done: false, twoFactor: true, invalid: e.invalid } satisfies LoginResult;
+            if (e instanceof ApiError && e.code === "invalid_credentials") return fail("err.badLogin");
+            throw e;
+          }
           // Re-derive the AK for resumable storage via local unlock (same password).
           const locked = (await LockedDevice.restore(await platform()))!;
           s.lock();
           const { session: s2, akRaw } = await locked.unlockKeepingKey(m.password);
           await onUnlocked(s2, akRaw);
-          return status();
+          return { done: true, status: await status() } satisfies LoginResult;
         }
         case "unlock": {
           const locked = await LockedDevice.restore(await platform());
-          if (!locked) throw new Error("not logged in");
-          const { session: s, akRaw } = await locked.unlockKeepingKey(m.password);
-          await onUnlocked(s, akRaw);
-          s.sync().catch(() => {});
+          if (!locked) return fail("err.locked");
+          try {
+            const { session: s, akRaw } = await locked.unlockKeepingKey(m.password);
+            await onUnlocked(s, akRaw);
+            s.sync().catch(() => {});
+          } catch (e) {
+            if (e instanceof ApiError && e.code === "invalid_credentials") return fail("err.wrongMaster");
+            throw e;
+          }
           return status();
         }
         case "lock":
@@ -194,13 +739,12 @@ export default defineBackground({
           await ensureResumed();
           if (session) await session.logout();
           else await (await LockedDevice.restore(await platform()))?.forget();
-          session = null;
-          await chrome.storage.session.remove("ak");
+          await lock();
           return status();
         }
         case "list": {
           const s = need();
-          const items = m.q ? s.search(m.q) : s.items().filter((i) => !i.trashed);
+          const items = m.q ? s.search(m.q) : live(s);
           return items
             .map((i) => summary(i.id, i.payload, m.tabUrl))
             .sort(
@@ -211,92 +755,114 @@ export default defineBackground({
           return need().item(m.id)?.payload ?? null;
         case "totp": {
           const p = need().item(m.id)?.payload;
-          if (p?.type !== "login" || !p.totp) throw new Error("no TOTP");
+          if (p?.type !== "login" || !p.totp) return fail("err.noTotp");
           return totp(parseTotp(p.totp));
         }
         case "fill":
-          await fill(m.id, m.tabId);
-          return true;
-        case "pendingSave":
-          return pending.get(m.tabId) ?? null;
+          return fillTab(m.id, m.tabId, !!m.confirm);
+        case "pendingSave": {
+          const p = await getPending(m.tabId);
+          return p ? ({ url: p.url, username: p.username, password: p.password, existingId: p.existingId } satisfies PendingSave) : null;
+        }
         case "dismissPending":
-          pending.delete(m.tabId);
-          await chrome.action.setBadgeText({ tabId: m.tabId, text: "" });
+          await setPending(m.tabId, undefined);
           return true;
-        case "savePending": {
-          const s = need();
-          const ps = pending.get(m.tabId);
-          if (!ps) throw new Error("nothing to save");
-          if (ps.existingId) {
-            const cur = s.item(ps.existingId)!.payload as LoginItem;
-            await s.updateItem(ps.existingId, { ...cur, password: ps.password, passwordUpdatedAt: Date.now() });
-          } else {
-            const host = new URL(ps.url).hostname.replace(/^www\./, "");
-            const now = Date.now();
-            await s.createItem(personalVault(s), {
-              type: "login",
-              title: host,
-              username: ps.username || undefined,
-              password: ps.password,
-              urls: [{ url: new URL(ps.url).origin }],
-              createdAt: now,
-              updatedAt: now,
-            });
-          }
-          pending.delete(m.tabId);
-          await chrome.action.setBadgeText({ tabId: m.tabId, text: "" });
+        case "neverPending":
+          await neverPending(m.tabId);
           return true;
-        }
-        case "createAlias": {
-          const s = need();
-          let prefix: string | undefined;
-          try {
-            prefix = m.tabUrl
-              ? (registrableDomain(m.tabUrl) ?? "")
-                  .split(".")[0]
-                  ?.replace(/[^a-z0-9-]/g, "")
-                  .slice(0, 32) || undefined
-              : undefined;
-          } catch {
-            prefix = undefined;
-          }
-          const r = await s.createAlias({
-            mode: prefix ? "custom" : "random",
-            prefix,
-            note: m.tabUrl ? `Created on ${new URL(m.tabUrl).hostname}` : undefined,
-          });
-          return r.address;
-        }
+        case "savePending":
+          await savePending(m.tabId);
+          return true;
+        case "createAlias":
+          return newAlias(need(), m.tabUrl);
         case "createLogin": {
           const s = need();
-          return s.createItem(personalVault(s), m.payload);
+          return s.createItem(personalVault(s), draftPayload(m.draft));
+        }
+        case "updateLogin": {
+          const s = need();
+          const cur = s.item(m.id);
+          if (cur?.payload.type !== "login") return fail("err.notLogin");
+          await s.updateItem(m.id, draftPayload(m.draft, cur.payload));
+          return m.id;
+        }
+        case "copy":
+          await copySecret(m.text);
+          return { clearsInMs: CLIP_CLEAR_MS };
+        case "settings":
+          await settingsReady;
+          return settings;
+        case "setSettings": {
+          const next = parseSettings({ ...settings, ...m.patch });
+          await chrome.storage.local.set({ settings: next });
+          applySettings(next);
+          return next;
         }
       }
     }
 
-    async function handleContent(m: ContentRequest, sender: chrome.runtime.MessageSender) {
-      if (m.t !== "submitted" || !sender.tab?.id || !sender.url) return;
-      // Trust the browser-provided frame URL, not the message.
-      const url = sender.url;
-      if (!/^https?:/.test(url) || !m.password || m.password.length > 512) return;
-      await ensureResumed();
-      if (!session) return; // locked: we cannot compare, so don't prompt
-      const logins = session.items().filter((i) => !i.trashed && i.payload.type === "login" && loginMatches(i.payload, url));
-      const same = logins.find((i) => {
-        const p = i.payload as LoginItem;
-        return (p.username ?? p.email ?? "") === m.username || (!m.username && logins.length === 1);
-      });
-      if (same && (same.payload as LoginItem).password === m.password) return; // nothing new
-      pending.set(sender.tab.id, { url, username: m.username.slice(0, 256), password: m.password, existingId: same?.id });
-      await chrome.action.setBadgeBackgroundColor({ tabId: sender.tab.id, color: "#b46f12" });
-      await chrome.action.setBadgeText({ tabId: sender.tab.id, text: "+" });
+    // ------------------------------------------------------------ content scripts (untrusted)
+
+    async function handleContent(m: ContentRequest, sender: chrome.runtime.MessageSender): Promise<unknown> {
+      const tabId = sender.tab!.id!;
+      const frameId = sender.frameId!;
+      // Trust the browser-provided frame URL, never the message.
+      const url = sender.url!;
+      switch (m.t) {
+        case "submitted": {
+          await ensureResumed();
+          if (!session) return false; // locked: we cannot compare, so don't prompt
+          if ((await neverList()).includes(new URL(url).origin)) return false;
+          const logins = live(session).filter((i) => i.payload.type === "login" && loginMatches(i.payload, url));
+          const same = logins.find((i) => {
+            const p = i.payload as LoginItem;
+            return (p.username ?? p.email ?? "") === m.username || (!m.username && logins.length === 1);
+          });
+          if (same && (same.payload as LoginItem).password === m.password) return false; // nothing new
+          await setPending(tabId, { url, username: m.username.slice(0, 256), password: m.password, existingId: same?.id, at: Date.now() });
+          await chrome.action.setBadgeBackgroundColor({ tabId, color: "#a35f00" });
+          await chrome.action.setBadgeText({ tabId, text: "+" });
+          // SPA logins stay on the page: ask the top frame to show the prompt now. After a
+          // navigation, the new page asks with `pendingPrompt`.
+          if (settings.inlineMenu)
+            await chrome.tabs.sendMessage(tabId, { t: "offerSave" } satisfies ContentCommand, { frameId: 0 }).catch(() => {});
+          return true;
+        }
+        case "pendingPrompt": {
+          if (frameId !== 0) return false;
+          const p = await getPending(tabId);
+          return !!p && Date.now() - p.at < PROMPT_TTL;
+        }
+        case "inline.open": {
+          if (m.kind === "save" && frameId !== 0) return fail("err.expired");
+          const all = await inlineSessions();
+          // One menu per frame; opening a new one invalidates the previous token.
+          for (const [k, v] of Object.entries(all)) if (v.tabId === tabId && v.frameId === frameId) delete all[k];
+          const token = b64u(randomBytes(24));
+          all[token] = { tabId, frameId, origin: new URL(url).origin, kind: m.kind, email: m.email, createdAt: Date.now() };
+          await setMap("inline", all);
+          return { token };
+        }
+        case "inline.closed": {
+          const all = await getMap<InlineSession>("inline");
+          if (all[m.token]?.tabId === tabId && all[m.token]?.frameId === frameId) await dropInline(m.token);
+          return true;
+        }
+      }
     }
 
-    chrome.runtime.onMessage.addListener((msg, sender, reply: (r: Reply) => void) => {
-      // Extension pages (popup, or the popup opened in a tab) have our own origin; content
-      // scripts report the web page's URL. Only extension pages may use the privileged API.
-      const fromExtensionPage = sender.id === chrome.runtime.id && !!sender.url?.startsWith(chrome.runtime.getURL(""));
-      const p = fromExtensionPage ? handlePopup(msg as PopupRequest) : handleContent(msg as ContentRequest, sender);
+    chrome.runtime.onMessage.addListener((msg: unknown, sender, reply: (r: Reply) => void) => {
+      const kind = classify(sender);
+      let p: Promise<unknown>;
+      if (kind === "popup" && isPopupRequest(msg)) p = handlePopup(msg);
+      else if (kind === "inline" && isInlineRequest(msg)) p = handleInline(msg, sender);
+      else if (kind === "content" && isContentRequest(msg)) p = handleContent(msg, sender);
+      else if (kind === "offscreen")
+        return; // the offscreen document only answers
+      else {
+        reply({ ok: false, error: "bad request" });
+        return;
+      }
       p.then(
         (data) => reply({ ok: true, data }),
         (e) => reply({ ok: false, error: e instanceof ApiError ? e.message : String((e as Error)?.message ?? e) }),
@@ -309,17 +875,27 @@ export default defineBackground({
         void (async () => {
           if (cmd !== "autofill" || !tab?.id || !tab.url) return;
           await ensureResumed();
-          if (!session) {
-            await chrome.action.openPopup?.().catch(() => {});
-            return;
-          }
-          const match = session.items().filter((i) => !i.trashed && i.payload.type === "login" && loginMatches(i.payload, tab.url!));
-          if (match.length === 1) await fill(match[0]!.id, tab.id).catch(() => {});
-          else await chrome.action.openPopup?.().catch(() => {});
+          if (!session) return openPopup();
+          const match = live(session).filter((i) => i.payload.type === "login" && loginMatches(i.payload, tab.url!));
+          const r = match.length === 1 ? await fillTab(match[0]!.id, tab.id, false).catch(() => null) : null;
+          if (r !== true) await openPopup();
         })(),
     );
 
-    chrome.tabs.onRemoved.addListener((id) => pending.delete(id));
+    chrome.tabs.onRemoved.addListener((tabId) => void setPending(tabId, undefined).catch(() => {}));
+    // A navigation ends every inline session of that frame.
+    chrome.webNavigation.onCommitted.addListener(
+      (d) =>
+        void inlineSessions().then(async (all) => {
+          let changed = false;
+          for (const [k, v] of Object.entries(all))
+            if (v.tabId === d.tabId && (v.frameId === d.frameId || d.frameId === 0)) {
+              delete all[k];
+              changed = true;
+            }
+          if (changed) await setMap("inline", all);
+        }),
+    );
   },
 });
 

@@ -5,9 +5,9 @@
  * construction for every preset and for any brand color a white-label owner picks.
  */
 export interface Oklch {
-  l: number;
-  c: number;
-  h: number;
+    l: number;
+    c: number;
+    h: number;
 }
 export declare function parseHex(hex: string): [number, number, number];
 export declare function toHex([r, g, b]: [number, number, number]): string;

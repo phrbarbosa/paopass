@@ -1,15 +1,18 @@
-import type { PopupRequest, Reply } from "./messages.ts";
+import type { InlineRequest, PopupRequest, Reply } from "./messages.ts";
 
-export async function rpc<T = unknown>(m: PopupRequest): Promise<T> {
-  const r = await chrome.runtime.sendMessage<PopupRequest, Reply<T> | undefined>(m);
-  if (!r) throw new Error("background not available");
+/** Extension page → background request; throws the background's error (an i18n key or text). */
+export async function rpc<T = unknown>(m: PopupRequest | InlineRequest): Promise<T> {
+  const r = await chrome.runtime.sendMessage<PopupRequest | InlineRequest, Reply<T> | undefined>(m);
+  if (!r) throw new Error("err.generic");
   if (!r.ok) throw new Error(r.error);
   return r.data;
 }
 
-let clearTimer: ReturnType<typeof setTimeout> | undefined;
-export async function copy(v: string) {
-  await navigator.clipboard.writeText(v);
-  clearTimeout(clearTimer);
-  clearTimer = setTimeout(() => void navigator.clipboard.writeText("").catch(() => {}), 30_000);
+/**
+ * Copy through the background, which clears the clipboard after 30 s even when this page
+ * closes (Fill closes the popup). Returns the delay in seconds.
+ */
+export async function copy(text: string): Promise<number> {
+  const r = await rpc<{ clearsInMs: number }>({ t: "copy", text });
+  return Math.round(r.clearsInMs / 1000);
 }

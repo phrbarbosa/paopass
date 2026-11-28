@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import { allowedWith, fillDecision, fillDecisionNoSite, isLocalHost, sameSite } from "../lib/policy.ts";
+
+const top = (frameUrl: string, matches = true) => fillDecision({ frameUrl, topUrl: frameUrl, isTop: true, matches });
+const sub = (frameUrl: string, topUrl: string | undefined, matches = true) => fillDecision({ frameUrl, topUrl, isTop: false, matches });
+
+describe("fill policy", () => {
+  it("allows a matching https top frame", () => {
+    expect(top("https://login.example.com/signin")).toEqual({ allow: true });
+  });
+
+  it("never fills a frame the item does not match, even with confirmation", () => {
+    const d = top("https://evil.example/", false);
+    expect(d).toEqual({ allow: false, deny: "noMatch" });
+    expect(allowedWith(d, true)).toBe(false);
+  });
+
+  it("refuses non-web URLs", () => {
+    expect(top("about:blank")).toMatchObject({ deny: "badUrl" });
+    expect(top(["javascript", "alert(1)"].join(":"))).toMatchObject({ deny: "badUrl" });
+    expect(top("not a url")).toMatchObject({ deny: "badUrl" });
+  });
+
+  it("allows a same-site iframe (accounts.example.com inside www.example.com)", () => {
+    expect(sub("https://accounts.example.com/frame", "https://www.example.com/")).toEqual({ allow: true });
+  });
+
+  it("asks before filling a matching iframe embedded by another site", () => {
+    const d = sub("https://login.example.com/frame", "https://evil.example/");
+    expect(d).toEqual({ allow: false, confirm: "crossSite" });
+    expect(allowedWith(d, false)).toBe(false);
+    expect(allowedWith(d, true)).toBe(true);
+  });
+
+  it("treats look-alike top sites as cross-site", () => {
+    expect(sub("https://login.example.com/", "https://example.com.evil.io/")).toMatchObject({ confirm: "crossSite" });
+    expect(sub("https://login.example.com/", "https://evil-example.com/")).toMatchObject({ confirm: "crossSite" });
+  });
+
+  it("asks when the top frame is unknown", () => {
+    expect(sub("https://login.example.com/", undefined)).toMatchObject({ confirm: "crossSite" });
+  });
+
+  it("uses the public suffix list: different github.io sites are different sites", () => {
+    expect(sameSite("https://alice.github.io/", "https://bob.github.io/")).toBe(false);
+    expect(sameSite("https://a.example.co.uk/", "https://b.example.co.uk/")).toBe(true);
+  });
+
+  it("asks on plain http, except localhost", () => {
+    expect(top("http://example.com/login")).toEqual({ allow: false, confirm: "insecure" });
+    expect(top("http://localhost:8080/login")).toEqual({ allow: true });
+    expect(top("http://127.0.0.1/login")).toEqual({ allow: true });
+    expect(top("http://app.localhost/")).toEqual({ allow: true });
+    expect(sub("https://login.example.com/", "http://www.example.com/")).toMatchObject({ confirm: "insecure" });
+  });
+
+  it("card/identity fills skip the site check but not the http check", () => {
+    expect(fillDecisionNoSite({ frameUrl: "https://js.payments.example/", topUrl: "https://shop.example/", isTop: false })).toEqual({
+      allow: true,
+    });
+    expect(fillDecisionNoSite({ frameUrl: "http://shop.example/", topUrl: "http://shop.example/", isTop: true })).toMatchObject({
+      confirm: "insecure",
+    });
+  });
+
+  it("knows local hosts", () => {
+    expect(isLocalHost("localhost")).toBe(true);
+    expect(isLocalHost("[::1]")).toBe(true);
+    expect(isLocalHost("localhost.evil.com")).toBe(false);
+  });
+});

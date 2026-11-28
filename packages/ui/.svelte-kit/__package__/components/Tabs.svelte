@@ -13,12 +13,14 @@
 
   function onKey(e: KeyboardEvent) {
     const i = tabs.findIndex((t) => t.id === value);
-    let n = i;
-    if (e.key === "ArrowRight") n = (i + 1) % tabs.length;
-    else if (e.key === "ArrowLeft") n = (i - 1 + tabs.length) % tabs.length;
-    else if (e.key === "Home") n = 0;
-    else if (e.key === "End") n = tabs.length - 1;
-    else return;
+    const moves: Record<string, number> = {
+      ArrowRight: (i + 1) % tabs.length,
+      ArrowLeft: (i - 1 + tabs.length) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    };
+    const n = moves[e.key];
+    if (n === undefined) return;
     e.preventDefault();
     value = tabs[n]!.id;
     list.querySelectorAll<HTMLButtonElement>('[role="tab"]')[n]?.focus();

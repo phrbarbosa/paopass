@@ -1,36 +1,61 @@
 <script lang="ts">
-  import { generatePassword, type ItemPayload } from "@paopass/core";
-  import type { ItemSummary, PendingSave, Status } from "../../lib/messages.ts";
+  import { generatePassphrase, generatePassword, passphraseEntropy, passwordEntropy, type ItemPayload } from "@paopass/core";
+  import type { ConfirmInfo, FillResult, ItemSummary, LoginDraft, LoginResult, PendingSave, Status } from "../../lib/messages.ts";
   import { copy, rpc } from "../../lib/rpc.ts";
+  import { currentLang, errorText, t, type Key } from "../../lib/i18n.ts";
+  import { TYPE_ICON } from "../../lib/icons.ts";
+  import { AUTOLOCK, DEFAULT_SETTINGS, LANGS, MODES, THEMES, type Settings } from "../../lib/settings.ts";
+  import Icon from "../../lib/ui/Icon.svelte";
 
-  const ICON: Record<string, string> = {
-    login: "🔑",
-    note: "📝",
-    card: "💳",
-    identity: "🪪",
-    sshKey: "🖥️",
-    wifi: "📶",
-    alias: "✉️",
-    custom: "📦",
-  };
+  type View = "list" | "detail" | "edit" | "generator" | "settings";
 
+  let lang = $state(currentLang());
   let status = $state<Status | null>(null);
   let error = $state("");
   let busy = $state(false);
+  let flash = $state("");
   let tab = $state<chrome.tabs.Tab | null>(null);
   let items = $state<ItemSummary[]>([]);
   let q = $state("");
+  let view = $state<View>("list");
   let selected = $state<{ id: string; p: ItemPayload } | null>(null);
   let code = $state<{ code: string; remaining: number } | null>(null);
+  let reveal = $state(false);
   let pendingSave = $state<PendingSave | null>(null);
-  let flash = $state("");
-  // forms
+  let confirmFill = $state<{ id: string; info: ConfirmInfo } | null>(null);
+  let settings = $state<Settings>(DEFAULT_SETTINGS);
+  let clipCheck = $state(false);
+  let searchEl = $state<HTMLInputElement | null>(null);
+  let listEl = $state<HTMLElement | null>(null);
+
+  // login / unlock
   let server = $state("");
   let email = $state("");
   let password = $state("");
   let secretKey = $state("");
   let tfaCode = $state("");
-  const needsCode = $derived(/two-factor/.test(error));
+  let twoFactor = $state<{ invalid: boolean } | null>(null);
+
+  // edit
+  let draft = $state<LoginDraft & { id?: string }>({ title: "" });
+  let revealDraft = $state(false);
+
+  // generator
+  let gen = $state({ passphrase: false, length: 20, upper: true, digits: true, symbols: true, words: 5 });
+  let generated = $state("");
+  let genFor = $state<"edit" | null>(null);
+
+  const host = $derived(status && "baseUrl" in status ? new URL(status.baseUrl).hostname : "");
+  const tabUrl = $derived(tab?.url && /^https?:/.test(tab.url) ? tab.url : undefined);
+  const matching = $derived(items.filter((i) => i.matches));
+  const others = $derived(items.filter((i) => !i.matches));
+  const entropy = $derived(
+    Math.round(
+      gen.passphrase
+        ? passphraseEntropy({ words: gen.words, includeNumber: gen.digits })
+        : passwordEntropy({ length: gen.length, upper: gen.upper, digits: gen.digits, symbols: gen.symbols }),
+    ),
+  );
 
   async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
     busy = true;
@@ -38,269 +63,804 @@
     try {
       return await fn();
     } catch (e) {
-      error = String((e as Error).message ?? e);
+      error = errorText(e);
     } finally {
       busy = false;
     }
   }
 
+  async function currentTab(): Promise<chrome.tabs.Tab | null> {
+    // Opened as a window from the in-page menu ("Unlock PaoPass"): the page's tab is passed in.
+    const param = Number(new URLSearchParams(location.search).get("tab"));
+    if (Number.isSafeInteger(param) && param > 0) return chrome.tabs.get(param).catch(() => null);
+    return (await chrome.tabs.query({ active: true, currentWindow: true }))[0] ?? null;
+  }
+
   async function refresh() {
     status = await rpc<Status>({ t: "status" });
+    settings = await rpc<Settings>({ t: "settings" });
     if (status.state === "unlocked") {
-      tab = (await chrome.tabs.query({ active: true, currentWindow: true }))[0] ?? null;
+      tab = await currentTab();
       await load();
       if (tab?.id) pendingSave = await rpc<PendingSave | null>({ t: "pendingSave", tabId: tab.id });
     }
   }
-  refresh().catch((e) => (error = String(e)));
+  refresh().catch((e) => (error = errorText(e)));
+  void chrome.permissions
+    .contains({ permissions: ["clipboardRead"] })
+    .then((v) => (clipCheck = v))
+    .catch(() => {});
 
   async function load() {
-    items = await rpc<ItemSummary[]>({ t: "list", tabUrl: tab?.url, q: q || undefined });
+    items = await rpc<ItemSummary[]>({ t: "list", tabUrl, q: q || undefined });
   }
 
   async function open(id: string) {
     const p = await rpc<ItemPayload>({ t: "item", id });
     selected = { id, p };
+    reveal = false;
+    view = "detail";
     code = p.type === "login" && p.totp ? await rpc({ t: "totp", id }) : null;
   }
 
-  async function fill(id: string) {
+  async function fill(id: string, confirm = false) {
     if (!tab?.id) return;
-    const ok = await run(() => rpc({ t: "fill", id, tabId: tab!.id! }));
-    if (ok) window.close();
+    const r = await run(() => rpc<FillResult>({ t: "fill", id, tabId: tab!.id!, confirm }));
+    if (r === true) window.close();
+    else if (r) confirmFill = { id, info: r.confirm };
   }
 
   async function c(v: string | undefined) {
     if (!v) return;
-    await copy(v);
-    flash = "Copied — clears in 30 s";
+    const s = await run(() => copy(v));
+    if (s === undefined) return;
+    flash = t("copied", { s });
+    setTimeout(() => (flash = ""), 2500);
+  }
+
+  function back() {
+    confirmFill = null;
+    error = "";
+    if (view === "generator" && genFor === "edit") {
+      view = "edit";
+      genFor = null;
+    } else if (view === "edit" && draft.id && selected) view = "detail";
+    else {
+      view = "list";
+      selected = null;
+      queueMicrotask(() => searchEl?.focus());
+    }
+  }
+
+  function newLogin() {
+    const origin = tabUrl ? new URL(tabUrl).origin : "";
+    draft = {
+      title: tabUrl ? new URL(tabUrl).hostname.replace(/^www\./, "") : "",
+      url: origin,
+      username: "",
+      password: "",
+      totp: "",
+      note: "",
+    };
+    revealDraft = false;
+    view = "edit";
+  }
+
+  function editLogin() {
+    if (selected?.p.type !== "login") return;
+    const p = selected.p;
+    draft = {
+      id: selected.id,
+      title: p.title,
+      username: p.username ?? p.email ?? "",
+      password: p.password ?? "",
+      url: p.urls?.[0]?.url ?? "",
+      totp: p.totp ?? "",
+      note: p.note ?? "",
+    };
+    revealDraft = false;
+    view = "edit";
+  }
+
+  async function saveDraft() {
+    const { id, ...d } = draft;
+    const body: LoginDraft = {
+      title: d.title,
+      ...(d.username ? { username: d.username } : {}),
+      ...(d.password ? { password: d.password } : {}),
+      ...(d.url ? { url: d.url } : {}),
+      ...(d.totp ? { totp: d.totp } : {}),
+      ...(d.note ? { note: d.note } : {}),
+    };
+    const newId = await run(() =>
+      id ? rpc<string>({ t: "updateLogin", id, draft: body }) : rpc<string>({ t: "createLogin", draft: body }),
+    );
+    if (!newId) return;
+    await load();
+    await open(newId);
+    flash = t("saved");
     setTimeout(() => (flash = ""), 2000);
+  }
+
+  function regenerate() {
+    try {
+      generated = gen.passphrase
+        ? generatePassphrase({ words: gen.words, separator: "-", capitalize: gen.upper, includeNumber: gen.digits })
+        : generatePassword({ length: gen.length, upper: gen.upper, digits: gen.digits, symbols: gen.symbols });
+    } catch (e) {
+      error = errorText(e);
+    }
+  }
+
+  function openGenerator(forEdit: boolean) {
+    genFor = forEdit ? "edit" : null;
+    regenerate();
+    view = "generator";
+  }
+
+  async function setSettings(patch: Partial<Settings>) {
+    const next = await run(() => rpc<Settings>({ t: "setSettings", patch }));
+    if (next) settings = next;
+    // Language changes re-render everything (see the {#key} below).
+    lang = currentLang();
+  }
+
+  async function toggleClipCheck(on: boolean) {
+    // Must run in the click handler (user gesture) for the permission prompt.
+    clipCheck = on
+      ? await chrome.permissions.request({ permissions: ["clipboardRead"] }).catch(() => false)
+      : !(await chrome.permissions.remove({ permissions: ["clipboardRead"] }).catch(() => false));
+  }
+
+  async function lockNow() {
+    await run(async () => {
+      await rpc({ t: "lock" });
+      view = "list";
+      selected = null;
+      await refresh();
+    });
+  }
+
+  async function logout() {
+    await run(async () => {
+      status = await rpc<Status>({ t: "logout" });
+      view = "list";
+      selected = null;
+      items = [];
+    });
+  }
+
+  function rows(): HTMLElement[] {
+    return [...(listEl?.querySelectorAll<HTMLElement>("[data-row]") ?? [])];
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (status?.state !== "unlocked") return;
+    const el = e.target as HTMLElement;
+    const typing = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
+    if (e.key === "/" && !typing && view === "list") {
+      e.preventDefault();
+      searchEl?.focus();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      if (confirmFill) confirmFill = null;
+      else if (view !== "list") back();
+      else if (q) {
+        q = "";
+        void load();
+      } else window.close();
+    } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && view === "list") {
+      const r = rows();
+      if (!r.length) return;
+      e.preventDefault();
+      const i = r.indexOf(el);
+      const next = e.key === "ArrowDown" ? (i < 0 ? 0 : Math.min(i + 1, r.length - 1)) : i <= 0 ? -1 : i - 1;
+      if (next < 0) searchEl?.focus();
+      else r[next]!.focus();
+    }
+  }
+
+  function onSearchEnter(e: KeyboardEvent) {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const first = items[0];
+    if (!first) return;
+    if (first.matches && first.type === "login") void fill(first.id);
+    else void open(first.id);
   }
 
   let timer: ReturnType<typeof setInterval> | undefined;
   $effect(() => {
     clearInterval(timer);
-    if (selected && code) timer = setInterval(() => void rpc<typeof code>({ t: "totp", id: selected!.id }).then((c) => (code = c)), 1000);
+    if (view === "detail" && selected && code)
+      timer = setInterval(() => void rpc<typeof code>({ t: "totp", id: selected!.id }).then((v) => (code = v)), 1000);
     return () => clearInterval(timer);
   });
 
-  const matching = $derived(items.filter((i) => i.matches));
-  const others = $derived(items.filter((i) => !i.matches));
+  const viewTitle = $derived(
+    view === "detail"
+      ? (selected?.p.title ?? "")
+      : view === "edit"
+        ? t(draft.id ? "edit.edit" : "edit.new")
+        : view === "generator"
+          ? t("gen.title")
+          : view === "settings"
+            ? t("settings")
+            : "",
+  );
 </script>
 
-{#if !status}
-  <div class="pad muted">…</div>
-{:else if status.state === "setup"}
-  <form
-    class="pad stack"
-    onsubmit={(e) => {
-      e.preventDefault();
-      void run(async () => {
-        status = await rpc({ t: "setServer", url: server });
-      });
-    }}
-  >
-    <h3 style="margin:0">PaoPass</h3>
-    <label class="small muted">Server address<input placeholder="https://pass.example.com" required bind:value={server} /></label>
-    {#if error}<p class="error">{error}</p>{/if}
-    <button class="primary" disabled={busy}>Continue</button>
-  </form>
-{:else if status.state === "login"}
-  <form
-    class="pad stack"
-    onsubmit={(e) => {
-      e.preventDefault();
-      void run(async () => {
-        status = await rpc({ t: "login", email, password, secretKey, code: tfaCode || undefined });
-        password = "";
-        tfaCode = "";
-        await refresh();
-      });
-    }}
-  >
-    <h3 style="margin:0">Log in</h3>
-    <span class="small muted">{status.baseUrl}</span>
-    <input type="email" placeholder="E-mail" autocomplete="username" required bind:value={email} />
-    <input type="password" placeholder="Master password" autocomplete="current-password" required bind:value={password} />
-    <input class="mono" placeholder="Secret Key (PP1-…)" autocomplete="off" required bind:value={secretKey} />
-    {#if needsCode || tfaCode}
-      <input class="mono" placeholder="Two-factor code" inputmode="numeric" autocomplete="one-time-code" bind:value={tfaCode} />
+<svelte:window onkeydown={onKey} />
+
+{#key lang}
+  <div class="app">
+    {#if status && "baseUrl" in status}
+      <!-- Anti-phishing: the connected instance is always visible, as text only. -->
+      <div class="instance" title={status.baseUrl}>
+        <Icon name="server" size={14} />
+        <span class="sr-only">{t("instance.label")}:</span>
+        <strong class="host ellipsis">{host}</strong>
+        {#if status.instanceName}<span class="iname ellipsis">· {status.instanceName}</span>{/if}
+      </div>
     {/if}
-    {#if error}<p class="error">{error}</p>{/if}
-    <button class="primary" disabled={busy}>{busy ? "Working…" : "Log in"}</button>
-    <button
-      type="button"
-      class="ghost small"
-      onclick={async () => {
-        await chrome.storage.local.remove("server");
-        await refresh();
-      }}
-    >
-      Change server
-    </button>
-  </form>
-{:else if status.state === "locked"}
-  <form
-    class="pad stack"
-    onsubmit={(e) => {
-      e.preventDefault();
-      void run(async () => {
-        await rpc({ t: "unlock", password });
-        password = "";
-        await refresh();
-      });
-    }}
-  >
-    <h3 style="margin:0">🔒 Locked</h3>
-    <span class="small muted">{status.email}</span>
-    <!-- svelte-ignore a11y_autofocus -->
-    <input type="password" placeholder="Master password" autocomplete="current-password" autofocus required bind:value={password} />
-    {#if error}<p class="error">{error}</p>{/if}
-    <button class="primary" disabled={busy}>{busy ? "Working…" : "Unlock"}</button>
-  </form>
-{:else}
-  <div class="stack" style="gap:0">
-    <header class="row pad" style="padding-bottom:.5rem">
-      {#if selected}
-        <button class="ghost" onclick={() => (selected = null)}>←</button>
-        <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{selected.p.title}</strong>
-      {:else}
-        <input type="search" placeholder="Search" bind:value={q} oninput={() => load()} />
-      {/if}
-      <span class="spacer"></span>
-      <button
-        class="ghost"
-        title="Open web vault"
-        onclick={() => status && "baseUrl" in status && chrome.tabs.create({ url: status.baseUrl })}
-      >
-        ↗
-      </button>
-      <button
-        class="ghost"
-        title="Lock"
-        onclick={async () => {
-          await rpc({ t: "lock" });
-          await refresh();
+
+    {#if !status}
+      <div class="pad muted" aria-busy="true">{t("working")}</div>
+    {:else if status.state === "setup"}
+      <form
+        class="pad stack center"
+        onsubmit={(e) => {
+          e.preventDefault();
+          void run(async () => {
+            status = await rpc<Status>({ t: "setServer", url: server });
+          });
         }}
       >
-        🔒
-      </button>
-    </header>
-
-    {#if pendingSave && !selected}
-      <div class="pad stack" style="background:var(--accent-soft);padding:.6rem .9rem">
-        <span class="small">
-          {pendingSave.existingId ? "Update the saved password for" : "Save login for"}
-          <b>{new URL(pendingSave.url).hostname}</b>{pendingSave.username ? ` (${pendingSave.username})` : ""}?
-        </span>
-        <div class="row">
+        <div class="brand">
+          <span class="brand-mark"><Icon name="key" /></span>
+          <h1>{t("setup.title")}</h1>
+        </div>
+        <label class="field">
+          {t("setup.server")}<input placeholder="https://pass.example.com" required autocomplete="url" bind:value={server} />
+        </label>
+        <p class="small muted" style="margin:0">{t("setup.hint")}</p>
+        {#if error}<p class="error" role="alert">{error}</p>{/if}
+        <button class="primary" disabled={busy}>{t("continue")}</button>
+      </form>
+    {:else if status.state === "login"}
+      {#if twoFactor}
+        <form
+          class="pad stack"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void run(async () => {
+              const r = await rpc<LoginResult>({ t: "login", email, password, secretKey, code: tfaCode.trim() });
+              if (r.done) {
+                password = "";
+                tfaCode = "";
+                twoFactor = null;
+                await refresh();
+              } else {
+                twoFactor = { invalid: r.invalid };
+                tfaCode = "";
+              }
+            });
+          }}
+        >
+          <h1>{t("twoFactor.title")}</h1>
+          <p class="small muted" style="margin:0">{t("twoFactor.hint")}</p>
+          <label class="field">
+            {t("twoFactor.code")}
+            <!-- svelte-ignore a11y_autofocus -->
+            <input
+              class="mono"
+              placeholder={t("twoFactor.code")}
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              required
+              autofocus
+              maxlength="64"
+              bind:value={tfaCode}
+            />
+          </label>
+          {#if twoFactor.invalid}<p class="error" role="alert">{t("twoFactor.invalid")}</p>{/if}
+          {#if error}<p class="error" role="alert">{error}</p>{/if}
+          <button class="primary" disabled={busy}>{busy ? t("working") : t("verify")}</button>
+          <button type="button" class="ghost small" onclick={() => (twoFactor = null)}>{t("back")}</button>
+        </form>
+      {:else}
+        <form
+          class="pad stack"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void run(async () => {
+              const r = await rpc<LoginResult>({ t: "login", email, password, secretKey });
+              if (r.done) {
+                password = "";
+                await refresh();
+              } else twoFactor = { invalid: false };
+            });
+          }}
+        >
+          <h1>{t("login.title")}</h1>
+          <label class="field">
+            {t("email")}<input type="email" placeholder={t("email")} autocomplete="username" required bind:value={email} />
+          </label>
+          <label class="field">
+            {t("masterPassword")}<input
+              type="password"
+              placeholder={t("masterPassword")}
+              autocomplete="current-password"
+              required
+              bind:value={password}
+            />
+          </label>
+          <label class="field">
+            {t("secretKey.label")}<input
+              class="mono"
+              placeholder={t("secretKey.placeholder")}
+              autocomplete="off"
+              spellcheck="false"
+              required
+              bind:value={secretKey}
+            />
+          </label>
+          {#if error}<p class="error" role="alert">{error}</p>{/if}
+          <button class="primary" disabled={busy}>{busy ? t("working") : t("login.submit")}</button>
           <button
-            class="primary"
-            onclick={() =>
-              run(async () => {
-                await rpc({ t: "savePending", tabId: tab!.id! });
-                pendingSave = null;
-                await load();
-              })}
-          >
-            {pendingSave.existingId ? "Update" : "Save"}
-          </button>
-          <button
+            type="button"
+            class="ghost small"
             onclick={async () => {
-              await rpc({ t: "dismissPending", tabId: tab!.id! });
-              pendingSave = null;
+              await chrome.storage.local.remove(["server", "instance"]);
+              await refresh();
             }}
           >
-            Not now
+            {t("changeServer")}
           </button>
+        </form>
+      {/if}
+    {:else if status.state === "locked"}
+      <form
+        class="pad stack center"
+        onsubmit={(e) => {
+          e.preventDefault();
+          void run(async () => {
+            await rpc({ t: "unlock", password });
+            password = "";
+            await refresh();
+          });
+        }}
+      >
+        <div class="brand">
+          <span class="brand-mark"><Icon name="lock" /></span>
+          <h1>{t("locked.title")}</h1>
         </div>
-      </div>
-    {/if}
-
-    {#if error}<p class="error pad" style="padding-top:0">{error}</p>{/if}
-    {#if flash}<p class="small pad" style="padding-top:0">{flash}</p>{/if}
-
-    {#if selected}
-      <!-- eslint-disable-next-line @typescript-eslint/no-explicit-any -->
-      {@const p = selected.p as any}
-      <div class="pad stack">
-        {#if p.type === "login"}
-          {#if p.username || p.email}<div class="row">
-              <span class="muted small" style="width:5rem">User</span><span class="spacer">{p.username ?? p.email}</span><button
-                onclick={() => c(p.username ?? p.email)}
-              >
-                Copy
-              </button>
-            </div>{/if}
-          {#if p.password}<div class="row">
-              <span class="muted small" style="width:5rem">Password</span><span class="spacer mono">••••••••</span><button
-                onclick={() => c(p.password)}
-              >
-                Copy
-              </button>
-            </div>{/if}
-          {#if code}<div class="row">
-              <span class="muted small" style="width:5rem">TOTP</span><span class="spacer mono" style="font-size:1.1rem">
-                {code.code} <span class="muted small">{code.remaining}s</span>
-              </span><button onclick={() => c(code!.code)}>Copy</button>
-            </div>{/if}
-          <button class="primary" onclick={() => fill(selected!.id)}>Fill on this page</button>
-        {:else if p.type === "card"}
-          <div class="row">
-            <span class="muted small" style="width:5rem">Number</span><span class="spacer mono">•••• {p.number?.slice(-4)}</span><button
-              onclick={() => c(p.number)}
-            >
-              Copy
-            </button>
-          </div>
-          {#if p.cvv}<div class="row">
-              <span class="muted small" style="width:5rem">CVV</span><span class="spacer mono">•••</span><button onclick={() => c(p.cvv)}>
-                Copy
-              </button>
-            </div>{/if}
-        {:else if p.type === "alias"}
-          <div class="row"><span class="spacer mono">{p.address}</span><button onclick={() => c(p.address)}>Copy</button></div>
-        {:else}
-          <p class="small muted">Open the web vault to see this item.</p>
-        {/if}
-        {#if p.note}<p class="small" style="white-space:pre-wrap;margin:0">{p.note}</p>{/if}
-      </div>
+        <span class="small muted">{status.email}</span>
+        <label class="field">
+          {t("masterPassword")}
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            type="password"
+            placeholder={t("masterPassword")}
+            autocomplete="current-password"
+            autofocus
+            required
+            bind:value={password}
+          />
+        </label>
+        {#if error}<p class="error" role="alert">{error}</p>{/if}
+        <button class="primary" disabled={busy}>{busy ? t("working") : t("unlock")}</button>
+        <button type="button" class="ghost small" onclick={logout}><Icon name="logout" size={14} />{t("logout")}</button>
+      </form>
     {:else}
-      <div style="overflow-y:auto;max-height:470px">
-        {#if matching.length}
-          <div class="small muted" style="padding:.2rem .9rem">This site</div>
-          {#each matching as it (it.id)}
-            <div class="row" style="padding:.35rem .9rem">
-              <button class="ghost row spacer" style="text-align:left;min-width:0" onclick={() => open(it.id)}>
-                <span>{ICON[it.type]}</span><span style="min-width:0">
-                  <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{it.title}</div>
-                  <div class="small muted">{it.subtitle}</div>
-                </span>
-              </button>
-              <button class="primary" onclick={() => fill(it.id)}>Fill</button>
-            </div>
-          {/each}
+      <header class="bar">
+        {#if view === "list"}
+          <label class="search">
+            <Icon name="search" />
+            <input
+              type="search"
+              placeholder={t("search")}
+              aria-label={t("search.label")}
+              bind:this={searchEl}
+              bind:value={q}
+              oninput={() => load()}
+              onkeydown={onSearchEnter}
+            />
+          </label>
+        {:else}
+          <button class="icon" aria-label={t("back")} title={t("back")} onclick={back}><Icon name="back" /></button>
+          <h1>{viewTitle}</h1>
         {/if}
-        <div class="small muted" style="padding:.4rem .9rem .2rem">{q ? "Results" : "All items"}</div>
-        {#each others.slice(0, 200) as it (it.id)}
-          <button class="ghost row" style="width:100%;text-align:left;padding:.4rem .9rem" onclick={() => open(it.id)}>
-            <span>{ICON[it.type]}</span><span style="min-width:0">
-              <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{it.title}{it.favorite ? " ★" : ""}</div>
-              <div class="small muted">{it.subtitle}</div>
-            </span>
-          </button>
-        {/each}
-      </div>
-      <footer class="row pad" style="border-top:1px solid var(--line)">
-        <button onclick={() => c(generatePassword({ length: 20, symbols: true }))}>Copy new password</button>
-        <button
-          title="Create an e-mail alias for this site and copy it"
-          onclick={() => run(async () => c(await rpc<string>({ t: "createAlias", tabUrl: tab?.url })))}
-        >
-          New alias
+        <button class="icon" aria-label={t("newLogin")} title={t("newLogin")} onclick={newLogin}><Icon name="plus" /></button>
+        <button class="icon" aria-label={t("generator")} title={t("generator")} onclick={() => openGenerator(false)}>
+          <Icon name="wand" />
         </button>
-        <span class="spacer"></span>
-      </footer>
+        <button class="icon" aria-label={t("settings")} title={t("settings")} onclick={() => (view = "settings")}>
+          <Icon name="settings" />
+        </button>
+        <button class="icon" aria-label={t("lock")} title={t("lock")} onclick={lockNow}><Icon name="lock" /></button>
+      </header>
+
+      <div class="scroll">
+        {#if confirmFill}
+          <div class="card dialog stack" role="alertdialog" aria-labelledby="confirm-text">
+            <div class="row warn"><Icon name="alert" /><strong>{t("fill")}?</strong></div>
+            <p id="confirm-text" class="small" style="margin:0">
+              {confirmFill.info.reason === "crossSite"
+                ? t("confirm.crossSite", { frame: confirmFill.info.frameHost, top: confirmFill.info.topHost })
+                : t("confirm.insecure", { frame: confirmFill.info.frameHost })}
+            </p>
+            <div class="row">
+              <button class="primary" onclick={() => fill(confirmFill!.id, true)}>{t("confirm.fill")}</button>
+              <button onclick={() => (confirmFill = null)}>{t("cancel")}</button>
+            </div>
+          </div>
+        {/if}
+        {#if error}<p class="error pad" role="alert" style="padding-bottom:0">{error}</p>{/if}
+        <p class="small pad ok" role="status" style="padding-bottom:0;padding-top:{flash ? '0.5rem' : 0};margin:0">{flash}</p>
+
+        {#if view === "list"}
+          {#if pendingSave}
+            <div class="card banner stack">
+              <span class="small">
+                {pendingSave.existingId
+                  ? t("pending.update", { host: new URL(pendingSave.url).hostname })
+                  : t("pending.new", { host: new URL(pendingSave.url).hostname })}
+                {#if pendingSave.username}<b>{pendingSave.username}</b>{/if}
+              </span>
+              <div class="row">
+                <button
+                  class="primary sm"
+                  onclick={() =>
+                    run(async () => {
+                      await rpc({ t: "savePending", tabId: tab!.id! });
+                      pendingSave = null;
+                      await load();
+                    })}
+                >
+                  {pendingSave.existingId ? t("update") : t("save")}
+                </button>
+                <button
+                  class="sm"
+                  onclick={async () => {
+                    await rpc({ t: "dismissPending", tabId: tab!.id! });
+                    pendingSave = null;
+                  }}
+                >
+                  {t("notNow")}
+                </button>
+                <button
+                  class="ghost sm"
+                  onclick={async () => {
+                    await rpc({ t: "neverPending", tabId: tab!.id! });
+                    pendingSave = null;
+                  }}
+                >
+                  {t("never")}
+                </button>
+              </div>
+            </div>
+          {/if}
+          <div bind:this={listEl}>
+            {#if matching.length}
+              <h2 class="section">{t("thisSite")}</h2>
+              <ul class="list">
+                {#each matching as it (it.id)}
+                  <li class="item">
+                    <button class="item-main" data-row onclick={() => open(it.id)}>
+                      <span class="ticon"><Icon name={TYPE_ICON[it.type] ?? "box"} /></span>
+                      <span class="txt"><span class="ellipsis">{it.title}</span><span class="t2 ellipsis">{it.subtitle}</span></span>
+                    </button>
+                    <button class="primary sm" onclick={() => fill(it.id)}>{t("fill")}</button>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+            <h2 class="section">{q ? t("results") : t("allItems")}</h2>
+            {#if !others.length && !matching.length}
+              <p class="pad small muted" style="margin:0">{q ? t("noResults") : t("noItems")}</p>
+            {/if}
+            <ul class="list">
+              {#each others.slice(0, 200) as it (it.id)}
+                <li class="item">
+                  <button class="item-main" data-row onclick={() => open(it.id)}>
+                    <span class="ticon"><Icon name={TYPE_ICON[it.type] ?? "box"} /></span>
+                    <span class="txt"><span class="ellipsis">{it.title}</span><span class="t2 ellipsis">{it.subtitle}</span></span>
+                    {#if it.favorite}<span class="muted" title={t("favorite")}>
+                        <Icon name="star" size={14} /><span class="sr-only">{t("favorite")}</span>
+                      </span>{/if}
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {:else if view === "detail" && selected}
+          {@const p = selected.p}
+          <div class="pad stack">
+            {#if p.type === "login"}
+              <dl class="kv">
+                {#if p.username || p.email}
+                  <dt>{t("username")}</dt>
+                  <dd class="ellipsis">{p.username ?? p.email}</dd>
+                  <span class="acts">
+                    <button class="icon" aria-label={t("copyUsername")} title={t("copyUsername")} onclick={() => c(p.username ?? p.email)}>
+                      <Icon name="copy" />
+                    </button>
+                  </span>
+                {/if}
+                {#if p.password}
+                  <dt>{t("password")}</dt>
+                  <dd class="mono">{reveal ? p.password : "••••••••••"}</dd>
+                  <span class="acts">
+                    <button
+                      class="icon"
+                      aria-label={reveal ? t("hidePassword") : t("showPassword")}
+                      title={reveal ? t("hidePassword") : t("showPassword")}
+                      aria-pressed={reveal}
+                      onclick={() => (reveal = !reveal)}
+                    >
+                      <Icon name={reveal ? "eyeOff" : "eye"} />
+                    </button>
+                    <button class="icon" aria-label={t("copyPassword")} title={t("copyPassword")} onclick={() => c(p.password)}>
+                      <Icon name="copy" />
+                    </button>
+                  </span>
+                {/if}
+                {#if code}
+                  <dt>{t("totp")}</dt>
+                  <dd>
+                    <span class="code">{code.code}</span> <span class="muted small">{t("totp.remaining", { s: code.remaining })}</span>
+                  </dd>
+                  <span class="acts">
+                    <button class="icon" aria-label={t("copyCode")} title={t("copyCode")} onclick={() => c(code!.code)}>
+                      <Icon name="copy" />
+                    </button>
+                  </span>
+                {/if}
+                {#each p.urls ?? [] as u, i (i)}
+                  <dt>{t("website")}</dt>
+                  <dd class="ellipsis small">{u.url}</dd>
+                  <span></span>
+                {/each}
+              </dl>
+              <div class="row">
+                {#if tabUrl}<button class="primary spacer" onclick={() => fill(selected!.id)}>{t("fillHere")}</button>{/if}
+                <button onclick={editLogin}><Icon name="pencil" size={14} />{t("edit")}</button>
+              </div>
+            {:else if p.type === "card"}
+              <dl class="kv">
+                {#if p.cardholder}<dt>{t("card.holder")}</dt>
+                  <dd>{p.cardholder}</dd>
+                  <span></span>{/if}
+                <dt>{t("card.number")}</dt>
+                <dd class="mono">{reveal ? p.number : `•••• ${p.number?.slice(-4) ?? ""}`}</dd>
+                <span class="acts">
+                  <button
+                    class="icon"
+                    aria-label={reveal ? t("hidePassword") : t("showPassword")}
+                    aria-pressed={reveal}
+                    onclick={() => (reveal = !reveal)}
+                  >
+                    <Icon name={reveal ? "eyeOff" : "eye"} />
+                  </button>
+                  <button class="icon" aria-label={t("copy")} onclick={() => c(p.number)}><Icon name="copy" /></button>
+                </span>
+                {#if p.expMonth || p.expYear}<dt>{t("card.expiry")}</dt>
+                  <dd class="mono">{p.expMonth}/{p.expYear}</dd>
+                  <span></span>{/if}
+                {#if p.cvv}<dt>{t("card.cvv")}</dt>
+                  <dd class="mono">{reveal ? p.cvv : "•••"}</dd>
+                  <span class="acts">
+                    <button class="icon" aria-label={t("copy")} onclick={() => c(p.cvv)}><Icon name="copy" /></button>
+                  </span>{/if}
+              </dl>
+            {:else if p.type === "alias"}
+              <dl class="kv">
+                <dt>{t("alias")}</dt>
+                <dd class="mono">{p.address}</dd>
+                <span class="acts">
+                  <button class="icon" aria-label={t("copy")} onclick={() => c(p.address)}><Icon name="copy" /></button>
+                </span>
+              </dl>
+            {:else}
+              <p class="small muted" style="margin:0">{t("item.openInVault")}</p>
+            {/if}
+            {#if p.note}<div class="field">{t("note")}<span style="white-space:pre-wrap;color:var(--text)">{p.note}</span></div>{/if}
+          </div>
+        {:else if view === "edit"}
+          <form
+            class="pad stack"
+            onsubmit={(e) => {
+              e.preventDefault();
+              void saveDraft();
+            }}
+          >
+            <label class="field">{t("title")}<input required maxlength="200" bind:value={draft.title} /></label>
+            <label class="field">{t("username")}<input autocomplete="off" maxlength="512" bind:value={draft.username} /></label>
+            <div class="field">
+              <label for="draft-pw">{t("password")}</label>
+              <div class="row">
+                <input
+                  id="draft-pw"
+                  class="mono"
+                  type={revealDraft ? "text" : "password"}
+                  autocomplete="new-password"
+                  maxlength="1024"
+                  bind:value={draft.password}
+                />
+                <button
+                  type="button"
+                  class="icon"
+                  aria-label={revealDraft ? t("hidePassword") : t("showPassword")}
+                  title={revealDraft ? t("hidePassword") : t("showPassword")}
+                  aria-pressed={revealDraft}
+                  onclick={() => (revealDraft = !revealDraft)}
+                >
+                  <Icon name={revealDraft ? "eyeOff" : "eye"} />
+                </button>
+                <button type="button" class="icon" aria-label={t("generate")} title={t("generate")} onclick={() => openGenerator(true)}>
+                  <Icon name="wand" />
+                </button>
+              </div>
+            </div>
+            <label class="field">
+              {t("website")}<input inputmode="url" placeholder="https://" maxlength="2048" bind:value={draft.url} />
+            </label>
+            <label class="field">
+              {t("totp.secret")}<input class="mono" autocomplete="off" spellcheck="false" maxlength="1024" bind:value={draft.totp} />
+            </label>
+            <label class="field">{t("note")}<textarea rows="3" maxlength="10000" bind:value={draft.note}></textarea></label>
+            <div class="row">
+              <button class="primary spacer" disabled={busy}>{busy ? t("working") : t("save")}</button>
+              <button type="button" onclick={back}>{t("cancel")}</button>
+            </div>
+          </form>
+        {:else if view === "generator"}
+          <div class="pad stack">
+            <output class="genout" aria-live="polite">{generated}</output>
+            <span class="small muted">{t("gen.bits", { bits: entropy })}</span>
+            <fieldset class="seg">
+              <legend class="sr-only">{t("gen.title")}</legend>
+              <label>
+                <input
+                  type="radio"
+                  name="gen-kind"
+                  checked={!gen.passphrase}
+                  onchange={() => {
+                    gen.passphrase = false;
+                    regenerate();
+                  }}
+                />{t("password")}
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="gen-kind"
+                  checked={gen.passphrase}
+                  onchange={() => {
+                    gen.passphrase = true;
+                    regenerate();
+                  }}
+                />{t("gen.passphrase")}
+              </label>
+            </fieldset>
+            {#if gen.passphrase}
+              <label class="field">
+                {t("gen.words")}: {gen.words}<input type="range" min="3" max="10" bind:value={gen.words} oninput={regenerate} />
+              </label>
+            {:else}
+              <label class="field">
+                {t("gen.length")}: {gen.length}<input type="range" min="8" max="64" bind:value={gen.length} oninput={regenerate} />
+              </label>
+              <label class="check"><input type="checkbox" bind:checked={gen.symbols} onchange={regenerate} />{t("gen.symbols")}</label>
+            {/if}
+            <label class="check"><input type="checkbox" bind:checked={gen.upper} onchange={regenerate} />{t("gen.uppercase")}</label>
+            <label class="check"><input type="checkbox" bind:checked={gen.digits} onchange={regenerate} />{t("gen.digits")}</label>
+            <div class="row">
+              <button onclick={regenerate}><Icon name="refresh" size={14} />{t("gen.again")}</button>
+              <button onclick={() => c(generated)}><Icon name="copy" size={14} />{t("copy")}</button>
+              {#if genFor === "edit"}
+                <button
+                  class="primary spacer"
+                  onclick={() => {
+                    draft.password = generated;
+                    revealDraft = true;
+                    back();
+                  }}
+                >
+                  {t("gen.use")}
+                </button>
+              {/if}
+            </div>
+          </div>
+        {:else if view === "settings"}
+          <div class="pad stack">
+            <h2>{t("settings.security")}</h2>
+            <label class="field">
+              {t("settings.autolock")}
+              <select
+                value={settings.autoLockMin}
+                onchange={(e) => setSettings({ autoLockMin: Number(e.currentTarget.value) as Settings["autoLockMin"] })}
+              >
+                {#each AUTOLOCK as m (m)}<option value={m}>{t(`autolock.${m}` as Key)}</option>{/each}
+              </select>
+            </label>
+            <label class="check">
+              <input
+                type="checkbox"
+                checked={settings.lockOnSystemLock}
+                onchange={(e) => setSettings({ lockOnSystemLock: e.currentTarget.checked })}
+              />{t("settings.systemLock")}
+            </label>
+            <label class="check">
+              <input
+                type="checkbox"
+                checked={settings.inlineMenu}
+                onchange={(e) => setSettings({ inlineMenu: e.currentTarget.checked })}
+              />{t("settings.inline")}
+            </label>
+            <label class="check">
+              <input type="checkbox" checked={clipCheck} onchange={(e) => toggleClipCheck(e.currentTarget.checked)} />{t(
+                "settings.clipCheck",
+              )}
+            </label>
+
+            <h2>{t("settings.appearance")}</h2>
+            <label class="field">
+              {t("settings.theme")}
+              <select value={settings.theme} onchange={(e) => setSettings({ theme: e.currentTarget.value as Settings["theme"] })}>
+                {#each THEMES as th (th)}<option value={th}>{t(`theme.${th}` as Key)}</option>{/each}
+              </select>
+            </label>
+            <fieldset class="seg">
+              <legend class="field" style="margin-bottom:.2rem">{t("settings.mode")}</legend>
+              {#each MODES as m (m)}
+                <label>
+                  <input type="radio" name="mode" checked={settings.mode === m} onchange={() => setSettings({ mode: m })} />{t(
+                    `mode.${m}` as Key,
+                  )}
+                </label>
+              {/each}
+            </fieldset>
+            <label class="field">
+              {t("settings.lang")}
+              <select value={settings.lang} onchange={(e) => setSettings({ lang: e.currentTarget.value as Settings["lang"] })}>
+                {#each LANGS as l (l)}<option value={l}>{t(`lang.${l}` as Key)}</option>{/each}
+              </select>
+            </label>
+
+            <h2>{t("settings.account")}</h2>
+            <span class="small">{t("settings.signedInAs", { email: status.email })}</span>
+            <div class="row">
+              <button onclick={() => status && "baseUrl" in status && chrome.tabs.create({ url: status.baseUrl })}>
+                <Icon name="external" size={14} />{t("openVault")}
+              </button>
+              <button class="danger" onclick={logout}><Icon name="logout" size={14} />{t("logout")}</button>
+            </div>
+          </div>
+        {/if}
+      </div>
+
+      {#if view === "list"}
+        <footer class="footer">
+          <button
+            class="sm"
+            title={t("newAlias.title")}
+            onclick={() => run(async () => c(await rpc<string>({ t: "createAlias", tabUrl })))}
+          >
+            <Icon name="mail" size={14} />{t("newAlias")}
+          </button>
+          <span class="spacer"></span>
+          <button
+            class="icon"
+            aria-label={t("openVault")}
+            title={t("openVault")}
+            onclick={() => status && "baseUrl" in status && chrome.tabs.create({ url: status.baseUrl })}
+          >
+            <Icon name="external" />
+          </button>
+        </footer>
+      {/if}
     {/if}
   </div>
-{/if}
+{/key}

@@ -67,8 +67,9 @@ signs everything out) takes effect immediately rather than when the access token
 
 ### Stolen unlocked device / malware on the device
 
-Out of scope. Auto-lock (default 15 min), clipboard wipe after 30 s and memory clearing on
-lock reduce exposure but cannot defeat local malware.
+Out of scope. Auto-lock (default 15 min; in the extension also on system screen lock and on
+idle), clipboard wipe after 30 s and memory clearing on lock reduce exposure but cannot defeat
+local malware.
 
 ### Stolen locked device (disk image)
 
@@ -83,7 +84,55 @@ Use a strong master password.
 The extension never autofills on page load, only on explicit user action. A login is filled
 only into frames whose origin matches the saved URL by registrable domain (Public Suffix
 List incl. private suffixes), never from https to http. Look-alikes such as
-`example.com.evil.io` or `evil-example.com` do not match (tested).
+`example.com.evil.io` or `evil-example.com` do not match (tested). See "Browser extension"
+below for frames embedded by other sites and invisible fields.
+
+### Browser extension: hostile web pages
+
+The extension runs a content script on every page, so every page is treated as an attacker.
+
+- **Privilege by sender, not by message.** The background classifies each message from
+  browser-provided fields (`sender.id`, `sender.url`, `sender.tab`, `sender.frameId`): only
+  `popup.html` (not web-accessible, so no page can frame it) gets the vault API; content
+  scripts get a four-message API that never returns secrets; every message is validated by a
+  per-type guard that rejects unknown types, fields and sizes (`apps/extension/lib/messages.ts`).
+- **Fill policy** (`lib/policy.ts`). A frame gets a fill payload only if its own URL matches the
+  item and it is the top frame or same-site (eTLD+1) with the top frame. A matching login page
+  framed by another site, or any plain-http page other than localhost, needs an explicit
+  confirmation in the popup or inline menu. The content script re-checks that its origin is
+  the one the command names.
+- **No invisible targets** (`lib/forms.ts`). Right before writing a value, each field must have a
+  real size, an effective opacity ≥ 0.1 across its ancestors (including `filter: opacity()`),
+  no hiding `visibility`/`clip`/`clip-path`, at least half of it left after `overflow`
+  clipping, be inside the document and viewport, and win hit tests (`elementFromPoint`) at its
+  centre and most sample points. This blocks hidden-field harvesting of logins, cards and
+  addresses (tested in e2e).
+- **No fill without a gesture.** Nothing is filled on page load; fills follow a click in the
+  popup or in the inline menu, or the keyboard shortcut. The in-page icon ignores synthetic
+  (`isTrusted: false`) clicks.
+- **Inline menu isolation.** The menu is an extension page (`inline.html`) in an iframe inside
+  a closed shadow root; the page cannot read it, style it, or reach it through `window.frames`.
+  On Chrome its URL is dynamic per session (`use_dynamic_url`). It receives a 192-bit session
+  token from the content script by `postMessage` with the extension origin as explicit target,
+  and the background binds that token to the tab, the requesting frame, and the iframe's frame
+  id on first use; every other exchange goes through `chrome.runtime`. The menu never asks for
+  the master password ("Unlock" opens the real popup), so a spoofed menu has nothing to phish.
+- **Anti-clickjacking.** While the menu is open, the content script checks on every frame that
+  the host element is untouched and fully opaque and that hit tests over the iframe land on
+  it; otherwise the menu closes. Inside the iframe, buttons stay disabled until the frame has
+  been visible for 400 ms; on Chrome, IntersectionObserver v2 (`trackVisibility`) also disables
+  them when the page occludes the frame or applies opacity/transform effects.
+- **Keys.** The Account Key lives in `storage.session` (memory only), explicitly restricted to
+  `TRUSTED_CONTEXTS`. The clipboard is cleared by the background 30 s after a copy, even if the
+  popup closed; with the optional `clipboardRead` permission it first checks (by hash) that the
+  clipboard still holds our text. Browsers offer extensions no way to mark clipboard content as
+  sensitive (excluded from clipboard history/sync), so that is not done.
+- **The instance is always visible.** The popup header shows the server's hostname and its
+  optional display name, as text only (control and bidi characters removed).
+
+Not covered: a compromised renderer of the page process, other extensions with broad
+permissions, and occluding overlays with `pointer-events: none` on browsers without
+IntersectionObserver v2 (Firefox), which hit tests cannot see.
 
 ### Online password guessing
 

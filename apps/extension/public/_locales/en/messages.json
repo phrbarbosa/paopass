@@ -1,0 +1,5 @@
+{
+  "extName": { "message": "PaoPass" },
+  "extDescription": { "message": "Zero-knowledge password manager for your self-hosted PaoPass server." },
+  "cmdAutofill": { "message": "Fill the login for this page" }
+}

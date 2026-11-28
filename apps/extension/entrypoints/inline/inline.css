@@ -1,0 +1,80 @@
+html,
+body {
+  background: transparent;
+  overflow: hidden;
+}
+#app {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.menu {
+  display: flex;
+  flex-direction: column;
+  padding: 0.3rem;
+  max-height: 460px;
+  overflow-y: auto;
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.head .mark {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.opt {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  border-color: transparent;
+  background: transparent;
+  gap: 0.6rem;
+  padding: 0.4rem 0.5rem;
+}
+.opt:focus-visible,
+.opt:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.ticon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  flex: none;
+}
+.txt {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.t2 {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.msg {
+  padding: 0.4rem 0.5rem;
+  margin: 0;
+  font-size: 0.85rem;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.4rem 0.5rem 0.5rem;
+}

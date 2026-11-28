@@ -10,7 +10,7 @@
     "build": "wxt build && wxt build -b firefox --mv3",
     "zip": "wxt zip && wxt zip -b firefox --mv3",
     "typecheck": "wxt prepare && node -e \"require('fs').rmSync('.svelte-check',{recursive:true,force:true})\" && svelte-check --tsgo --tsconfig ./tsconfig.json",
-    "test": "echo extension: covered by e2e"
+    "test": "vitest run"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
@@ -20,6 +20,7 @@
     "svelte": "^5.59.1",
     "svelte-check": "^4.7.8",
     "typescript": "~6.0.3",
+    "vitest": "^5.1.1",
     "web-ext": "^10.8.0",
     "wxt": "^0.21.5"
   },
