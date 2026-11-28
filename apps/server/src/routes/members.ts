@@ -7,6 +7,7 @@
 import { Hono, type Context } from "hono";
 import * as v from "valibot";
 import type { HonoEnv } from "../env.ts";
+import { writeAudit } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { notifyUsers, notifyVault } from "../lib/notify.ts";
 import { SEALED_KEY_MAX, b64u, json, posInt, uuid } from "../lib/schema.ts";
@@ -84,6 +85,12 @@ members.post("/:vid/members", async (c) => {
     if (/UNIQUE|constraint/i.test(String(e))) throw new ApiError("conflict", "already a member");
     throw e;
   }
+  await writeAudit(
+    c.env,
+    c.req.raw,
+    { userId, event: "member.added", detail: { vault: vid, user: body.userId, role: body.role } },
+    { userId: body.userId, event: "member.added", detail: { vault: vid, by: userId, role: body.role } },
+  );
   notifyVault(c, vid);
   notifyUsers(c, [body.userId], "vault-shared");
   return c.body(null, 204);
@@ -131,7 +138,11 @@ members.post("/:vid/rotate", async (c) => {
     db.prepare("SELECT id FROM items WHERE vault_id = ? AND deleted_at IS NULL").bind(vid),
   ]);
   const currentMembers = new Set((mRes!.results as { user_id: string }[]).map((r) => r.user_id));
-  if (body.removeUserId && !currentMembers.has(body.removeUserId)) throw new ApiError("not_found", "not a member");
+  if (body.removeUserId && !currentMembers.has(body.removeUserId)) {
+    // A member whose account was deleted is already gone from the table but still in the manifest.
+    const exists = await db.prepare("SELECT 1 AS x FROM users WHERE id = ?").bind(body.removeUserId).first();
+    if (exists) throw new ApiError("not_found", "not a member");
+  }
   const expectedMembers = [...currentMembers].filter((u) => u !== body.removeUserId).sort();
   const gotMembers = body.members.map((m) => m.userId).sort();
   if (expectedMembers.join() !== gotMembers.join()) throw new ApiError("conflict", "member set changed, sync and retry");
@@ -197,7 +208,19 @@ members.post("/:vid/rotate", async (c) => {
     throw e;
   }
   if (res[1]!.meta.changes !== 1) throw new ApiError("conflict", "vault changed, sync and retry");
+  const removed = body.removeUserId;
+  await writeAudit(
+    c.env,
+    c.req.raw,
+    { userId, event: "vault.rotated", detail: { vault: vid, keyVersion: body.keyVersion } },
+    ...(removed
+      ? [
+          { userId, event: "member.removed" as const, detail: { vault: vid, user: removed } },
+          { userId: removed, event: "member.removed" as const, detail: { vault: vid, by: userId } },
+        ]
+      : []),
+  );
   notifyVault(c, vid);
-  if (body.removeUserId) notifyUsers(c, [body.removeUserId], "vault-removed");
+  if (removed) notifyUsers(c, [removed], "vault-removed");
   return c.body(null, 204);
 });

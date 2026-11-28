@@ -3,8 +3,10 @@ import { Hono } from "hono";
 import * as v from "valibot";
 import { base32Decode, hotp } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
-import { auditStmt } from "../lib/audit.ts";
+import { alertUser } from "../lib/alerts.ts";
+import { AuditLog, auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
+import { LIMITS, enforce } from "../lib/ratelimit.ts";
 import { b64u, json } from "../lib/schema.ts";
 import { openAtRest, openTicket, sealAtRest, sealTicket } from "../lib/tokens.ts";
 import { now, sha256b64u, timingSafeEqual, utf8 } from "../lib/util.ts";
@@ -26,8 +28,18 @@ function recoveryCode() {
   return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8, 12)}`;
 }
 
-export async function hasTwoFactor(env: AppEnv, userId: string): Promise<boolean> {
+export async function hasTotp(env: AppEnv, userId: string): Promise<boolean> {
   return !!(await env.DB.prepare("SELECT 1 AS x FROM twofa WHERE user_id = ?").bind(userId).first());
+}
+
+/** TOTP or at least one WebAuthn credential. */
+export async function hasSecondFactor(env: AppEnv, userId: string): Promise<boolean> {
+  const r = await env.DB.prepare(
+    "SELECT EXISTS (SELECT 1 FROM twofa WHERE user_id = ?1) OR EXISTS (SELECT 1 FROM webauthn_credentials WHERE user_id = ?1) AS x",
+  )
+    .bind(userId)
+    .first<number>("x");
+  return r === 1;
 }
 
 async function totpMatches(secretB32: string, code: string, notBeforeStep: number): Promise<number | null> {
@@ -40,28 +52,31 @@ async function totpMatches(secretB32: string, code: string, notBeforeStep: numbe
   return null;
 }
 
-/** Accepts a current TOTP code (each time step once) or an unused recovery code. */
-export async function verifySecondFactor(env: AppEnv, userId: string, raw: string): Promise<boolean> {
+/** Accepts a current TOTP code (each time step once) or an unused recovery code; says which one matched. */
+export async function verifySecondFactor(env: AppEnv, userId: string, raw: string): Promise<"totp" | "recovery" | null> {
   const row = await env.DB.prepare("SELECT totp_secret, last_step, recovery_codes FROM twofa WHERE user_id = ?")
     .bind(userId)
     .first<{ totp_secret: string; last_step: number; recovery_codes: string }>();
-  if (!row) return false;
+  if (!row) return null;
   const code = raw.replace(/\s/g, "");
   if (/^\d{6}$/.test(code)) {
-    const secret = new TextDecoder().decode(await openAtRest(env, "totp", row.totp_secret));
-    const step = await totpMatches(secret, code, row.last_step);
-    if (step === null) return false;
-    const r = await env.DB.prepare("UPDATE twofa SET last_step = ? WHERE user_id = ? AND last_step < ?").bind(step, userId, step).run();
-    return r.meta.changes === 1;
+    const opened = await openAtRest(env, "totp", row.totp_secret);
+    const step = await totpMatches(new TextDecoder().decode(opened.data), code, row.last_step);
+    if (step === null) return null;
+    const box = opened.stale ? await sealAtRest(env, "totp", opened.data) : row.totp_secret;
+    const r = await env.DB.prepare("UPDATE twofa SET last_step = ?, totp_secret = ? WHERE user_id = ? AND last_step < ?")
+      .bind(step, box, userId, step)
+      .run();
+    return r.meta.changes === 1 ? "totp" : null;
   }
   const hash = await sha256b64u(code.toLowerCase());
   const codes = JSON.parse(row.recovery_codes) as string[];
   // Constant-time membership test (the stored values are hashes, but keep the comparison uniform).
-  if (!codes.reduce((hit, c) => timingSafeEqual(c, hash) || hit, false)) return false;
+  if (!codes.reduce((hit, c) => timingSafeEqual(c, hash) || hit, false)) return null;
   const r = await env.DB.prepare("UPDATE twofa SET recovery_codes = ? WHERE user_id = ? AND recovery_codes = ?")
     .bind(JSON.stringify(codes.filter((x) => !timingSafeEqual(x, hash))), userId, row.recovery_codes)
     .run();
-  return r.meta.changes === 1;
+  return r.meta.changes === 1 ? "recovery" : null;
 }
 
 export const twofa = new Hono<HonoEnv>();
@@ -80,7 +95,7 @@ twofa.get("/", async (c) => {
 twofa.post("/totp/start", async (c) => {
   const { userId } = c.get("auth");
   await requireFreshAuth(c);
-  if (await hasTwoFactor(c.env, userId)) throw new ApiError("conflict", "two-factor is already enabled");
+  if (await hasTotp(c.env, userId)) throw new ApiError("conflict", "two-factor is already enabled");
   const email = await c.env.DB.prepare("SELECT email FROM users WHERE id = ?").bind(userId).first<string>("email");
   const secret = randomBase32(32); // 160 bits
   const issuer = new URL(c.env.INSTANCE_ORIGIN).hostname;
@@ -93,6 +108,7 @@ const Confirm = v.strictObject({ ticket: b64u(2000), code: v.pipe(v.string(), v.
 
 twofa.post("/totp/confirm", async (c) => {
   const { userId, deviceId } = c.get("auth");
+  await enforce(c.env, "2fa:manage", userId, LIMITS.twoFactorManage, { req: c.req.raw, userId });
   const body = await json(c.req.raw, Confirm);
   const t = await openTicket<{ uid: string; secret: string }>(c.env, "2fa-enroll", body.ticket);
   if (t.uid !== userId) throw new ApiError("forbidden", "ticket belongs to another user");
@@ -109,7 +125,7 @@ twofa.post("/totp/confirm", async (c) => {
         JSON.stringify(hashes),
         now(),
       ),
-      auditStmt(c.env, c.req.raw, { userId, event: "2fa.enabled", deviceId }),
+      await auditStmt(c.env, c.req.raw, { userId, event: "2fa.enabled", deviceId }),
     ]);
   } catch {
     throw new ApiError("conflict", "two-factor is already enabled");
@@ -122,11 +138,16 @@ const Disable = v.strictObject({ code: v.pipe(v.string(), v.maxLength(32)) });
 twofa.post("/disable", async (c) => {
   const { userId, deviceId } = c.get("auth");
   await requireFreshAuth(c);
+  await enforce(c.env, "2fa:manage", userId, LIMITS.twoFactorManage, { req: c.req.raw, userId });
   const body = await json(c.req.raw, Disable);
-  if (!(await verifySecondFactor(c.env, userId, body.code))) throw new ApiError("unauthorized", "invalid code");
+  const kind = await verifySecondFactor(c.env, userId, body.code);
+  if (!kind) throw new ApiError("unauthorized", "invalid code");
+  const log = new AuditLog(c.env, c.req.raw);
   await c.env.DB.batch([
+    ...(kind === "recovery" ? [await log.stmt({ userId, event: "twofa.recovery_code_used", deviceId })] : []),
     c.env.DB.prepare("DELETE FROM twofa WHERE user_id = ?").bind(userId),
-    auditStmt(c.env, c.req.raw, { userId, event: "2fa.disabled", deviceId }),
+    await log.stmt({ userId, event: "2fa.disabled", deviceId }),
   ]);
+  alertUser(c, { userId }, "twofa_disabled");
   return c.body(null, 204);
 });

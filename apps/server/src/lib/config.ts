@@ -1,0 +1,62 @@
+import type { AppEnv } from "../env.ts";
+
+export const VERSION = "0.1.0";
+export const MIN_CLIENT = "0.1.0";
+const DEFAULT_SECURITY_CONTACT = "https://github.com/phrbarbosa/paopass/security/advisories/new";
+const MIN_OPAQUE_SETUP_CHARS = 100;
+const MIN_TOKEN_KEY_BYTES = 32;
+
+function parseUrl(s: string): URL | null {
+  try {
+    return new URL(s);
+  } catch {
+    return null;
+  }
+}
+
+export function isLocalOrigin(origin: string): boolean {
+  const u = parseUrl(origin);
+  return !!u && u.protocol === "http:" && u.hostname === "localhost";
+}
+
+export function isHttpsOrigin(origin: string): boolean {
+  return parseUrl(origin)?.protocol === "https:";
+}
+
+function base64urlBytes(s: string): number {
+  return /^[A-Za-z0-9_-]*$/.test(s) ? Math.floor((s.length * 3) / 4) : 0;
+}
+
+let checked: { key: string; problem: string | null } | undefined;
+
+/** A human-readable reason why this instance must not serve the API, or null when it may. */
+export function configProblem(env: AppEnv): string | null {
+  const origin = env.INSTANCE_ORIGIN ?? "";
+  const setup = env.OPAQUE_SERVER_SETUP ?? "";
+  const tokenKey = env.TOKEN_KEY ?? "";
+  const key = `${origin}\n${setup.length}\n${tokenKey.length}\n${base64urlBytes(tokenKey)}`;
+  if (checked?.key === key) return checked.problem;
+  let problem: string | null = null;
+  if (!isHttpsOrigin(origin) && !isLocalOrigin(origin)) {
+    problem = "INSTANCE_ORIGIN must be an https:// origin (plain http is only allowed for http://localhost during development).";
+  } else if (setup.length < MIN_OPAQUE_SETUP_CHARS) {
+    problem = "The OPAQUE_SERVER_SETUP secret is missing or too short. Generate it with the setup script.";
+  } else if (base64urlBytes(tokenKey) < MIN_TOKEN_KEY_BYTES) {
+    problem = "The TOKEN_KEY secret is missing or shorter than 32 bytes (base64url). Generate it with the setup script.";
+  }
+  checked = { key, problem };
+  return problem;
+}
+
+export const instanceName = (env: AppEnv) => (env.INSTANCE_NAME ?? "").trim() || "PaoPass";
+export const requireTwoFactor = (env: AppEnv) => (env.REQUIRE_2FA ?? "").trim().toLowerCase() === "true";
+
+export function securityContact(env: AppEnv): string {
+  const c = (env.SECURITY_CONTACT ?? "").trim() || DEFAULT_SECURITY_CONTACT;
+  return /^[^@\s:]+@[^@\s]+$/.test(c) ? `mailto:${c}` : c;
+}
+
+export function sessionMaxMs(env: AppEnv): number {
+  const days = Number(env.SESSION_MAX_DAYS ?? 90);
+  return (Number.isFinite(days) && days >= 1 ? Math.min(days, 3650) : 90) * 24 * 3600 * 1000;
+}

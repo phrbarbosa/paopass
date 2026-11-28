@@ -3,19 +3,23 @@ import { bodyLimit } from "hono/body-limit";
 import type { AppEnv, HonoEnv } from "./env.ts";
 import { requireAuth } from "./lib/auth.ts";
 import { ApiError, onError } from "./lib/errors.ts";
+import { configGuard, contentTypeGuard, originGuard, securityHeaders } from "./lib/guards.ts";
 import { account } from "./routes/account.ts";
+import { accountLifecycle } from "./routes/account-lifecycle.ts";
 import { aliases, handleEmail } from "./routes/aliases.ts";
 import { admin } from "./routes/admin.ts";
 import { auth } from "./routes/auth.ts";
 import { sync } from "./routes/sync.ts";
 import { realtime } from "./routes/realtime.ts";
 import { twofa } from "./routes/twofa.ts";
+import { webauthn } from "./routes/webauthn.ts";
 import { members } from "./routes/members.ts";
 import { recovery, recoverySettings } from "./routes/recovery.ts";
 import { publicSends, sends } from "./routes/sends.ts";
 import { attachments } from "./routes/attachments.ts";
 import { reauth } from "./routes/reauth.ts";
 import { vaults } from "./routes/vaults.ts";
+import { meta, wellKnown } from "./routes/meta.ts";
 import { runMaintenance } from "./maintenance.ts";
 
 export { RateLimiter } from "./do/rate-limiter.ts";
@@ -26,13 +30,10 @@ export const app = new Hono<HonoEnv>();
 app.onError(onError);
 app.notFound((c) => c.json({ error: "not_found", message: "no such route" }, 404));
 
-app.use("/api/*", async (c, next) => {
-  await next();
-  c.header("Cache-Control", "no-store");
-  c.header("X-Content-Type-Options", "nosniff");
-  c.header("Referrer-Policy", "no-referrer");
-  c.header("Cross-Origin-Resource-Policy", "same-origin");
-});
+app.use("*", securityHeaders);
+app.use("/api/*", configGuard);
+app.use("/api/*", originGuard);
+app.use("/api/*", contentTypeGuard);
 const jsonLimit = bodyLimit({
   maxSize: 4 * 1024 * 1024,
   onError: () => {
@@ -43,12 +44,13 @@ const jsonLimit = bodyLimit({
 app.use("/api/*", (c, next) => (c.req.path.includes("/attachments/") ? next() : jsonLimit(c, next)));
 
 const api = new Hono<HonoEnv>();
-api.get("/health", (c) => c.json({ ok: true, origin: c.env.INSTANCE_ORIGIN, version: "0.1.0" }));
+api.route("/", meta);
 api.route("/auth", auth);
 api.route("/auth/recover", recovery);
 api.use("/sync/*", requireAuth);
 api.use("/vaults/*", requireAuth);
 api.use("/account/*", requireAuth);
+api.use("/account", requireAuth);
 api.use("/admin/*", requireAuth);
 api.use("/aliases/*", requireAuth);
 api.use("/aliases", requireAuth);
@@ -59,8 +61,10 @@ api.route("/vaults", attachments);
 api.route("/vaults", members);
 api.route("/vaults", vaults);
 api.route("/account/2fa", twofa);
+api.route("/account/webauthn", webauthn);
 api.route("/account/recovery", recoverySettings);
 api.route("/account/reauth", reauth);
+api.route("/account", accountLifecycle);
 api.route("/account", account);
 api.route("/admin", admin);
 api.route("/aliases", aliases);
@@ -68,6 +72,7 @@ api.route("/realtime", realtime);
 api.route("/sends", sends);
 api.route("/public/sends", publicSends);
 app.route("/api/v1", api);
+app.route("/.well-known", wellKnown);
 
 export default {
   fetch: app.fetch,

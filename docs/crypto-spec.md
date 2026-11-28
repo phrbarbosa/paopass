@@ -145,6 +145,37 @@ Reset: the client proves `recovery_auth`, receives `wrapped_ak_recovery`, unwrap
 a new OPAQUE record with a new master password and a **new Secret Key**, re-wraps AK under the
 new KEK, and installs a **new** RK. The server revokes every session and clears two-factor.
 
+### 3.7 Changing the master password
+
+The Secret Key and AK stay; only the password-derived layer changes. After a fresh OPAQUE
+re-authentication (which also yields the current `export_key`, hence `KEK_old`), the client runs a
+new OPAQUE registration with `opaque_password(new_password, SK)`, derives `KEK_new` from its
+`export_key` and sends
+
+```
+wrapped_ak' = enc(KEK_new, dec(KEK_old, wrapped_ak), aad("account-key", user_id))
+```
+
+with the new registration record and the `wrapped_ak` it started from. The server replaces record
+and wrapped key in one batch only if its stored `wrapped_ak` still equals that value (otherwise
+409), signs out every other session, logs `password.changed` and e-mails the user. The device then
+re-wraps its local copy of AK (§5.3) with the new password. Other devices keep their old local
+wrap until they log in again with the new password.
+
+### 3.8 Device setup code
+
+A convenience to set up another device: everything needed except the master password.
+
+```
+PPS1-<b64u(0x01 ‖ lp16(origin) ‖ lp16(email) ‖ lp16(SK) ‖ checksum)>
+lp16(x)  = u16be(len(x)) ‖ x            (UTF-8 for text, the 16 raw bytes for SK)
+checksum = SHA-256("paopass/v1/setup-code" ‖ everything before it)[0..2]
+```
+
+It contains the Secret Key, so it is as sensitive as the Emergency Kit (and caught by the
+`paopass-setup-code` gitleaks rule). Parsing rejects a wrong prefix, version, length, encoding or
+checksum. It never contains the master password.
+
 ## 4. Vaults and items
 
 ### 4.1 Vault key (VK)
@@ -231,21 +262,62 @@ those passwords.
 
 - On first login each device creates a non-extractable ECDSA P-256 key pair (WebCrypto) and
   registers its public key (JWK thumbprint, RFC 7638) with the session.
-- The server issues an access token (5 min) and a refresh token (rotating, 30 days idle). Both
-  are bound to the device key thumbprint (`cnf.jkt`).
+- The server issues an access token (5 min) and a refresh token (rotating). Both are bound to
+  the device key thumbprint. A session ends when its refresh token goes unused for 14 days, and in
+  any case `SESSION_MAX_DAYS` (default 90) after login.
+- Access tokens are `pp2.<kid>.<claims>.<HMAC>`, with keys derived from `TOKEN_KEY` by HKDF.
+  During a key rotation `TOKEN_KEY_PREVIOUS` is accepted for verifying tokens and opening sealed
+  tickets and server-side secrets (TOTP seeds are re-sealed under the new key on use), never for
+  issuing.
 - Every API request carries `PP-Proof`, a compact signature by the device key over
   `"paopass/v1/proof" ‖ lp(method) ‖ lp(path+query) ‖ lp(iat) ‖ lp(sha256(access_token)) ‖ lp(sha256(body))`
   (`"stream"` instead of the body hash for streamed attachment uploads). The server rejects
-  proofs older than 60 s, signed by another key, or for a different body. A stolen token alone
-  is useless, and every request also checks that its session hasn't been revoked.
+  proofs more than 30 s off, signed by another key, or for a different body. Proofs of
+  state-changing requests (POST/PUT/PATCH/DELETE, except the read-only `POST /sync`) are single
+  use: the server records SHA-256 of the signature until the proof would be stale anyway. A
+  stolen token alone is useless, and every request also checks that its session is still live.
 - At `login/finish` the device also signs `"paopass/v1/device-login" ‖ lp(sha256(ticket)) ‖ lp(user_id)`:
   knowing a device's public key is not enough to be treated as that (already trusted) device.
 - The refresh token is stored on the device encrypted under AK, so a locked device can't call
   the API at all.
-- Recovery-kit changes and enabling/disabling two-factor require a fresh OPAQUE
-  re-authentication on the same session (within 5 minutes).
+- Step-up: recovery-kit changes, two-factor and security-key changes, revoking a device,
+  deleting a vault, admin invites, disabling, role changes and deletions, changing the master
+  password and deleting the account require a fresh OPAQUE re-authentication on the same session
+  (within 5 minutes).
+- Realtime: the WebSocket ticket (30 s, single use, consumed by the user's hub object) is offered
+  as the subprotocol `paopass.ticket.<ticket>` next to `paopass.v1`, never in the URL.
 - The OPAQUE `session_key` is used once, to authenticate the device-key registration message at
   `login/finish` (HMAC), binding the device key to the authenticated OPAQUE exchange.
+
+### 5.1 Second factors
+
+Required only when a login comes from a device the server doesn't know yet. TOTP (RFC 6238,
+seed encrypted at rest under a `TOKEN_KEY`-derived key, each time step usable once, plus ten
+single-use recovery codes) or WebAuthn. For WebAuthn the relying party is the instance: RP ID =
+hostname of `INSTANCE_ORIGIN`, expected origin = `INSTANCE_ORIGIN`, attestation `none`, user
+verification preferred. The assertion challenge travels inside the sealed login ticket, is
+accepted once, and the stored sign counter must grow (when the authenticator keeps one), so an
+assertion phished on another origin or replayed, or a cloned key, is refused. Two-factor protects
+the login; vault data never depends on it.
+
+### 5.2 Activity log hash chain
+
+Each audit row of a user stores `prev_hash` and
+
+```
+hash = b64u(SHA-256(lp("paopass/v1/audit") ‖ lp(prev_hash) ‖ lp(json[user_id, at, event, device_id, ip, country, ua, detail])))
+```
+
+with `prev_hash = ""` for the first row. Inserts are conditional on the current chain head, so
+concurrent writers can't fork a chain. Clients check every hash and link they fetch and pin the
+newest verified row on the device, so editing, deleting or truncating history is visible. The
+server holds no key here: an operator who rewrites the whole chain can only be caught against
+a device's pin.
+
+### 5.3 Local unlock
+
+Each trusted device keeps `enc(Argon2id(opaque_password, salt), AK, aad("local-account-key", user_id))`
+(m = 64 MiB, t = 3, p = 4) to unlock offline, plus SK and the refresh token encrypted under AK.
 
 ## 6. Exports
 

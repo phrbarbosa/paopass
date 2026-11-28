@@ -18,6 +18,7 @@ import {
   openSelfVaultKey,
   openVaultKey,
   publicKeyFingerprint,
+  rewrapAccountKey,
   rewrapItemKey,
   sealVaultKey,
   selfWrapVaultKey,
@@ -37,6 +38,7 @@ import {
 } from "../crypto/manifest.ts";
 import { KEY_STRETCHING, opaquePassword } from "../crypto/opaque-input.ts";
 import { formatSecretKey, generateSecretKey, parseSecretKey } from "../crypto/secret-key.ts";
+import { formatSetupCode } from "../crypto/setup-code.ts";
 import { sealSend } from "../crypto/send.ts";
 import { decryptFile, encryptFile } from "../crypto/attachment.ts";
 import type { Attachment } from "../items/model.ts";
@@ -49,12 +51,20 @@ import {
   unwrapAkWithRecovery,
   wrapAkForRecovery,
 } from "../crypto/recovery.ts";
+import { type ChainCheck, type ChainedAuditRow, verifyAuditChain } from "../crypto/audit-chain.ts";
 import type { ImportResult } from "../import/types.ts";
 import type { ExportFile } from "../import/paopass.ts";
 import { TRASHED_TAG } from "../import/protonpass.ts";
 import { type ItemPayload, searchableText } from "../items/model.ts";
 import { Api, ApiError, type Tokens } from "./api.ts";
 import { type DeviceKey, generateDeviceKey, jwkThumbprint, signDeviceLogin } from "./device.ts";
+import type {
+  AuthenticationResponseJSON,
+  PublicKeyCredentialCreationOptionsJSON,
+  PublicKeyCredentialRequestOptionsJSON,
+  RegistrationResponseJSON,
+  WebauthnCredentialInfo,
+} from "./webauthn-types.ts";
 
 // ---------- injected platform pieces ----------
 
@@ -169,6 +179,8 @@ interface DeviceState {
   vaultPins?: Record<string, { ownerId: string; kind: "personal" | "shared" }>;
   /** Highest vault key version accepted per vault: a server can't roll a vault back to a retired key. */
   keySeen?: Record<string, number>;
+  /** Newest activity-log row verified on this device: a later rewrite or truncation is detected. */
+  auditPin?: { id: number; hash: string };
 }
 
 const STATE_KEY = "paopass:state";
@@ -214,6 +226,35 @@ export interface AliasInfo {
   lastForwardedAt: number | null;
 }
 
+export type ActivityEvent = Omit<ChainedAuditRow, "userId">;
+
+export interface DeviceInfo {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastSeenAt: number;
+  revokedAt: number | null;
+  current: boolean;
+}
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  role: "owner" | "admin" | "member";
+  createdAt: number;
+  disabledAt: number | null;
+  lastSeenAt: number | null;
+}
+
+export interface AdminInvite {
+  id: string;
+  email: string;
+  role: "admin" | "member";
+  createdAt: number;
+  expiresAt: number;
+  usedAt: number | null;
+}
+
 export interface IntegrityWarning {
   vaultId: string;
   itemId?: string;
@@ -235,6 +276,11 @@ async function persistLocalUnlock(kdf: LocalKdf, pw: string, ak: Uint8Array, use
   const salt = randomBytes(16);
   const luk = await importKey(await kdf(pw, salt));
   return { salt: b64u(salt), wrappedAk: b64u(await encrypt(luk, ak, aad("local-account-key", userId))) };
+}
+
+/** Trust-on-first-use state that survives re-logins of the same user (a server can force a re-login). */
+function trustState(st: DeviceState): Pick<DeviceState, "pins" | "vaultPins" | "manifestSeen" | "keySeen" | "auditPin"> {
+  return { pins: st.pins, vaultPins: st.vaultPins, manifestSeen: st.manifestSeen, keySeen: st.keySeen, auditPin: st.auditPin };
 }
 
 function tokensFrom(s: { accessToken: string; refreshToken: string; expiresIn: number }): Tokens {
@@ -331,8 +377,13 @@ export async function login(
     deviceName: string;
     /** Asked when the account has two-factor enabled and this is a new device. */
     twoFactorCode?: () => Promise<string>;
+    /**
+     * Preferred over the code when the account has a security key: run the WebAuthn ceremony
+     * (e.g. `(o) => startAuthentication({ optionsJSON: o })` from @simplewebauthn/browser).
+     */
+    webauthn?: (options: PublicKeyCredentialRequestOptionsJSON) => Promise<AuthenticationResponseJSON>;
   },
-): Promise<{ session: Session; newDevice: boolean }> {
+): Promise<{ session: Session; newDevice: boolean; twofaRequired: boolean }> {
   await p.opaque.ready;
   const sk = parseSecretKey(o.secretKey);
   const pw = opaquePassword(o.password, sk);
@@ -368,24 +419,18 @@ export async function login(
     email: string;
     role: DeviceState["role"];
     newDevice: boolean;
+    twofa_required?: boolean;
     account: AccountBundle;
     session: { accessToken: string; refreshToken: string; expiresIn: number };
   };
-  let res = await api.public<LoginOk | { twoFactorRequired: true; ticket: string }>("POST", "/auth/login/finish", {
+  const first = await api.public<LoginOk | SecondFactorChallenge>("POST", "/auth/login/finish", {
     ticket: start.ticket,
     finishLoginRequest: fin.finishLoginRequest,
     device: { name: o.deviceName, jwk: device.jwk },
     deviceMac,
     deviceSig: await signDeviceLogin(device, start.ticket, start.userId),
   });
-  for (let attempt = 0; "twoFactorRequired" in res; attempt++) {
-    if (!o.twoFactorCode) throw new ApiError(401, "two_factor_required", "two-factor code required");
-    try {
-      res = await api.public<LoginOk>("POST", "/auth/login/2fa", { ticket: res.ticket, code: await o.twoFactorCode() });
-    } catch (e) {
-      if (!(e instanceof ApiError) || e.code !== "unauthorized" || attempt >= 4) throw e;
-    }
-  }
+  const res = "twoFactorRequired" in first ? await passSecondFactor<LoginOk>(api, first, o) : first;
   const kek = await deriveKek(fin.exportKey, res.userId);
   const account = await unlockAccount(kek, res.userId, res.account);
   const ak = await rawAk(kek, res.userId, res.account);
@@ -404,16 +449,46 @@ export async function login(
     local: await persistLocalUnlock(p.localKdf ?? defaultLocalKdf, pw, ak, res.userId),
     vaultIds: sameUser ? existing.vaultIds : [],
     // Trust-on-first-use state survives re-logins of the same user (a server can force a re-login).
-    ...(sameUser
-      ? { pins: existing.pins, vaultPins: existing.vaultPins, manifestSeen: existing.manifestSeen, keySeen: existing.keySeen }
-      : {}),
+    ...(sameUser ? trustState(existing) : {}),
   };
   ak.fill(0);
   if (existing && !sameUser) await wipeDevice(p.kv, existing);
   await p.kv.set(STATE_KEY, state);
   const session = new Session(p, state, account, tokensFrom(res.session));
   await session.sync();
-  return { session, newDevice: res.newDevice };
+  return { session, newDevice: res.newDevice, twofaRequired: !!res.twofa_required };
+}
+
+interface SecondFactorChallenge {
+  twoFactorRequired: true;
+  ticket: string;
+  methods?: ("totp" | "webauthn")[];
+  webauthn?: PublicKeyCredentialRequestOptionsJSON;
+}
+
+/** A security key when the account has one and the host can run the ceremony; otherwise a code (5 tries). */
+async function passSecondFactor<T>(
+  api: Api,
+  ch: SecondFactorChallenge,
+  o: {
+    twoFactorCode?: () => Promise<string>;
+    webauthn?: (options: PublicKeyCredentialRequestOptionsJSON) => Promise<AuthenticationResponseJSON>;
+  },
+): Promise<T> {
+  const methods = ch.methods ?? ["totp"];
+  if (o.webauthn && ch.webauthn && methods.includes("webauthn")) {
+    return api.public<T>("POST", "/auth/login/webauthn", { ticket: ch.ticket, response: await o.webauthn(ch.webauthn) });
+  }
+  if (!o.twoFactorCode || !methods.includes("totp")) {
+    throw new ApiError(401, "two_factor_required", "two-factor verification required", { methods });
+  }
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await api.public<T>("POST", "/auth/login/2fa", { ticket: ch.ticket, code: await o.twoFactorCode() });
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.code !== "unauthorized" || attempt >= 4) throw e;
+    }
+  }
 }
 
 /**
@@ -463,10 +538,7 @@ export async function recoverAccount(
   });
   const account = await unlockAccount(kek, res.userId, res.account);
   const existing = await p.kv.get<DeviceState>(STATE_KEY);
-  const keep =
-    existing?.userId === res.userId
-      ? { pins: existing.pins, vaultPins: existing.vaultPins, manifestSeen: existing.manifestSeen, keySeen: existing.keySeen }
-      : {};
+  const keep = existing?.userId === res.userId ? trustState(existing) : {};
   if (existing) await wipeDevice(p.kv, existing);
   const state: DeviceState = {
     ...keep,
@@ -621,6 +693,11 @@ export class Session {
     return this.account.publicKeys;
   }
 
+  /** "PPS1-…" code (or QR payload) to set up another device: origin, e-mail and Secret Key, never the password. */
+  setupCode(): string {
+    return formatSetupCode({ origin: new URL(this.p.baseUrl).origin, email: this.email, secretKey: this.secretKey });
+  }
+
   onChange(fn: () => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
@@ -703,6 +780,9 @@ export class Session {
 
   private resyncRequested = false;
 
+  /** The instance requires a second factor and this account has none: only reads and account settings work. */
+  twofaRequired = false;
+
   /**
    * Pull changes. Concurrent calls share one request; a call that arrives while a sync is
    * in flight schedules exactly one more round, so no change notification is lost.
@@ -743,7 +823,7 @@ export class Session {
       if (stopped) return;
       try {
         const { ticket } = await this.api.request<{ ticket: string }>("POST", "/realtime/ticket");
-        const sock = new WS(`${this.api.baseUrl.replace(/^http/, "ws")}/realtime/connect?ticket=${encodeURIComponent(ticket)}`);
+        const sock = new WS(`${this.api.baseUrl.replace(/^http/, "ws")}/realtime/connect`, ["paopass.v1", `paopass.ticket.${ticket}`]);
         ws = sock;
         sock.addEventListener("open", () => {
           retry = 1000;
@@ -771,14 +851,37 @@ export class Session {
     return this.stopRealtime;
   }
 
+  /**
+   * The server purged tombstones newer than our cursor for these vaults: drop their items and
+   * fetch them again from scratch. Highest-version-seen stays, so rollback protection survives.
+   */
+  private async forgetSyncState(vaultIds: string[]): Promise<void> {
+    for (const id of vaultIds) {
+      const c = this.vaultCaches.get(id);
+      if (!c) continue;
+      const reset: VaultCache = { ...c, cursor: 0, items: {} };
+      this.vaultCaches.set(id, reset);
+      await this.p.kv.set(vaultKeyName(id), reset);
+    }
+  }
+
   private async doSync(): Promise<void> {
     for (let round = 0; round < 50; round++) {
       const cursors: Record<string, number> = {};
       for (const [id, c] of this.vaultCaches) cursors[id] = c.cursor;
-      const res = await this.api.request<{
-        vaults: Array<Omit<VaultCache, "items" | "maxVersion" | "cursor"> & { cursor: number; more: boolean; items: ServerItem[] }>;
-        removed: string[];
-      }>("POST", "/sync", { vaults: cursors });
+      const res = await this.api.request<
+        | {
+            vaults: Array<Omit<VaultCache, "items" | "maxVersion" | "cursor"> & { cursor: number; more: boolean; items: ServerItem[] }>;
+            removed: string[];
+            twofa_required?: boolean;
+          }
+        | { resync_required: true; stale: string[] }
+      >("POST", "/sync", { vaults: cursors });
+      if ("resync_required" in res) {
+        await this.forgetSyncState(res.stale);
+        continue;
+      }
+      this.twofaRequired = !!res.twofa_required;
       let more = false;
       for (const v of res.vaults) {
         const prev = this.vaultCaches.get(v.id);
@@ -1264,6 +1367,13 @@ export class Session {
     await this.sync();
   }
 
+  /** Delete a shared vault you own (the personal vault can't be deleted). Needs the master password. */
+  async deleteVault(vaultId: string, masterPassword: string): Promise<void> {
+    await this.reauthenticate(masterPassword);
+    await this.api.request("DELETE", `/vaults/${encodeURIComponent(vaultId)}`);
+    await this.sync();
+  }
+
   /** Everything this account can read, decrypted, in the PaoPass export format. */
   exportData(): ExportFile {
     return {
@@ -1355,6 +1465,11 @@ export class Session {
 
   /** Prove the master password (and Secret Key) again over OPAQUE; required for sensitive changes. */
   async reauthenticate(masterPassword: string): Promise<void> {
+    await this.reauthExportKey(masterPassword);
+  }
+
+  /** Step-up that also returns the OPAQUE export key (the current KEK's input). */
+  private async reauthExportKey(masterPassword: string): Promise<string> {
     await this.p.opaque.ready;
     const pw = opaquePassword(masterPassword, fromB64u(this.st.secretKey));
     const { clientLoginState, startLoginRequest } = this.p.opaque.client.startLogin({ password: pw });
@@ -1372,6 +1487,156 @@ export class Session {
     });
     if (!fin) throw new ApiError(401, "invalid_credentials", "wrong master password");
     await this.api.request("POST", "/account/reauth/finish", { ticket: start.ticket, finishLoginRequest: fin.finishLoginRequest });
+    return fin.exportKey;
+  }
+
+  // ----- account -----
+
+  /**
+   * Change the master password, keeping the Secret Key and the Account Key (crypto-spec §3.7):
+   * new OPAQUE registration, AK re-wrapped under the new KEK, local unlock re-wrapped with the new
+   * password. Every other session is signed out; other devices must log in with the new password.
+   */
+  async changeMasterPassword(currentPassword: string, newPassword: string): Promise<void> {
+    const oldKek = await deriveKek(await this.reauthExportKey(currentPassword), this.userId);
+    const sk = fromB64u(this.st.secretKey);
+    const pw = opaquePassword(newPassword, sk);
+    const { clientRegistrationState, registrationRequest } = this.p.opaque.client.startRegistration({ password: pw });
+    const start = await this.api.request<{ registrationResponse: string; ticket: string; serverIdentifier: string; wrappedAk: string }>(
+      "POST",
+      "/account/password/start",
+      { registrationRequest },
+    );
+    const fin = this.p.opaque.client.finishRegistration({
+      password: pw,
+      clientRegistrationState,
+      registrationResponse: start.registrationResponse,
+      identifiers: { client: this.userId, server: start.serverIdentifier },
+      keyStretching: KEY_STRETCHING,
+    });
+    const newKek = await deriveKek(fin.exportKey, this.userId);
+    const wrappedAk = await rewrapAccountKey(oldKek, newKek, this.userId, start.wrappedAk);
+    await this.api.request("POST", "/account/password/finish", {
+      ticket: start.ticket,
+      registrationRecord: fin.registrationRecord,
+      wrappedAk,
+      previousWrappedAk: start.wrappedAk,
+    });
+    const akRaw = await rawAk(newKek, this.userId, { ...this.st.bundle, wrappedAk });
+    try {
+      this.st.bundle = { ...this.st.bundle, wrappedAk };
+      this.st.local = await persistLocalUnlock(this.p.localKdf ?? defaultLocalKdf, pw, akRaw, this.userId);
+      await this.p.kv.set(STATE_KEY, this.st);
+    } finally {
+      akRaw.fill(0);
+    }
+  }
+
+  /**
+   * Delete this account and everything it owns, then wipe this device. Refused (409
+   * owns_shared_vault) while you own a vault shared with others, and for the instance owner.
+   */
+  async deleteAccount(masterPassword: string): Promise<void> {
+    await this.reauthenticate(masterPassword);
+    await this.api.request("DELETE", "/account");
+    this.lock();
+    await wipeDevice(this.p.kv, this.st);
+  }
+
+  // ----- devices and sessions -----
+
+  async devices(): Promise<DeviceInfo[]> {
+    return (await this.api.request<{ devices: DeviceInfo[] }>("GET", "/account/devices")).devices;
+  }
+
+  /** Revoke a device: its sessions end now and it can't log in again. Needs the master password. */
+  async revokeDevice(deviceId: string, masterPassword: string): Promise<void> {
+    await this.reauthenticate(masterPassword);
+    await this.api.request("DELETE", `/account/devices/${encodeURIComponent(deviceId)}`);
+  }
+
+  /** Sign out every other session of this account (this one stays). */
+  revokeOtherSessions(): Promise<{ revoked: number }> {
+    return this.api.request("POST", "/account/sessions/revoke-others");
+  }
+
+  // ----- administration (instance owner and admins) -----
+
+  async adminUsers(): Promise<AdminUser[]> {
+    return (await this.api.request<{ users: AdminUser[] }>("GET", "/admin/users")).users;
+  }
+
+  async adminInvites(): Promise<AdminInvite[]> {
+    return (await this.api.request<{ invites: AdminInvite[] }>("GET", "/admin/invites")).invites;
+  }
+
+  /** The returned code is shown once; the server keeps only its hash. */
+  async createInvite(
+    email: string,
+    role: "admin" | "member",
+    masterPassword: string,
+  ): Promise<{ code: string; email: string; role: "admin" | "member"; expiresAt: number }> {
+    await this.reauthenticate(masterPassword);
+    return this.api.request("POST", "/admin/invites", { email, role });
+  }
+
+  revokeInvite(id: string): Promise<void> {
+    return this.api.request("DELETE", `/admin/invites/${encodeURIComponent(id)}`);
+  }
+
+  async setUserDisabled(userId: string, disabled: boolean, masterPassword: string): Promise<void> {
+    await this.reauthenticate(masterPassword);
+    await this.api.request("PUT", `/admin/users/${encodeURIComponent(userId)}`, { disabled });
+  }
+
+  /** Owner only. */
+  async setUserRole(userId: string, role: "admin" | "member", masterPassword: string): Promise<void> {
+    await this.reauthenticate(masterPassword);
+    await this.api.request("PUT", `/admin/users/${encodeURIComponent(userId)}/role`, { role });
+  }
+
+  /** Same rules as deleteAccount (409 owns_shared_vault); you can't delete yourself or the owner. */
+  async deleteUser(userId: string, masterPassword: string): Promise<void> {
+    await this.reauthenticate(masterPassword);
+    await this.api.request("DELETE", `/admin/users/${encodeURIComponent(userId)}`);
+  }
+
+  // ----- activity log -----
+
+  /** The account's activity log, newest first. */
+  async activity(o: { before?: number; limit?: number } = {}): Promise<ActivityEvent[]> {
+    const q = new URLSearchParams();
+    if (o.before !== undefined) q.set("before", String(o.before));
+    if (o.limit !== undefined) q.set("limit", String(o.limit));
+    const qs = q.size ? `?${q.toString()}` : "";
+    return (await this.api.request<{ events: ActivityEvent[] }>("GET", `/account/audit${qs}`)).events;
+  }
+
+  /**
+   * Checks the hash chain of the newest 500 activity rows and that the newest row verified
+   * earlier on this device is still there, unchanged. Then pins the current head.
+   */
+  async verifyActivityChain(): Promise<ChainCheck> {
+    const events = await this.activity({ limit: 500 });
+    const rows = events.map((e) => ({ ...e, userId: this.userId })).sort((a, b) => a.id - b.id);
+    const res = verifyAuditChain(rows);
+    if (!res.ok) return res;
+    const pin = this.st.auditPin;
+    const oldest = rows[0];
+    const newest = rows[rows.length - 1];
+    if (pin) {
+      const covered = !!oldest && oldest.id <= pin.id;
+      const pinned = rows.find((r) => r.id === pin.id);
+      if (!newest || newest.id < pin.id || (covered && pinned?.hash !== pin.hash)) {
+        return { ok: false, checked: res.checked, brokenAt: pin.id };
+      }
+    }
+    const head = [...rows].reverse().find((r) => r.hash !== null);
+    if (head?.hash && (head.id !== pin?.id || head.hash !== pin.hash)) {
+      this.st.auditPin = { id: head.id, hash: head.hash };
+      await this.p.kv.set(STATE_KEY, this.st);
+    }
+    return res;
   }
 
   // ----- recovery kit -----
@@ -1418,6 +1683,35 @@ export class Session {
   async disableTwoFactor(code: string, masterPassword: string): Promise<void> {
     await this.reauthenticate(masterPassword);
     return this.api.request("POST", "/account/2fa/disable", { code });
+  }
+
+  // ----- security keys (WebAuthn second factor) -----
+
+  async webauthnCredentials(): Promise<WebauthnCredentialInfo[]> {
+    return (await this.api.request<{ credentials: WebauthnCredentialInfo[] }>("GET", "/account/webauthn")).credentials;
+  }
+
+  /**
+   * Register a security key or passkey as second factor. `create` runs the browser ceremony,
+   * e.g. `(o) => startRegistration({ optionsJSON: o })` from @simplewebauthn/browser.
+   */
+  async addWebauthnCredential(
+    masterPassword: string,
+    name: string,
+    create: (options: PublicKeyCredentialCreationOptionsJSON) => Promise<RegistrationResponseJSON>,
+  ): Promise<{ id: string; name: string }> {
+    await this.reauthenticate(masterPassword);
+    const start = await this.api.request<{ options: PublicKeyCredentialCreationOptionsJSON; ticket: string }>(
+      "POST",
+      "/account/webauthn/register/start",
+    );
+    const response = await create(start.options);
+    return this.api.request("POST", "/account/webauthn/register/finish", { ticket: start.ticket, name, response });
+  }
+
+  async removeWebauthnCredential(id: string, masterPassword: string): Promise<void> {
+    await this.reauthenticate(masterPassword);
+    await this.api.request("DELETE", `/account/webauthn/${encodeURIComponent(id)}`);
   }
 
   // ----- e-mail aliases -----

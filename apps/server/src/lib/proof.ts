@@ -11,7 +11,7 @@ import { concat, lp } from "@paopass/core";
 import { ApiError } from "./errors.ts";
 import { fromB64u, sha256b64u } from "./util.ts";
 
-export const PROOF_MAX_SKEW_S = 60;
+export const PROOF_MAX_SKEW_S = 30;
 
 export async function proofMessage(method: string, url: string, iat: number, token: string, bodyHash: string): Promise<Uint8Array> {
   const u = new URL(url);
@@ -73,4 +73,22 @@ export async function verifyProof(req: Request, token: string, jwk: { x: string;
     await proofMessage(req.method, req.url, iat, token, bodyHash ?? (await requestBodyHash(req))),
   );
   if (!ok) throw new ApiError("unauthorized", "invalid proof");
+}
+
+/**
+ * Single use for proofs of state-changing requests: the hash of the signature is recorded until
+ * the proof would be stale anyway, so a captured request can't be replayed within the skew window.
+ */
+export async function consumeProof(db: D1Database, req: Request): Promise<void> {
+  const header = req.headers.get("PP-Proof") ?? "";
+  const dot = header.indexOf(".");
+  const iat = Number(header.slice(0, dot));
+  const jti = await sha256b64u(header.slice(dot + 1));
+  if (!(await consumeOnce(db, jti, (iat + PROOF_MAX_SKEW_S + 1) * 1000))) throw new ApiError("unauthorized", "replayed request");
+}
+
+/** Records a one-time value (e.g. a WebAuthn challenge) until `exp`; false if it was already used. */
+export async function consumeOnce(db: D1Database, id: string, exp: number): Promise<boolean> {
+  const r = await db.prepare("INSERT OR IGNORE INTO proof_jti (jti, exp) VALUES (?, ?)").bind(id, exp).run();
+  return r.meta.changes === 1;
 }

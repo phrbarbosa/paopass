@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import * as v from "valibot";
 import type { AppEnv, HonoEnv } from "../env.ts";
+import { writeAudit } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { uuid } from "../lib/schema.ts";
 import { now } from "../lib/util.ts";
@@ -14,14 +15,15 @@ export function filesBucket(env: AppEnv): R2Bucket | null {
 }
 const keyOf = (vaultId: string, aid: string) => `v/${vaultId}/${aid}`;
 
-export async function deleteItemAttachments(env: AppEnv, vaultId: string, itemId: string): Promise<void> {
-  const bucket = filesBucket(env);
-  const { results } = await env.DB.prepare("SELECT id FROM attachments WHERE item_id = ? AND vault_id = ?")
-    .bind(itemId, vaultId)
-    .all<{ id: string }>();
-  if (!results.length) return;
-  if (bucket) await bucket.delete(results.map((r) => keyOf(vaultId, r.id)));
-  await env.DB.prepare("DELETE FROM attachments WHERE item_id = ? AND vault_id = ?").bind(itemId, vaultId).run();
+/** The R2 key is queued for deletion (drained by the cron) in the same batch that drops the rows. */
+export function deleteItemAttachments(env: AppEnv, vaultId: string, itemId: string): D1PreparedStatement[] {
+  return [
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO r2_deletions (key, enqueued_at)
+       SELECT 'v/' || vault_id || '/' || id, ? FROM attachments WHERE item_id = ? AND vault_id = ?`,
+    ).bind(now(), itemId, vaultId),
+    env.DB.prepare("DELETE FROM attachments WHERE item_id = ? AND vault_id = ?").bind(itemId, vaultId),
+  ];
 }
 
 export const attachments = new Hono<HonoEnv>();
@@ -58,9 +60,13 @@ attachments.put("/:vid/attachments/:aid", async (c) => {
     // Stream straight to R2; the Worker never buffers the file.
     await filesBucket(c.env)!.put(keyOf(vid, aid), c.req.raw.body, { customMetadata: { itemId } });
   } catch (e) {
-    await c.env.DB.prepare("DELETE FROM attachments WHERE id = ?").bind(aid).run();
+    await c.env.DB.batch([
+      c.env.DB.prepare("INSERT OR IGNORE INTO r2_deletions (key, enqueued_at) VALUES (?, ?)").bind(keyOf(vid, aid), now()),
+      c.env.DB.prepare("DELETE FROM attachments WHERE id = ?").bind(aid),
+    ]);
     throw e;
   }
+  await writeAudit(c.env, c.req.raw, { userId, event: "attachment.added", detail: { vault: vid, size } });
   return c.json({ id: aid, size }, 201);
 });
 
@@ -79,8 +85,15 @@ attachments.delete("/:vid/attachments/:aid", async (c) => {
   const vid = v.parse(uuid, c.req.param("vid"));
   const aid = v.parse(uuid, c.req.param("aid"));
   await requireVaultRole(c.env, vid, c.get("auth").userId, "write");
-  const r = await c.env.DB.prepare("DELETE FROM attachments WHERE id = ? AND vault_id = ?").bind(aid, vid).run();
-  if (r.meta.changes !== 1) throw new ApiError("not_found", "attachment not found");
-  await filesBucket(c.env)!.delete(keyOf(vid, aid));
+  const db = c.env.DB;
+  const [, r] = await db.batch([
+    db
+      .prepare(
+        "INSERT OR IGNORE INTO r2_deletions (key, enqueued_at) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM attachments WHERE id = ? AND vault_id = ?)",
+      )
+      .bind(keyOf(vid, aid), now(), aid, vid),
+    db.prepare("DELETE FROM attachments WHERE id = ? AND vault_id = ?").bind(aid, vid),
+  ]);
+  if (r!.meta.changes !== 1) throw new ApiError("not_found", "attachment not found");
   return c.body(null, 204);
 });

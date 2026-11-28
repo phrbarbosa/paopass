@@ -84,6 +84,23 @@ pnpm --filter @paopass/extension build
 Open the popup, enter `https://pass.example.com`, then log in with e-mail, master password and
 Secret Key. Shortcut: **Ctrl+Shift+L** fills the login for the current site.
 
+## Settings
+
+Vars in `wrangler.production.jsonc`:
+
+| Var                | Default                                  | Meaning                                                                |
+| ------------------ | ---------------------------------------- | ---------------------------------------------------------------------- |
+| `INSTANCE_NAME`    | `PaoPass`                                | Shown in `/api/v1/instance`, alert e-mails and as WebAuthn RP name.    |
+| `SECURITY_CONTACT` | the project's GitHub security advisories | `Contact:` of `/.well-known/security.txt` (URL or e-mail).             |
+| `SESSION_MAX_DAYS` | `90`                                     | Absolute session lifetime; sessions also end after 14 days unused.     |
+| `REQUIRE_2FA`      | `false`                                  | `true`: accounts without TOTP or a security key can only read data.    |
+| `INSTANCE_ORIGIN`  | set by the setup script                  | Must be `https://…` (the API refuses to run otherwise, but localhost). |
+
+Rotating `TOKEN_KEY`: set the old value as the secret `TOKEN_KEY_PREVIOUS`, put a new
+`TOKEN_KEY`, deploy, and delete `TOKEN_KEY_PREVIOUS` after a day or two (old access tokens last
+5 minutes; TOTP seeds are re-encrypted under the new key when used, so keep the old key until
+two-factor users have logged in, or ask them to re-enrol).
+
 ## Updating
 
 ```sh

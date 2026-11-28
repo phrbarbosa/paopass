@@ -3,30 +3,24 @@ import * as v from "valibot";
 import { concat, equalBytes, lp, verifyPublicKeys } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
 import { requireAuth } from "../lib/auth.ts";
-import { auditStmt } from "../lib/audit.ts";
+import { AuditLog, auditStmt, writeAudit } from "../lib/audit.ts";
+import { requireTwoFactor, sessionMaxMs } from "../lib/config.ts";
 import { ApiError } from "../lib/errors.ts";
 import { identifiers, opaqueServer } from "../lib/opaque.ts";
 import { requestBodyHash, verifyProof } from "../lib/proof.ts";
-import { LIMITS, enforce, resetLimit } from "../lib/ratelimit.ts";
+import { LIMITS, enforce, enforceBackoff, ipKey, resetLimit } from "../lib/ratelimit.ts";
 import { SEALED_KEY_MAX, b64u, deviceName, email, json, p256Jwk, publicKeys, uuid } from "../lib/schema.ts";
 import { newSession } from "../lib/sessions.ts";
-import { sendAlert } from "../lib/mail.ts";
-import { hasTwoFactor, verifySecondFactor } from "./twofa.ts";
-import { ACCESS_TTL_S, REFRESH_TTL_MS, issueAccessToken, keys, openTicket, sealTicket } from "../lib/tokens.ts";
-import {
-  clientIp,
-  fromB64u,
-  hmac,
-  hmacKey,
-  jwkThumbprint,
-  now,
-  randomToken,
-  sha256b64u,
-  timingSafeEqual,
-  uuidFromBytes,
-} from "../lib/util.ts";
+import { alertUser } from "../lib/alerts.ts";
+import { hasSecondFactor, hasTotp, verifySecondFactor } from "./twofa.ts";
+import { verifyWebauthnLogin, webauthnLoginOptions } from "./webauthn.ts";
+import { ACCESS_TTL_S, REFRESH_TTL_MS, decoyKey, issueAccessToken, openTicket, sealTicket } from "../lib/tokens.ts";
+import { fromB64u, hmac, hmacKey, jwkThumbprint, now, randomToken, sha256b64u, timingSafeEqual, uuidFromBytes } from "../lib/util.ts";
 
 type Role = "owner" | "admin" | "member";
+
+/** A refresh token unused for this long is dead even before its absolute expiry. */
+const SESSION_IDLE_MS = 14 * 24 * 3600 * 1000;
 
 const RegisterStart = v.strictObject({
   email,
@@ -71,7 +65,7 @@ interface LoginTicket {
 
 /** Decoy id for unknown e-mails so login/start does not reveal which accounts exist. */
 async function decoyUserId(env: AppEnv, mail: string): Promise<string> {
-  return uuidFromBytes(await hmac((await keys(env)).decoy, "decoy-user-id", mail));
+  return uuidFromBytes(await hmac(await decoyKey(env), "decoy-user-id", mail));
 }
 
 async function verifyDeviceLogin(jwk: { x: string; y: string }, sig: string, ticket: string, userId: string): Promise<boolean> {
@@ -98,7 +92,7 @@ export const auth = new Hono<HonoEnv>();
 
 auth.post("/register/start", async (c) => {
   const body = await json(c.req.raw, RegisterStart);
-  await enforce(c.env, `register:ip:${clientIp(c.req.raw)}`, LIMITS.registerIp);
+  await enforce(c.env, "register:ip", ipKey(c.req.raw), LIMITS.registerIp, { req: c.req.raw, userId: null });
 
   let role: Role;
   let inviteHash: string | null = null;
@@ -135,6 +129,7 @@ auth.post("/register/start", async (c) => {
 });
 
 auth.post("/register/finish", async (c) => {
+  await enforce(c.env, "register-finish:ip", ipKey(c.req.raw), LIMITS.registerIp, { req: c.req.raw, userId: null });
   const body = await json(c.req.raw, RegisterFinish);
   const t = await openTicket<RegisterTicket>(c.env, "register", body.ticket);
   if (!verifyPublicKeys(t.uid, body.account.publicKeys)) throw new ApiError("bad_request", "public keys are not self-signed");
@@ -207,7 +202,7 @@ auth.post("/register/finish", async (c) => {
       .prepare("INSERT INTO devices (id, user_id, name, jkt, jwk, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
       .bind(deviceId, t.uid, body.device.name, jkt, JSON.stringify(body.device.jwk), ts, ts),
     sessionStmt,
-    auditStmt(c.env, c.req.raw, { userId: t.uid, event: "account.created", deviceId, detail: { role: t.role } }),
+    await auditStmt(c.env, c.req.raw, { userId: t.uid, event: "account.created", deviceId, detail: { role: t.role } }),
   ];
   if (t.inviteHash) stmts.push(db.prepare("UPDATE invites SET used_by = ? WHERE code_hash = ?").bind(t.uid, t.inviteHash));
 
@@ -224,8 +219,11 @@ auth.post("/register/finish", async (c) => {
 
 auth.post("/login/start", async (c) => {
   const body = await json(c.req.raw, LoginStart);
-  await enforce(c.env, `login:ip:${clientIp(c.req.raw)}`, LIMITS.loginIp);
-  await enforce(c.env, `login:acct:${body.email}`, LIMITS.loginAccount);
+  const ip = ipKey(c.req.raw);
+  const audit = { req: c.req.raw, userId: null };
+  await enforce(c.env, "login:ip", ip, LIMITS.loginIp, audit);
+  await enforce(c.env, "login:email", body.email, LIMITS.loginEmail, audit);
+  await enforceBackoff(c.env, "login:backoff", ip && `${body.email}|${ip}`, audit);
 
   const user = await c.env.DB.prepare("SELECT id, opaque_record FROM users WHERE email = ? AND disabled_at IS NULL")
     .bind(body.email)
@@ -248,7 +246,7 @@ auth.post("/login/finish", async (c) => {
   const t = await openTicket<LoginTicket>(c.env, "login", body.ticket);
   const db = c.env.DB;
   const fail = async () => {
-    if (t.known) await auditStmt(c.env, c.req.raw, { userId: t.uid, event: "login.failure" }).run();
+    if (t.known) await writeAudit(c.env, c.req.raw, { userId: t.uid, event: "login.failure" });
     return new ApiError("unauthorized", "invalid credentials");
   };
   if (!t.known) throw await fail();
@@ -299,14 +297,17 @@ auth.post("/login/finish", async (c) => {
   if (existing?.revoked_at) throw new ApiError("forbidden", "this device was revoked");
 
   // A new device must pass the second factor (if enabled) before it gets a session.
-  if (!existing && (await hasTwoFactor(c.env, user.id))) {
+  if (!existing && (await hasSecondFactor(c.env, user.id))) {
+    const totp = await hasTotp(c.env, user.id);
+    const webauthn = await webauthnLoginOptions(c.env, user.id);
     const ticket = await sealTicket(
       c.env,
       "login-2fa",
-      { uid: user.id, name: body.device.name, jwk: body.device.jwk } satisfies TwoFactorTicket,
+      { uid: user.id, name: body.device.name, jwk: body.device.jwk, ch: webauthn?.challenge } satisfies TwoFactorTicket,
       5 * 60_000,
     );
-    return c.json({ twoFactorRequired: true, ticket });
+    const methods = [...(totp ? ["totp"] : []), ...(webauthn ? ["webauthn"] : [])];
+    return c.json({ twoFactorRequired: true, ticket, methods, ...(webauthn ? { webauthn } : {}) });
   }
   return c.json(await completeLogin(c, user, { name: body.device.name, jwk: body.device.jwk, jkt }, existing?.id));
 });
@@ -315,6 +316,8 @@ interface TwoFactorTicket {
   uid: string;
   name: string;
   jwk: { kty: "EC"; crv: "P-256"; x: string; y: string };
+  /** WebAuthn challenge, when the user has a security key. */
+  ch?: string;
 }
 
 const LoginTwoFactor = v.strictObject({ ticket: b64u(2000), code: v.pipe(v.string(), v.trim(), v.maxLength(32)) });
@@ -322,11 +325,30 @@ const LoginTwoFactor = v.strictObject({ ticket: b64u(2000), code: v.pipe(v.strin
 auth.post("/login/2fa", async (c) => {
   const body = await json(c.req.raw, LoginTwoFactor);
   const t = await openTicket<TwoFactorTicket>(c.env, "login-2fa", body.ticket);
-  await enforce(c.env, `2fa:acct:${t.uid}`, LIMITS.loginAccount);
-  if (!(await verifySecondFactor(c.env, t.uid, body.code))) {
-    await auditStmt(c.env, c.req.raw, { userId: t.uid, event: "login.2fa_failure" }).run();
+  await enforce(c.env, "login:2fa", t.uid, LIMITS.secondFactor, { req: c.req.raw, userId: t.uid });
+  const kind = await verifySecondFactor(c.env, t.uid, body.code);
+  if (!kind) {
+    await writeAudit(c.env, c.req.raw, { userId: t.uid, event: "login.2fa_failure" });
     throw new ApiError("unauthorized", "invalid code");
   }
+  if (kind === "recovery") await writeAudit(c.env, c.req.raw, { userId: t.uid, event: "twofa.recovery_code_used" });
+  return c.json(await finishSecondFactor(c, t));
+});
+
+const LoginWebauthn = v.strictObject({ ticket: b64u(2000), response: v.unknown() });
+
+auth.post("/login/webauthn", async (c) => {
+  const body = await json(c.req.raw, LoginWebauthn);
+  const t = await openTicket<TwoFactorTicket>(c.env, "login-2fa", body.ticket);
+  await enforce(c.env, "login:2fa", t.uid, LIMITS.secondFactor, { req: c.req.raw, userId: t.uid });
+  if (!t.ch || !(await verifyWebauthnLogin(c.env, t.uid, t.ch, body.response))) {
+    await writeAudit(c.env, c.req.raw, { userId: t.uid, event: "login.2fa_failure", detail: { method: "webauthn" } });
+    throw new ApiError("unauthorized", "security key not accepted");
+  }
+  return c.json(await finishSecondFactor(c, t));
+});
+
+async function finishSecondFactor(c: Context<HonoEnv>, t: TwoFactorTicket) {
   const user = await c.env.DB.prepare(
     "SELECT id, email, role, wrapped_ak, wrapped_private_keys, enc_pk, sign_pk, self_sig FROM users WHERE id = ? AND disabled_at IS NULL",
   )
@@ -338,8 +360,8 @@ auth.post("/login/2fa", async (c) => {
     .bind(user.id, jkt)
     .first<{ id: string; revoked_at: number | null }>();
   if (existing?.revoked_at) throw new ApiError("forbidden", "this device was revoked");
-  return c.json(await completeLogin(c, user, { name: t.name, jwk: t.jwk, jkt }, existing?.id));
-});
+  return completeLogin(c, user, { name: t.name, jwk: t.jwk, jkt }, existing?.id);
+}
 
 interface UserRow {
   id: string;
@@ -361,6 +383,7 @@ async function completeLogin(
   const db = c.env.DB;
   const ts = now();
   const deviceId = existingId ?? crypto.randomUUID();
+  const log = new AuditLog(c.env, c.req.raw);
   const stmts: D1PreparedStatement[] = [];
   if (existingId) {
     stmts.push(db.prepare("UPDATE devices SET last_seen_at = ?, name = ? WHERE id = ?").bind(ts, device.name, deviceId));
@@ -369,32 +392,26 @@ async function completeLogin(
       db
         .prepare("INSERT INTO devices (id, user_id, name, jkt, jwk, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
         .bind(deviceId, user.id, device.name, device.jkt, JSON.stringify(device.jwk), ts, ts),
-      auditStmt(c.env, c.req.raw, { userId: user.id, event: "device.new", deviceId, detail: { name: device.name } }),
+      await log.stmt({ userId: user.id, event: "device.new", deviceId, detail: { name: device.name } }),
     );
   }
   const { stmt, issued } = await newSession(c.env, { userId: user.id, deviceId, role: user.role, jwk: device.jwk });
-  stmts.push(stmt, auditStmt(c.env, c.req.raw, { userId: user.id, event: "login.success", deviceId }));
+  stmts.push(stmt, await log.stmt({ userId: user.id, event: "login.success", deviceId }));
   await db.batch(stmts);
-  await resetLimit(c.env, `login:acct:${user.email}`);
+  const ip = ipKey(c.req.raw);
+  await resetLimit(c.env, "login:backoff", ip && `${user.email}|${ip}`);
   if (!existingId) {
     const cf = (c.req.raw as Request & { cf?: { country?: string; city?: string } }).cf;
     const where = [cf?.city, cf?.country].filter(Boolean).join(", ") || "unknown location";
-    c.executionCtx.waitUntil(
-      sendAlert(
-        c.env,
-        user.email,
-        "New sign-in to your PaoPass vault",
-        `A new device signed in to your PaoPass account (${user.email}).\n\n` +
-          `Device: ${device.name}\nWhere: ${where}\nWhen: ${new Date(ts).toUTCString()}\n\n` +
-          `If this wasn't you, open ${c.env.INSTANCE_ORIGIN} on a trusted device, go to Settings → Devices, revoke it, and change your master password.`,
-      ),
-    );
+    alertUser(c, { email: user.email }, "new_device", { Device: device.name, Where: where });
   }
+  const mustEnrol = requireTwoFactor(c.env) && !(await hasSecondFactor(c.env, user.id));
   return {
     userId: user.id,
     email: user.email,
     role: user.role,
     newDevice: !existingId,
+    ...(mustEnrol ? { twofa_required: true } : {}),
     account: {
       wrappedAk: user.wrapped_ak,
       wrappedPrivateKeys: user.wrapped_private_keys,
@@ -407,12 +424,13 @@ async function completeLogin(
 auth.post("/refresh", async (c) => {
   const bodyHash = await requestBodyHash(c.req.raw);
   const body = await json(c.req.raw, Refresh);
-  await enforce(c.env, `refresh:ip:${clientIp(c.req.raw)}`, LIMITS.refresh);
+  await enforce(c.env, "refresh:ip", ipKey(c.req.raw), LIMITS.refresh);
   const db = c.env.DB;
   const hash = await sha256b64u(body.refreshToken);
   const row = await db
     .prepare(
-      `SELECT s.id, s.user_id, s.device_id, s.expires_at, s.revoked_at, d.jwk, d.revoked_at AS device_revoked, u.role, u.disabled_at
+      `SELECT s.id, s.user_id, s.device_id, s.created_at, s.last_used_at, s.expires_at, s.revoked_at,
+              d.jwk, d.revoked_at AS device_revoked, u.role, u.disabled_at
        FROM sessions s JOIN devices d ON d.id = s.device_id JOIN users u ON u.id = s.user_id
        WHERE s.refresh_hash = ?`,
     )
@@ -421,6 +439,8 @@ auth.post("/refresh", async (c) => {
       id: string;
       user_id: string;
       device_id: string;
+      created_at: number;
+      last_used_at: number;
       expires_at: number;
       revoked_at: number | null;
       jwk: string;
@@ -436,11 +456,13 @@ auth.post("/refresh", async (c) => {
       .bind(ts, hash)
       .first<{ id: string; user_id: string; device_id: string }>();
     if (stolen) {
-      await auditStmt(c.env, c.req.raw, { userId: stolen.user_id, event: "session.refresh_reuse", deviceId: stolen.device_id }).run();
+      await writeAudit(c.env, c.req.raw, { userId: stolen.user_id, event: "session.refresh_reuse", deviceId: stolen.device_id });
+      alertUser(c, { userId: stolen.user_id }, "refresh_reuse");
     }
     throw new ApiError("unauthorized", "invalid refresh token");
   }
-  if (row.revoked_at || row.device_revoked || row.disabled_at || row.expires_at < ts) {
+  const idle = ts - row.last_used_at > SESSION_IDLE_MS;
+  if (row.revoked_at || row.device_revoked || row.disabled_at || row.expires_at < ts || idle) {
     throw new ApiError("unauthorized", "session ended");
   }
   const jwk = JSON.parse(row.jwk) as { x: string; y: string };
@@ -451,7 +473,7 @@ auth.post("/refresh", async (c) => {
     .prepare(
       "UPDATE sessions SET prev_refresh_hash = refresh_hash, refresh_hash = ?, last_used_at = ?, expires_at = ? WHERE id = ? AND refresh_hash = ?",
     )
-    .bind(await sha256b64u(next), ts, ts + REFRESH_TTL_MS, row.id, hash)
+    .bind(await sha256b64u(next), ts, Math.min(ts + REFRESH_TTL_MS, row.created_at + sessionMaxMs(c.env)), row.id, hash)
     .run();
   if (rotated.meta.changes !== 1) throw new ApiError("unauthorized", "concurrent refresh");
   const accessToken = await issueAccessToken(c.env, {
@@ -469,7 +491,7 @@ auth.post("/logout", requireAuth, async (c) => {
   const a = c.get("auth");
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), a.sessionId),
-    auditStmt(c.env, c.req.raw, { userId: a.userId, event: "session.logout", deviceId: a.deviceId }),
+    await auditStmt(c.env, c.req.raw, { userId: a.userId, event: "session.logout", deviceId: a.deviceId }),
   ]);
   return c.body(null, 204);
 });

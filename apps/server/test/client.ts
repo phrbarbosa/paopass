@@ -108,6 +108,26 @@ export class TestUser {
       body: body === undefined ? undefined : json,
     });
   }
+
+  /** Step-up re-authentication (fresh OPAQUE proof) for the current session. */
+  async reauth(): Promise<void> {
+    await opaque.ready;
+    const pw = opaquePassword(this.password, this.secretKey);
+    const { clientLoginState, startLoginRequest } = opaque.client.startLogin({ password: pw });
+    const s = await jsonOf<{ loginResponse: string; ticket: string; serverIdentifier: string }>(
+      await this.api("POST", "/account/reauth/start", { startLoginRequest }),
+    );
+    const fin = opaque.client.finishLogin({
+      password: pw,
+      clientLoginState,
+      loginResponse: s.loginResponse,
+      identifiers: { client: this.userId, server: s.serverIdentifier },
+      keyStretching: KS,
+    });
+    if (!fin) throw new Error("reauth: wrong password");
+    const r = await this.api("POST", "/account/reauth/finish", { ticket: s.ticket, finishLoginRequest: fin.finishLoginRequest });
+    if (r.status !== 200) throw new Error(`reauth/finish ${r.status}: ${await r.text()}`);
+  }
 }
 
 export async function register(emailAddr: string, password: string, auth: { bootstrap?: string; invite?: string }): Promise<TestUser> {
@@ -162,13 +182,15 @@ export async function login(
   password: string,
   secretKey: Uint8Array,
   device: Device,
+  opts: { ip?: string } = {},
 ): Promise<{ status: number; body: any; user?: TestUser }> {
   await opaque.ready;
   const pw = opaquePassword(password, secretKey);
   const { clientLoginState, startLoginRequest } = opaque.client.startLogin({ password: pw });
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...(opts.ip ? { "CF-Connecting-IP": opts.ip } : {}) };
   const r1 = await call("/auth/login/start", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({ email: emailAddr, startLoginRequest }),
   });
   if (r1.status !== 200) return { status: r1.status, body: await r1.json() };
@@ -187,7 +209,7 @@ export async function login(
   );
   const r2 = await call("/auth/login/finish", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({
       ticket: s.ticket,
       finishLoginRequest: fin.finishLoginRequest,

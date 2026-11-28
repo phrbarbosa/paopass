@@ -1,10 +1,12 @@
 import { Hono } from "hono";
 import * as v from "valibot";
 import type { HonoEnv } from "../env.ts";
+import { alertUser } from "../lib/alerts.ts";
 import { auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { uuid } from "../lib/schema.ts";
 import { now } from "../lib/util.ts";
+import { requireFreshAuth } from "./reauth.ts";
 
 export const account = new Hono<HonoEnv>();
 
@@ -22,23 +24,45 @@ account.get("/devices", async (c) => {
 account.delete("/devices/:id", async (c) => {
   const { userId } = c.get("auth");
   const id = v.parse(uuid, c.req.param("id"));
+  await requireFreshAuth(c);
   const ts = now();
   const db = c.env.DB;
   const [r] = await db.batch([
     db.prepare("UPDATE devices SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL").bind(ts, id, userId),
     db.prepare("UPDATE sessions SET revoked_at = ? WHERE device_id = ? AND user_id = ? AND revoked_at IS NULL").bind(ts, id, userId),
-    auditStmt(c.env, c.req.raw, { userId, event: "device.revoked", deviceId: id }),
+    await auditStmt(c.env, c.req.raw, { userId, event: "device.revoked", deviceId: id }),
   ]);
   if (r!.meta.changes !== 1) throw new ApiError("not_found", "device not found");
+  const name = await c.env.DB.prepare("SELECT name FROM devices WHERE id = ?").bind(id).first<string>("name");
+  alertUser(c, { userId }, "device_revoked", { Device: name ?? id });
   return c.body(null, 204);
+});
+
+const AuditPage = v.object({
+  before: v.optional(v.pipe(v.string(), v.toNumber(), v.integer(), v.minValue(1))),
+  limit: v.optional(v.pipe(v.string(), v.toNumber(), v.integer(), v.minValue(1), v.maxValue(500))),
+});
+
+/** The caller's activity log, newest first, with the hash-chain fields needed to verify it. */
+/** Signs out every other session of this account (lost device, shared computer); devices stay trusted. */
+account.post("/sessions/revoke-others", async (c) => {
+  const { userId, sessionId, deviceId } = c.get("auth");
+  const db = c.env.DB;
+  const [r] = await db.batch([
+    db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL").bind(now(), userId, sessionId),
+    await auditStmt(c.env, c.req.raw, { userId, event: "session.revoked_others", deviceId }),
+  ]);
+  return c.json({ revoked: r!.meta.changes });
 });
 
 account.get("/audit", async (c) => {
   const { userId } = c.get("auth");
+  const q = v.parse(AuditPage, c.req.query());
   const { results } = await c.env.DB.prepare(
-    `SELECT at, event, device_id AS deviceId, ip, country, ua FROM audit_log WHERE user_id = ? ORDER BY at DESC LIMIT 200`,
+    `SELECT id, at, event, device_id AS deviceId, ip, country, ua, detail, prev_hash AS prevHash, hash
+     FROM audit_log WHERE user_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
   )
-    .bind(userId)
+    .bind(userId, q.before ?? Number.MAX_SAFE_INTEGER, q.limit ?? 200)
     .all();
   return c.json({ events: results });
 });

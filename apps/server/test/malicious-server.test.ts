@@ -90,7 +90,7 @@ describe("malicious server vs vault keys", () => {
 
   it("can't hand a member a key the owner didn't commit to, nor make the owner seal to injected or substituted keys", async () => {
     const owner = victim!;
-    const inv = await owner.api.request<{ code: string }>("POST", "/admin/invites", { email: "member@example.com", role: "member" });
+    const inv = await owner.createInvite("member@example.com", "member", "victim password");
     const { session: m } = await register(platform(), {
       email: "member@example.com",
       password: "member password",
@@ -156,10 +156,10 @@ describe("malicious server vs vault keys", () => {
   it("closes the gaps found in verification: personal relabel, key rollback, re-login pins, rotation race", async () => {
     const kvA = new MemoryKV();
     const pA = { ...platform(), kv: kvA };
-    const inv = await victim!.api.request<{ code: string }>("POST", "/admin/invites", { email: "alice2@example.com", role: "admin" });
+    const inv = await victim!.createInvite("alice2@example.com", "admin", "victim password");
     const reg = await register(pA, { email: "alice2@example.com", password: "alice2 password", invite: inv.code, deviceName: "a" });
     let a = reg.session;
-    const inv2 = await a.api.request<{ code: string }>("POST", "/admin/invites", { email: "bob2@example.com", role: "member" });
+    const inv2 = await a.createInvite("bob2@example.com", "member", "alice2 password");
     const { session: b } = await register(platform(), {
       email: "bob2@example.com",
       password: "bob2 password",

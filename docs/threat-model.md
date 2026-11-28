@@ -59,11 +59,30 @@ Recommendation: unlock in the extension; treat the web vault as convenience.
 ### Stolen session token / refresh token
 
 Every access token is bound to a non-extractable device key (ECDSA P-256 in WebCrypto) and
-every request carries a signed proof (method, path, time, token hash). A copied token is
-useless without the device. Refresh tokens rotate on use; presenting an old one revokes the
-session (theft detection). Devices can be revoked from any other device, and every API
-request checks that its session is still live, so revocation (and account recovery, which
-signs everything out) takes effect immediately rather than when the access token expires.
+every request carries a signed proof (method, path, time, token hash, body hash). A copied
+token is useless without the device, and a captured state-changing request can't be replayed:
+its proof is single use and valid for 30 s. Refresh tokens rotate on use; presenting an old one
+revokes the session (theft detection) and e-mails the user. Sessions end after 14 days unused
+and at most `SESSION_MAX_DAYS` (default 90) after login. Devices can be revoked from any other
+device (with the master password), "sign out other sessions" needs nothing but the current
+session, and every API request checks that its session is still live, so revocation (and account
+recovery or a password change, which sign everything else out) takes effect immediately.
+
+### Cross-site requests and hostile pages
+
+API responses carry a deny-all CSP, `nosniff`, `X-Frame-Options: DENY`, COOP/CORP same-origin,
+`no-store` and HSTS (https instances). The API refuses requests whose `Origin` is a web origin
+other than the instance (or that the browser marks `Sec-Fetch-Site: cross-site`), and request
+bodies must be JSON (raw bytes only for attachment uploads), so a form or `text/plain` request
+from another site never reaches a handler. Extensions and Origin-less clients are allowed. The
+realtime WebSocket checks the same Origin rules and takes its single-use ticket from the
+subprotocol header, not the URL.
+
+### Misconfigured instance
+
+A public instance without https, or with a missing or short `OPAQUE_SERVER_SETUP`/`TOKEN_KEY`,
+answers every API route with 503 `misconfigured` (health says `ok: false`) instead of running
+insecurely.
 
 ### Stolen unlocked device / malware on the device
 
@@ -75,9 +94,16 @@ local malware.
 
 The device stores the Secret Key, an Argon2id(64 MiB, t=3)-wrapped Account Key, and a refresh
 token encrypted under that Account Key. An attacker must guess the master password at Argon2id
-cost per guess before they can decrypt anything or even talk to the server. Sensitive account
-changes (recovery kit, two-factor) additionally need a fresh OPAQUE proof of the password.
-Use a strong master password.
+cost per guess before they can decrypt anything or even talk to the server. Sensitive actions
+(recovery kit, second factors, revoking devices, deleting vaults or the account, admin actions,
+changing the password) additionally need a fresh OPAQUE proof of the password, so an unlocked
+but unattended session can't do them. Use a strong master password.
+
+**Residual risk:** this local copy (IndexedDB / extension storage) allows an **offline**
+dictionary attack on the master password at Argon2id cost, without any server rate limit,
+because the Secret Key sits next to it. Disk encryption and a strong password are the defence.
+After a password change, other devices keep a copy wrapped with the old password until they log
+in again.
 
 ### Phishing / look-alike domains (autofill)
 
@@ -134,10 +160,22 @@ Not covered: a compromised renderer of the page process, other extensions with b
 permissions, and occluding overlays with `pointer-events: none` on browsers without
 IntersectionObserver v2 (Firefox), which hit tests cannot see.
 
-### Online password guessing
+### Online password guessing and abuse
 
-OPAQUE makes each guess an online round trip; per-account and per-IP rate limits apply
-(Durable Object counters). Unknown e-mails get a stable decoy response (no enumeration).
+OPAQUE makes each guess an online round trip. Login attempts back off exponentially per
+(e-mail, client IP or IPv6 /64), so a guesser is slowed without locking the owner out from
+elsewhere; a much higher per-e-mail ceiling and a per-IP ceiling sit on top. Second-factor codes,
+re-authentication, registration and recovery, Send, alias, invite and realtime-ticket creation
+are limited too, plus a general 600 requests/min per account. A public Send locks for an hour
+after 10 wrong keys or passwords from anywhere, even for the right key. The first refusal per
+key and window is logged. Unknown e-mails get a stable decoy response (no enumeration).
+
+### Phishing of the second factor
+
+TOTP codes can be phished in real time. WebAuthn security keys can't: the assertion is bound to
+the instance origin and RP ID, its challenge is single use, and a sign counter that doesn't grow
+(a cloned key) is refused. With `REQUIRE_2FA`, accounts without a second factor can read but not
+change data until they enrol one.
 
 ### Account takeover via e-mail / recovery
 
@@ -151,6 +189,21 @@ data is gone — deliberately.
 ### Alias abuse
 
 Unknown, disabled or suspended aliases are rejected at SMTP time; nothing is stored.
+
+### Tampering with the activity log
+
+Each user's activity log is a SHA-256 hash chain and devices pin the newest row they verified:
+an edited, deleted or truncated entry is detected. A server that rewrites the whole chain before
+a device ever saw it is not (there is no key the server lacks). Admin actions appear in both the
+admin's and the target's log.
+
+### Data retention
+
+Deleted vaults are purged with their files 30 days later, item tombstones after 90 days (devices
+that slept past that resync), and file objects go through a deletion queue drained by the daily
+cron, which also deletes orphaned objects. Deleting an account removes all of its rows and files
+and leaves one tombstone event (user id only) in the instance log; it is refused while the account
+owns a vault shared with others.
 
 ## Review log
 
@@ -173,6 +226,11 @@ Unknown, disabled or suspended aliases are rejected at SMTP time; nothing is sto
   affected (its id is inside your encrypted account bundle), and once seen, owners, keys and
   versions are pinned on that device across re-logins.
 
+- Offline guessing against a stolen device's local unlock copy (see above).
+- A member who leaves (or whose account is deleted) keeps whatever they already decrypted;
+  the owner should rotate the vault key and change those passwords.
+- Rate limits live in Durable Objects and a per-colo Workers rate limiter; a distributed attacker
+  with many /64s is slowed per network, not stopped.
 - No external audit yet.
 - JavaScript cannot guarantee secret erasure from memory.
 - Ed25519 signatures are not post-quantum (forgery, not decryption, would be affected).

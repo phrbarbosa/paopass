@@ -41,8 +41,4 @@ export function uuidFromBytes(b: Uint8Array): string {
   return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20, 32)}`;
 }
 
-export function clientIp(req: Request): string {
-  return req.headers.get("CF-Connecting-IP") ?? "unknown";
-}
-
 export { b64u, fromB64u, utf8 };

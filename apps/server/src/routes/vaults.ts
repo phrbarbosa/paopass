@@ -1,12 +1,14 @@
 import { Hono } from "hono";
 import * as v from "valibot";
 import type { HonoEnv } from "../env.ts";
+import { auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { MAX_ITEM_CONTENT, SEALED_KEY_MAX, b64u, json, posInt, uuid } from "../lib/schema.ts";
 import { now } from "../lib/util.ts";
 import { requireVaultRole } from "../lib/vault-access.ts";
 import { notifyUsers, notifyVault } from "../lib/notify.ts";
 import { deleteItemAttachments } from "./attachments.ts";
+import { requireFreshAuth } from "./reauth.ts";
 
 const HISTORY_KEEP = 10;
 const MAX_BATCH = 100;
@@ -50,6 +52,7 @@ vaults.post("/", async (c) => {
         )
         .bind(body.id, userId, body.sealedKey, userId, ts),
       db.prepare("UPDATE users SET account_rev = account_rev + 1 WHERE id = ?").bind(userId),
+      await auditStmt(c.env, c.req.raw, { userId, event: "vault.created", detail: { vault: body.id } }),
     ]);
   } catch (e) {
     if (/UNIQUE|constraint/i.test(String(e))) throw new ApiError("conflict", "vault id already exists");
@@ -77,6 +80,7 @@ vaults.delete("/:vid", async (c) => {
   const vid = v.parse(uuid, c.req.param("vid"));
   const m = await requireVaultRole(c.env, vid, userId, "owner");
   if (m.kind === "personal") throw new ApiError("forbidden", "the personal vault cannot be deleted");
+  await requireFreshAuth(c);
   const ts = now();
   const db = c.env.DB;
   await db.batch([
@@ -84,6 +88,7 @@ vaults.delete("/:vid", async (c) => {
     db
       .prepare("UPDATE users SET account_rev = account_rev + 1 WHERE id IN (SELECT user_id FROM vault_members WHERE vault_id = ?)")
       .bind(vid),
+    await auditStmt(c.env, c.req.raw, { userId, event: "vault.deleted", detail: { vault: vid } }),
   ]);
   notifyVault(c, vid);
   return c.body(null, 204);
@@ -207,7 +212,7 @@ vaults.delete("/:vid/items/:iid", async (c) => {
   ]);
   const deleted = res[1]!.results[0] as { rev: number } | undefined;
   if (!deleted) throw new ApiError("conflict", "item changed or already deleted");
-  c.executionCtx.waitUntil(deleteItemAttachments(c.env, vid, iid).catch(() => {}));
+  c.executionCtx.waitUntil(db.batch(deleteItemAttachments(c.env, vid, iid)).catch(() => {}));
   notifyVault(c, vid, deleted.rev);
   return c.json({ rev: deleted.rev });
 });

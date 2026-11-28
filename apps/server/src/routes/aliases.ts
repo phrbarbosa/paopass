@@ -2,8 +2,10 @@ import { Hono } from "hono";
 import * as v from "valibot";
 import { EFF_LARGE, randomInt } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
+import { writeAudit } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
-import { json } from "../lib/schema.ts";
+import { LIMITS, enforce } from "../lib/ratelimit.ts";
+import { aliasAddress, json } from "../lib/schema.ts";
 import { now } from "../lib/util.ts";
 
 const CreateAlias = v.strictObject({
@@ -49,6 +51,7 @@ aliases.post("/", async (c) => {
   const domain = aliasDomain(c.env);
   if (!domain) throw new ApiError("forbidden", "aliases are not enabled on this server");
   const body = await json(c.req.raw, CreateAlias);
+  await enforce(c.env, "alias:create", userId, LIMITS.aliasCreate, { req: c.req.raw, userId });
   const max = Number(c.env.ALIAS_MAX_PER_USER ?? 500);
   const db = c.env.DB;
   const n = await db.prepare("SELECT COUNT(*) AS n FROM aliases WHERE user_id = ?").bind(userId).first<number>("n");
@@ -60,16 +63,20 @@ aliases.post("/", async (c) => {
       .prepare("INSERT OR IGNORE INTO aliases (address, user_id, destination, created_at) VALUES (?, ?, ?, ?)")
       .bind(address, userId, user!.email, now())
       .run();
-    if (r.meta.changes === 1) return c.json({ address, destination: user!.email, enabled: true }, 201);
+    if (r.meta.changes === 1) {
+      await writeAudit(c.env, c.req.raw, { userId, event: "alias.created", detail: { address } });
+      return c.json({ address, destination: user!.email, enabled: true }, 201);
+    }
   }
   throw new ApiError("conflict", "could not allocate a unique alias, try again");
 });
 
 aliases.put("/:address", async (c) => {
   const { userId } = c.get("auth");
+  const address = v.parse(aliasAddress, c.req.param("address"));
   const body = await json(c.req.raw, UpdateAlias);
   const r = await c.env.DB.prepare("UPDATE aliases SET enabled = ? WHERE address = ? AND user_id = ?")
-    .bind(body.enabled ? 1 : 0, c.req.param("address"), userId)
+    .bind(body.enabled ? 1 : 0, address, userId)
     .run();
   if (r.meta.changes !== 1) throw new ApiError("not_found", "alias not found");
   return c.body(null, 204);
@@ -77,8 +84,10 @@ aliases.put("/:address", async (c) => {
 
 aliases.delete("/:address", async (c) => {
   const { userId } = c.get("auth");
-  const r = await c.env.DB.prepare("DELETE FROM aliases WHERE address = ? AND user_id = ?").bind(c.req.param("address"), userId).run();
+  const address = v.parse(aliasAddress, c.req.param("address"));
+  const r = await c.env.DB.prepare("DELETE FROM aliases WHERE address = ? AND user_id = ?").bind(address, userId).run();
   if (r.meta.changes !== 1) throw new ApiError("not_found", "alias not found");
+  await writeAudit(c.env, c.req.raw, { userId, event: "alias.deleted", detail: { address } });
   return c.body(null, 204);
 });
 

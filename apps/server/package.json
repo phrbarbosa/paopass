@@ -21,6 +21,7 @@
   "dependencies": {
     "@paopass/core": "workspace:*",
     "@serenity-kit/opaque": "^1.1.0",
+    "@simplewebauthn/server": "13.3.3",
     "hono": "^4.13.19",
     "valibot": "^1.5.0"
   },

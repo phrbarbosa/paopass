@@ -5,6 +5,15 @@ export const uuid = v.pipe(v.string(), v.uuid());
 export const email = v.pipe(v.string(), v.trim(), v.toLowerCase(), v.maxLength(254), v.email());
 export const posInt = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(Number.MAX_SAFE_INTEGER));
 export const nonNegInt = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(Number.MAX_SAFE_INTEGER));
+export const sendId = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{22}$/, "must be a send id"));
+export const sha256Id = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/, "must be an id"));
+export const aliasAddress = v.pipe(
+  v.string(),
+  v.trim(),
+  v.toLowerCase(),
+  v.maxLength(254),
+  v.regex(/^[a-z0-9][a-z0-9._-]{0,63}@[a-z0-9][a-z0-9.-]{0,189}$/, "must be an alias address"),
+);
 export const deviceName = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(80));
 
 /** Public EC P-256 JWK; any extra members (incl. private "d") are rejected. */

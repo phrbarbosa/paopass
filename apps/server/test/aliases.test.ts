@@ -77,6 +77,7 @@ describe("e-mail aliases", () => {
   it("does not let one user see or manage another user's alias", async () => {
     const { login, Device } = await import("./client.ts");
     const owner = (await login("alias-owner@example.com", "alias owner password", ownerSk!, await Device.create())).user!;
+    await owner.reauth();
     const inv = await jsonOf<{ code: string }>(await owner.api("POST", "/admin/invites", { email: "eve@example.com", role: "member" }));
     const eve = await register("eve@example.com", "eve password 123", { invite: inv.code });
     const a = await jsonOf<{ address: string }>(await owner.api("POST", "/aliases", { mode: "random" }));
