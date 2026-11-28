@@ -13,7 +13,7 @@ one D1 database, two Durable Object classes, and Email Routing for aliases.
 
 ```sh
 pnpm install
-pnpm --filter @paopass/server setup
+pnpm --filter @paopass/server run setup
 ```
 
 The script asks for:
@@ -88,8 +88,8 @@ Secret Key. Shortcut: **Ctrl+Shift+L** fills the login for the current site.
 
 ```sh
 git pull && pnpm install
-pnpm --filter @paopass/server db:migrate
-pnpm --filter @paopass/server deploy
+pnpm --filter @paopass/server run db:migrate
+pnpm --filter @paopass/server run deploy
 ```
 
 ## Backups

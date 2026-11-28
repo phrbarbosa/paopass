@@ -21,13 +21,13 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Dev secrets for local Workers runtime
-        run: pnpm --filter @paopass/server gen-secrets > apps/server/.dev.vars
+        run: pnpm --silent --filter @paopass/server run gen-secrets > apps/server/.dev.vars
       - run: pnpm -r typecheck
       - run: pnpm -r test
       - run: pnpm --filter @paopass/web build
       - run: pnpm --filter @paopass/extension build
       - name: E2E (web vault, system Chrome)
-        run: pnpm --filter @paopass/web e2e
+        run: pnpm --filter @paopass/web run e2e
         env:
           PW_CHANNEL: chrome
       - name: E2E (extension, Chromium)

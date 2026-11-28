@@ -46,7 +46,7 @@ Requirements: Node 22+, pnpm, a Cloudflare account with a domain.
 git clone https://github.com/<you>/paopass && cd paopass
 pnpm install
 npx wrangler login
-pnpm --filter @paopass/server setup     # interactive: domain, D1, secrets, deploy
+pnpm --filter @paopass/server run setup     # interactive: domain, D1, secrets, deploy
 ```
 
 Open `https://<your domain>`, choose **Create account → bootstrap token**, and save the
@@ -58,13 +58,13 @@ Full guide: [docs/self-host.md](docs/self-host.md). Migrating from Proton Pass:
 
 ```sh
 pnpm install
-cp apps/server/.dev.vars.example apps/server/.dev.vars && pnpm --filter @paopass/server gen-secrets > apps/server/.dev.vars
-pnpm --filter @paopass/server db:local
-pnpm --filter @paopass/web build && pnpm --filter @paopass/server dev   # http://localhost:8787
-pnpm --filter @paopass/extension dev                                   # extension with hot reload
+cp apps/server/.dev.vars.example apps/server/.dev.vars && pnpm --silent --filter @paopass/server run gen-secrets > apps/server/.dev.vars
+pnpm --filter @paopass/server run db:local
+pnpm --filter @paopass/web build && pnpm --filter @paopass/server run dev   # http://localhost:8787
+pnpm --filter @paopass/extension run dev                                   # extension with hot reload
 
 pnpm -r typecheck && pnpm -r test                                       # unit + Workers integration tests
-pnpm --filter @paopass/web e2e                                          # Playwright, real Chrome
+pnpm --filter @paopass/web run e2e                                          # Playwright, real Chrome
 pnpm --filter @paopass/web exec playwright test -c playwright.ext.config.ts   # extension e2e (Chromium)
 ```
 

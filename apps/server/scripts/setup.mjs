@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Interactive first-time deployment to your Cloudflare account.
 //
-//   pnpm --filter @paopass/server setup
+//   pnpm --filter @paopass/server run setup
 //
 // What it does (each step is printed before it runs):
 //   1. checks `wrangler whoami`
@@ -85,8 +85,8 @@ if (!existing.includes("OPAQUE_SERVER_SETUP")) {
   console.log("\nSecrets already exist; keeping them (rotating OPAQUE_SERVER_SETUP would lock everyone out).");
 }
 
-console.log("\n$ pnpm --filter @paopass/web build");
-execFileSync("pnpm", ["--filter", "@paopass/web", "build"], { stdio: "inherit", cwd: join(root, "../..") });
+console.log("\n$ pnpm --filter @paopass/web run build");
+execFileSync("pnpm", ["--filter", "@paopass/web", "run", "build"], { stdio: "inherit", cwd: join(root, "../..") });
 execFileSync("node", [join(here, "vendor-opaque.mjs")], { stdio: "inherit" });
 wr(["deploy", "-c", "wrangler.production.jsonc"]);
 
