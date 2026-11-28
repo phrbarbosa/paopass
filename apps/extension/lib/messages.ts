@@ -1,10 +1,29 @@
-import type { ItemPayload, ItemType } from "@paopass/core";
+/**
+ * Message protocol. Four kinds of contexts talk to the background service worker:
+ *
+ *   popup    (extension page popup.html)        → privileged API (`PopupRequest`)
+ *   inline   (extension page inline.html, inside a web page iframe) → `InlineRequest`, bound
+ *            to one inline session token that the background handed to the content script
+ *   content  (content script in a web page frame, untrusted page context) → `ContentRequest`
+ *   offscreen (Chrome offscreen document)        ← `OffscreenCommand` only
+ *
+ * The background classifies the sender from browser-provided fields (`sender.id`,
+ * `sender.url`, `sender.tab`, `sender.frameId`), never from the message, and validates every
+ * message with the guards below before handling it.
+ */
+import type { ItemType } from "@paopass/core";
+import { bool, dict, int, lit, opt, shape, str, union } from "./guard.ts";
+import { FIELD_KEYS, MENU_KINDS, type FieldKey, type MenuKind } from "./fields.ts";
+import type { ConfirmReason } from "./policy.ts";
+import { isSettingsPatch, type Settings } from "./settings.ts";
 
 export type Status =
   | { state: "setup" }
-  | { state: "login"; baseUrl: string }
-  | { state: "locked"; baseUrl: string; email: string }
-  | { state: "unlocked"; baseUrl: string; email: string };
+  | { state: "login"; baseUrl: string; instanceName?: string }
+  | { state: "locked"; baseUrl: string; email: string; instanceName?: string }
+  | { state: "unlocked"; baseUrl: string; email: string; instanceName?: string };
+
+export type LoginResult = { done: true; status: Status } | { done: false; twoFactor: true; invalid: boolean };
 
 export interface ItemSummary {
   id: string;
@@ -24,6 +43,38 @@ export interface PendingSave {
   existingId?: string;
 }
 
+export interface ConfirmInfo {
+  reason: ConfirmReason;
+  frameHost: string;
+  topHost: string;
+}
+
+/** `true` when filled; otherwise the user must confirm (cross-site frame, plain http). */
+export type FillResult = true | { confirm: ConfirmInfo };
+
+/** A login as the popup edits it; the background turns it into an item payload. */
+export interface LoginDraft {
+  title: string;
+  username?: string;
+  password?: string;
+  url?: string;
+  totp?: string;
+  note?: string;
+}
+
+const isDraft = shape({
+  title: str(200, 1),
+  username: opt(str(512)),
+  password: opt(str(1024)),
+  url: opt(str(2048)),
+  totp: opt(str(1024)),
+  note: opt(str(10_000)),
+});
+
+const id = str(64, 1);
+const tabId = int(0);
+const tabUrl = opt(str(8192));
+
 /** Popup → background. */
 export type PopupRequest =
   | { t: "status" }
@@ -35,17 +86,153 @@ export type PopupRequest =
   | { t: "list"; tabUrl?: string; q?: string }
   | { t: "item"; id: string }
   | { t: "totp"; id: string }
-  | { t: "fill"; id: string; tabId: number }
+  | { t: "fill"; id: string; tabId: number; confirm?: boolean }
   | { t: "pendingSave"; tabId: number }
   | { t: "savePending"; tabId: number }
   | { t: "dismissPending"; tabId: number }
-  | { t: "createLogin"; payload: ItemPayload }
-  | { t: "createAlias"; tabUrl?: string };
+  | { t: "neverPending"; tabId: number }
+  | { t: "createLogin"; draft: LoginDraft }
+  | { t: "updateLogin"; id: string; draft: LoginDraft }
+  | { t: "createAlias"; tabUrl?: string }
+  | { t: "copy"; text: string }
+  | { t: "settings" }
+  | { t: "setSettings"; patch: Partial<Settings> };
 
-/** Content script → background. */
-export type ContentRequest = { t: "submitted"; url: string; username: string; password: string };
+export const isPopupRequest = union<PopupRequest>({
+  status: shape({ t: lit("status") }),
+  setServer: shape({ t: lit("setServer"), url: str(2048, 1) }),
+  login: shape({
+    t: lit("login"),
+    email: str(320, 1),
+    password: str(1024, 1),
+    secretKey: str(128, 1),
+    code: opt(str(64)),
+  }),
+  unlock: shape({ t: lit("unlock"), password: str(1024, 1) }),
+  lock: shape({ t: lit("lock") }),
+  logout: shape({ t: lit("logout") }),
+  list: shape({ t: lit("list"), tabUrl, q: opt(str(256)) }),
+  item: shape({ t: lit("item"), id }),
+  totp: shape({ t: lit("totp"), id }),
+  fill: shape({ t: lit("fill"), id, tabId, confirm: opt(bool) }),
+  pendingSave: shape({ t: lit("pendingSave"), tabId }),
+  savePending: shape({ t: lit("savePending"), tabId }),
+  dismissPending: shape({ t: lit("dismissPending"), tabId }),
+  neverPending: shape({ t: lit("neverPending"), tabId }),
+  createLogin: shape({ t: lit("createLogin"), draft: isDraft }),
+  updateLogin: shape({ t: lit("updateLogin"), id, draft: isDraft }),
+  createAlias: shape({ t: lit("createAlias"), tabUrl }),
+  copy: shape({ t: lit("copy"), text: str(4096, 1) }),
+  settings: shape({ t: lit("settings") }),
+  setSettings: shape({ t: lit("setSettings"), patch: isSettingsPatch }),
+});
 
-/** Background → content script. */
-export type ContentCommand = { t: "fill"; expectedOrigin: string; username?: string; password?: string; totp?: string } | { t: "probe" };
+/** Content script → background. The page URL always comes from `sender.url`. */
+export type ContentRequest =
+  | { t: "submitted"; username: string; password: string }
+  | { t: "inline.open"; kind: InlineKind; email: boolean }
+  | { t: "inline.closed"; token: string }
+  | { t: "pendingPrompt" };
+
+const token = str(64, 16);
+
+export const isContentRequest = union<ContentRequest>({
+  submitted: shape({ t: lit("submitted"), username: str(1024), password: str(1024, 1) }),
+  "inline.open": shape({ t: lit("inline.open"), kind: lit(...MENU_KINDS, "save"), email: bool }),
+  "inline.closed": shape({ t: lit("inline.closed"), token }),
+  pendingPrompt: shape({ t: lit("pendingPrompt") }),
+});
+
+/** What the inline frame shows. */
+export type InlineKind = MenuKind | "save";
+
+export interface InlineItem {
+  id: string;
+  type: ItemType;
+  title: string;
+  subtitle: string;
+}
+
+export type InlineState =
+  | { kind: InlineKind; host: string; locked: true }
+  | {
+      kind: InlineKind;
+      host: string;
+      locked: false;
+      items: InlineItem[];
+      /** E-mail field: offer "Create alias". */
+      email: boolean;
+      save?: { host: string; username: string; update: boolean };
+    };
+
+export type SaveAction = "save" | "never" | "dismiss";
+
+/** Inline frame (inline.html) → background. Every request carries its session token. */
+export type InlineRequest =
+  | { t: "inline.hello"; token: string }
+  | { t: "inline.fill"; token: string; id: string; confirm?: boolean }
+  | { t: "inline.fillPassword"; token: string; password: string }
+  | { t: "inline.alias"; token: string }
+  | { t: "inline.save"; token: string; action: SaveAction }
+  | { t: "inline.unlock"; token: string }
+  | { t: "inline.resize"; token: string; height: number }
+  | { t: "inline.close"; token: string };
+
+export const isInlineRequest = union<InlineRequest>({
+  "inline.hello": shape({ t: lit("inline.hello"), token }),
+  "inline.fill": shape({ t: lit("inline.fill"), token, id, confirm: opt(bool) }),
+  "inline.fillPassword": shape({ t: lit("inline.fillPassword"), token, password: str(256, 8) }),
+  "inline.alias": shape({ t: lit("inline.alias"), token }),
+  "inline.save": shape({ t: lit("inline.save"), token, action: lit("save", "never", "dismiss") }),
+  "inline.unlock": shape({ t: lit("inline.unlock"), token }),
+  "inline.resize": shape({ t: lit("inline.resize"), token, height: int(0, 2000) }),
+  "inline.close": shape({ t: lit("inline.close"), token }),
+});
+
+/** Inline result of a fill: done, or the user must confirm first. */
+export type InlineFillResult = { filled: true } | { filled: false; confirm: ConfirmInfo };
+
+export type FillValues = Partial<Record<FieldKey, string>>;
+
+/** Background → content script (sent to one frame with `frameId`). */
+export type ContentCommand =
+  | { t: "probe" }
+  | {
+      t: "fill";
+      /** The content script refuses the command if its own origin differs. */
+      expectedOrigin: string;
+      mode: MenuKind;
+      values: FillValues;
+      /** Fill the form of the field that opened this inline session. */
+      token?: string;
+    }
+  | { t: "inline.close"; token: string }
+  | { t: "inline.resize"; token: string; height: number }
+  | { t: "offerSave" };
+
+export const isContentCommand = union<ContentCommand>({
+  probe: shape({ t: lit("probe") }),
+  fill: shape({
+    t: lit("fill"),
+    expectedOrigin: str(2048, 1),
+    mode: lit(...MENU_KINDS),
+    values: dict(FIELD_KEYS, str(10_000)),
+    token: opt(token),
+  }),
+  "inline.close": shape({ t: lit("inline.close"), token }),
+  "inline.resize": shape({ t: lit("inline.resize"), token, height: int(0, 2000) }),
+  offerSave: shape({ t: lit("offerSave") }),
+});
+
+/** Background → offscreen document (Chrome) / clipboard helper. */
+export type OffscreenCommand =
+  { target: "offscreen"; t: "clip.write"; text: string } | { target: "offscreen"; t: "clip.clear"; hash: string; check: boolean };
+
+const isClipWrite = shape({ target: lit("offscreen"), t: lit("clip.write"), text: str(4096, 1) });
+const isClipClear = shape({ target: lit("offscreen"), t: lit("clip.clear"), hash: str(128, 1), check: bool });
+export const isOffscreenCommand = (v: unknown): v is OffscreenCommand => isClipWrite(v) || isClipClear(v);
+
+/** The inline frame receives its session token from the content script via postMessage. */
+export const isTokenHandoff = shape({ paopass: lit("token"), token });
 
 export type Reply<T = unknown> = { ok: true; data: T } | { ok: false; error: string };

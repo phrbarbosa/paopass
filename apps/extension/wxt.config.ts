@@ -1,18 +1,54 @@
 import { defineConfig } from "wxt";
 
+// Test builds (extension e2e) shorten the clipboard timer at compile time and go to their own
+// output directory, so a shipped build can never contain the shortened value.
+const e2e = !!process.env.WXT_CLIP_CLEAR_MS;
+
 export default defineConfig({
   modules: ["@wxt-dev/module-svelte"],
+  outDir: e2e ? ".output/e2e" : ".output",
   manifest: ({ browser }) => ({
-    name: "PaoPass",
-    description: "Zero-knowledge password manager for your self-hosted PaoPass server.",
-    permissions: ["storage", "activeTab", "scripting", "alarms", "clipboardWrite", "webNavigation"],
-    // Content scripts must run on every site to detect login forms and offer to save logins.
+    name: "__MSG_extName__",
+    description: "__MSG_extDescription__",
+    default_locale: "en",
+    // Every permission is explained for store review in PERMISSIONS.md.
+    permissions: [
+      // storage: server address, settings, encrypted device state (local); the unlocked
+      // Account Key and pending saves (session: memory-only, TRUSTED_CONTEXTS).
+      "storage",
+      // alarms: auto-lock timer and the 30 s clipboard clear, which must survive the MV3
+      // service worker being suspended.
+      "alarms",
+      // clipboardWrite: copy a password/code from the background (offscreen document or
+      // Firefox background page) so it can be cleared after the popup closes.
+      "clipboardWrite",
+      // webNavigation: list a tab's frames and their URLs (browser-provided, not page-provided)
+      // to fill only frames whose origin and top-level site match the item.
+      "webNavigation",
+      // idle: lock when the system locks the screen or after the inactivity period.
+      "idle",
+      // offscreen (Chrome only): a hidden document with a DOM for clipboard access, since the
+      // service worker has none. Firefox uses its background page instead.
+      ...(browser === "firefox" ? [] : ["offscreen"]),
+    ],
+    // clipboardRead is optional and only requested when the user enables "only clear the
+    // clipboard if it still holds what PaoPass copied" in Settings.
+    optional_permissions: ["clipboardRead"],
+    // Content scripts must run on every site to detect login forms, show the inline menu and
+    // offer to save logins; the background needs it to read frame URLs for the fill policy.
     host_permissions: ["<all_urls>"],
     content_security_policy: {
       extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'",
     },
+    // The inline menu is an extension page framed by the content script. On Chrome its URL
+    // uses a per-session dynamic id, so pages cannot guess and frame it themselves.
+    web_accessible_resources: [
+      browser === "firefox"
+        ? { resources: ["inline.html"], matches: ["http://*/*", "https://*/*"] }
+        : { resources: ["inline.html"], matches: ["http://*/*", "https://*/*"], use_dynamic_url: true },
+    ],
     commands: {
-      autofill: { suggested_key: { default: "Ctrl+Shift+L", mac: "Command+Shift+L" }, description: "Fill the login for this page" },
+      autofill: { suggested_key: { default: "Ctrl+Shift+L", mac: "Command+Shift+L" }, description: "__MSG_cmdAutofill__" },
     },
     icons: { 128: "icon.png" },
     ...(browser === "firefox"

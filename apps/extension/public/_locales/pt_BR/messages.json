@@ -1,0 +1,5 @@
+{
+  "extName": { "message": "PaoPass" },
+  "extDescription": { "message": "Gerenciador de senhas de conhecimento zero para o seu servidor PaoPass auto-hospedado." },
+  "cmdAutofill": { "message": "Preencher o login desta página" }
+}
