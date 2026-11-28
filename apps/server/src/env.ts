@@ -5,7 +5,8 @@ export interface AppEnv extends Env {
   /** 32 random bytes, b64u. HMAC key for access tokens and AEAD key for login tickets. */
   TOKEN_KEY: string;
   /** One-time token that allows creating the first (owner) account. */
-  BOOTSTRAP_TOKEN?: string;
+  /** Remove the secret after the owner account exists; the code treats empty as disabled. */
+  BOOTSTRAP_TOKEN: string;
 }
 
 export interface AuthContext {

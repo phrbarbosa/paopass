@@ -692,8 +692,8 @@ export class Session {
   }
 
   /**
-   * Store an import. `mode: "separate"` creates one PaoPass vault per source vault
-   * (names prefixed with nothing); `"merge"` puts everything in the given vault.
+   * Store an import. `mode: "separate"` keeps the source's vault structure (reusing a vault of
+   * ours with the same name); `"merge"` puts everything in the given vault.
    */
   async importResult(
     r: ImportResult,
@@ -704,8 +704,11 @@ export class Session {
     let trashed = 0;
     for (const v of r.vaults) {
       if (!v.items.length) continue;
+      // In "separate" mode, a source vault whose name matches one of ours (e.g. Proton's
+      // "Personal") goes into that vault instead of creating a duplicate.
+      const sameName = this.vaults().find((x) => x.role !== "read" && x.name.trim().toLowerCase() === v.name.trim().toLowerCase());
       const vaultId =
-        opts.mode === "merge" ? (opts.targetVaultId ?? this.personalVaultId!) : await this.createVault(v.name);
+        opts.mode === "merge" ? (opts.targetVaultId ?? this.personalVaultId!) : (sameName?.id ?? (await this.createVault(v.name)));
       const clean = v.items.map((i) => ({ ...i, tags: i.tags?.filter((t) => t !== TRASHED_TAG) }));
       const ids = await this.createItems(vaultId, clean, (n) => opts.onProgress?.(done + n, total));
       done += v.items.length;

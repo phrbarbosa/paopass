@@ -10,6 +10,12 @@
     // Public origin of this instance. Bound into OPAQUE so records can't be replayed elsewhere.
     "INSTANCE_ORIGIN": "http://localhost:8787"
   },
+  // Web vault (apps/web/dist). /api/* always reaches the Worker; everything else is a static asset.
+  "assets": {
+    "directory": "../web/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
   "d1_databases": [
     { "binding": "DB", "database_name": "paopass", "migrations_dir": "./migrations" }
   ],

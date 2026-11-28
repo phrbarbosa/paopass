@@ -12,7 +12,9 @@
     "types": "wrangler types",
     "typecheck": "node scripts/vendor-opaque.mjs && wrangler types && tsc --noEmit",
     "pretest": "node scripts/vendor-opaque.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "gen-secrets": "node scripts/gen-secrets.mjs",
+    "db:local": "wrangler d1 migrations apply paopass --local"
   },
   "dependencies": {
     "@paopass/core": "workspace:*",

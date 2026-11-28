@@ -1,0 +1,123 @@
+import { expect, test, type Page } from "@playwright/test";
+import { strToU8, zipSync } from "fflate";
+import { protonExport } from "../../../packages/core/test/fixtures/protonpass-export.ts";
+
+const EMAIL = "e2e-owner@example.com";
+const PASSWORD = "e2e master password 123";
+
+async function waitVault(page: Page) {
+  await expect(page.getByRole("navigation", { name: "PaoPass" })).toBeVisible({ timeout: 60_000 });
+}
+
+test("create account, import Proton Pass, use items, lock/unlock, second device sync", async ({ page, browser }) => {
+  await page.addInitScript(() => localStorage.setItem("paopass:lang", "en"));
+  await page.goto("/");
+
+  // ---- create the owner account with the bootstrap token
+  await page.getByRole("tab", { name: "Create account" }).click();
+  await page.getByLabel("E-mail").fill(EMAIL);
+  await page.getByText("First account on this server?").click();
+  await page.getByRole("textbox", { name: "Bootstrap token" }).fill("e2e-bootstrap");
+  await page.getByLabel("Master password", { exact: true }).fill(PASSWORD);
+  await page.getByLabel("Confirm master password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Create account" }).click();
+
+  // ---- Emergency Kit
+  await expect(page.getByRole("heading", { name: "Your Emergency Kit" })).toBeVisible({ timeout: 60_000 });
+  const secretKey = (await page.locator(".secret-key").innerText()).trim();
+  expect(secretKey).toMatch(/^PP1-[0-9A-Z]{5}(-[0-9A-Z]{4,5}){5}$/);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download Emergency Kit" }).click();
+  expect((await download).suggestedFilename()).toBe("PaoPass-Emergency-Kit.html");
+  await page.getByLabel("I saved my Secret Key somewhere safe").check();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await waitVault(page);
+
+  // ---- import a (synthetic) Proton Pass ZIP
+  await page.getByRole("button", { name: "Import" }).click();
+  const zip = zipSync({ "Proton Pass/data.json": strToU8(JSON.stringify(protonExport)) });
+  await page.locator('input[type="file"]').setInputFiles({ name: "Proton Pass_export.zip", mimeType: "application/zip", buffer: Buffer.from(zip) });
+  await expect(page.getByText("2 vaults")).toBeVisible();
+  await page.getByRole("button", { name: "Import 8 items" }).click();
+  await expect(page.getByRole("button", { name: /Família/ })).toBeVisible({ timeout: 60_000 });
+
+  // ---- search and open an item; reveal password; TOTP
+  await page.getByPlaceholder(/Search/).fill("forum");
+  await page.getByRole("button", { name: /Example Forum/ }).click();
+  await expect(page.getByRole("heading", { name: /Example Forum/ })).toBeVisible();
+  await page.getByRole("button", { name: "Show" }).first().click();
+  await expect(page.getByText("correct-horse-battery-staple")).toBeVisible();
+  await expect(page.locator(".kv").getByText(/^\d{3} \d{3}$/).first()).toBeVisible();
+  if (process.env.SHOTS) {
+    await page.getByPlaceholder(/Search/).fill("");
+    await page.getByRole("button", { name: /Example Forum/ }).click();
+    await page.screenshot({ path: `${process.env.SHOTS}/desktop-item.png` });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${process.env.SHOTS}/mobile-item.png` });
+    await page.getByRole("button", { name: /Back/ }).first().click();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${process.env.SHOTS}/mobile-list.png` });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.getByPlaceholder(/Search/).fill("forum");
+    await page.getByRole("button", { name: /Example Forum/ }).click();
+  }
+  await page.getByRole("button", { name: "Copy" }).first().click();
+  await expect(page.getByRole("status")).toContainText("Copied");
+
+  // ---- create a new login with a generated password
+  await page.getByRole("button", { name: "+ New item" }).click();
+  await page.getByLabel("Title").fill("My Bank");
+  await page.getByLabel("Username").fill("pedro");
+  await page.getByRole("button", { name: "Generate" }).click();
+  await page.getByRole("button", { name: "Use this password" }).click();
+  await page.getByPlaceholder("https://").first().fill("https://bank.example");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("heading", { name: "My Bank" })).toBeVisible();
+
+  // ---- lock and unlock (offline-capable local unlock)
+  await page.getByRole("button", { name: "🔒 Lock" }).click();
+  await expect(page.getByRole("heading", { name: "Locked" })).toBeVisible();
+  await page.getByLabel("Master password").fill("wrong password!!");
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await expect(page.getByText("Wrong master password")).toBeVisible();
+  await page.getByLabel("Master password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await waitVault(page);
+  await page.getByPlaceholder(/Search/).fill("bank");
+  await expect(page.getByRole("button", { name: /My Bank/ })).toBeVisible();
+
+  // ---- second device: log in with password + Secret Key and edit
+  const ctx2 = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] });
+  const p2 = await ctx2.newPage();
+  await p2.addInitScript(() => localStorage.setItem("paopass:lang", "en"));
+  await p2.goto("/");
+  await p2.getByLabel("E-mail").fill(EMAIL);
+  await p2.getByLabel("Master password").fill(PASSWORD);
+  await p2.getByLabel("Secret Key").fill(secretKey.toLowerCase());
+  await p2.getByRole("button", { name: "Log in" }).last().click();
+  await waitVault(p2);
+  await p2.getByPlaceholder(/Search/).fill("bank");
+  await p2.getByRole("button", { name: /My Bank/ }).click();
+  await p2.getByRole("button", { name: "Edit" }).click();
+  await p2.getByLabel("Title").fill("My Bank (edited on phone)");
+  await p2.getByRole("button", { name: "Save" }).click();
+  await expect(p2.getByRole("heading", { name: "My Bank (edited on phone)" })).toBeVisible();
+
+  // device 1 picks it up on focus
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("button", { name: /My Bank \(edited on phone\)/ })).toBeVisible({ timeout: 15_000 });
+
+  // ---- settings lists both devices; revoke the phone
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByText("This device", { exact: true })).toBeVisible();
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Revoke" }).click();
+  await expect(page.getByRole("button", { name: "Revoke" })).toHaveCount(0);
+
+  // ---- invite flow produces a link
+  await page.getByPlaceholder("E-mail").fill("kid@example.com");
+  await page.getByRole("button", { name: "Create invite" }).click();
+  await expect(page.getByText(/#invite=/)).toBeVisible();
+  await ctx2.close();
+});

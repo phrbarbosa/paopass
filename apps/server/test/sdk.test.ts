@@ -38,7 +38,7 @@ describe("client SDK end to end", () => {
     const imported = await a.importResult(result, { mode: "separate" });
     expect(imported).toEqual({ created: 8, trashed: 1 });
     const names = a.vaults().map((v) => v.name);
-    expect(names).toEqual(expect.arrayContaining(["Personal", "Família"]));
+    expect(names.sort()).toEqual(["Família", "Personal"]); // Proton's "Personal" merged into ours
     expect(a.search("forum")).toHaveLength(1);
     expect(a.search("", { trashed: true }).map((i) => i.payload.title)).toEqual(["Trashed note"]);
 

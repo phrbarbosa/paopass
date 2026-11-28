@@ -1,0 +1,105 @@
+<script lang="ts">
+  import { ApiError, login, register, SecretKeyFormatError } from "@paopass/core";
+  import { app, enterVault, plat } from "../lib/app.svelte.ts";
+  import { t } from "../lib/i18n.ts";
+  import { deviceName } from "../lib/platform.ts";
+
+  const q = new URLSearchParams(location.hash.slice(1) || location.search);
+  let tab = $state<"login" | "create">(q.get("invite") ? "create" : "login");
+  let email = $state(q.get("email") ?? "");
+  let password = $state("");
+  let confirm = $state("");
+  let secretKey = $state("");
+  let invite = $state(q.get("invite") ?? "");
+  let useBootstrap = $state(false);
+  let bootstrap = $state("");
+  let busy = $state(false);
+  let error = $state("");
+
+  function message(e: unknown): string {
+    if (e instanceof SecretKeyFormatError) return `${t("Secret Key")}: ${e.reason === "checksum" ? "typo?" : e.reason}`;
+    if (e instanceof ApiError) return e.message;
+    return String((e as Error)?.message ?? e);
+  }
+
+  async function doLogin(ev: Event) {
+    ev.preventDefault();
+    busy = true;
+    error = "";
+    try {
+      const { session } = await login(plat, { email, password, secretKey, deviceName: deviceName() });
+      password = "";
+      enterVault(session);
+    } catch (e) {
+      error = message(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function doCreate(ev: Event) {
+    ev.preventDefault();
+    error = "";
+    if (password.length < 12) return (error = t("Use at least 12 characters"));
+    if (password !== confirm) return (error = t("Passwords do not match"));
+    busy = true;
+    try {
+      const { session, secretKey: sk } = await register(plat, {
+        email,
+        password,
+        deviceName: deviceName(),
+        ...(useBootstrap ? { bootstrap } : { invite }),
+      });
+      password = confirm = "";
+      history.replaceState(null, "", "/");
+      app.pendingSecretKey = sk;
+      enterVault(session);
+    } catch (e) {
+      error = message(e);
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<div class="center-screen">
+  <div class="auth">
+    <div class="logo"><img src="/icon.svg" alt="" /> PaoPass</div>
+    <div class="card">
+      <div class="tabs" role="tablist">
+        <button role="tab" class:active={tab === "login"} aria-selected={tab === "login"} onclick={() => (tab = "login")}>{t("Log in")}</button>
+        <button role="tab" class:active={tab === "create"} aria-selected={tab === "create"} onclick={() => (tab = "create")}>{t("Create account")}</button>
+      </div>
+
+      {#if tab === "login"}
+        <form class="stack" onsubmit={doLogin}>
+          <label class="field"><span>{t("E-mail")}</span><input type="email" autocomplete="username" required bind:value={email} /></label>
+          <label class="field"><span>{t("Master password")}</span><input type="password" autocomplete="current-password" required bind:value={password} /></label>
+          <label class="field">
+            <span>{t("Secret Key")}</span>
+            <input class="mono" placeholder="PP1-XXXXX-XXXXX-…" autocomplete="off" spellcheck="false" required bind:value={secretKey} />
+          </label>
+          {#if error}<p class="error" role="alert">{error}</p>{/if}
+          <button class="primary" disabled={busy}>{busy ? t("Working…") : t("Log in")}</button>
+        </form>
+      {:else}
+        <form class="stack" onsubmit={doCreate}>
+          <label class="field"><span>{t("E-mail")}</span><input type="email" autocomplete="username" required bind:value={email} /></label>
+          {#if useBootstrap}
+            <label class="field"><span>{t("Bootstrap token")}</span><input autocomplete="off" required bind:value={bootstrap} /></label>
+          {:else}
+            <label class="field"><span>{t("Invite code")}</span><input class="mono" autocomplete="off" required bind:value={invite} /></label>
+          {/if}
+          <label class="check small muted">
+            <input type="checkbox" bind:checked={useBootstrap} />
+            {t("First account on this server? Use the bootstrap token.")}
+          </label>
+          <label class="field"><span>{t("Master password")}</span><input type="password" autocomplete="new-password" minlength="12" required bind:value={password} /></label>
+          <label class="field"><span>{t("Confirm master password")}</span><input type="password" autocomplete="new-password" required bind:value={confirm} /></label>
+          {#if error}<p class="error" role="alert">{error}</p>{/if}
+          <button class="primary" disabled={busy}>{busy ? t("Working…") : t("Create account")}</button>
+        </form>
+      {/if}
+    </div>
+  </div>
+</div>

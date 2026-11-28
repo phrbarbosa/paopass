@@ -1,0 +1,38 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDirs": [
+      "..",
+      "svelte"
+    ],
+    "allowArbitraryExtensions": true,
+    "noEmit": true,
+    "incremental": false,
+    "tsBuildInfoFile": "tsbuildinfo.json"
+  },
+  "files": [
+    "../../../node_modules/.pnpm/svelte-check@4.7.8_picomatch@4.0.7_svelte@5.59.2_typescript@6.0.3/node_modules/svelte-check/dist/src/svelte-shims-v4.d.ts",
+    "../../../node_modules/.pnpm/svelte@5.59.2/node_modules/svelte/svelte-html.d.ts"
+  ],
+  "include": [
+    "../src/**/*.ts",
+    "../src/**/*.svelte",
+    "svelte/src/**/*.ts",
+    "svelte/src/**/*.d.svelte.ts"
+  ],
+  "exclude": [
+    "../src/App.svelte",
+    "../src/components/CopyField.svelte",
+    "../src/components/Generator.svelte",
+    "../src/components/ItemEdit.svelte",
+    "../src/components/ItemView.svelte",
+    "../src/components/TotpCode.svelte",
+    "../src/screens/EmergencyKit.svelte",
+    "../src/screens/Health.svelte",
+    "../src/screens/Import.svelte",
+    "../src/screens/Settings.svelte",
+    "../src/screens/Unlock.svelte",
+    "../src/screens/Vault.svelte",
+    "../src/screens/Welcome.svelte"
+  ]
+}

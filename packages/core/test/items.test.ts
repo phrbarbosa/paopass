@@ -90,3 +90,29 @@ describe("searchableText", () => {
     expect(s).not.toContain("jbswy");
   });
 });
+
+import { findReused, pwnedCount, quickStrength } from "../src/items/health.ts";
+
+describe("health", () => {
+  it("finds reused passwords", () => {
+    const mk = (id: string, password: string) => ({ id, payload: { type: "login" as const, title: id, password, createdAt: 0, updatedAt: 0 } });
+    expect(findReused([mk("a", "x"), mk("b", "y"), mk("c", "x")])).toEqual([["a", "c"]]);
+  });
+  it("queries HIBP by 5-char SHA-1 prefix only", async () => {
+    let asked = "";
+    // sha1("password") = 5BAA61E4C9B93F3F0682250B6CF8331B7EE68FD8
+    const f = (async (url: string) => {
+      asked = url;
+      return new Response("1E4C9B93F3F0682250B6CF8331B7EE68FD8:9545824\r\n0000000000000000000000000000000000:0\r\n");
+    }) as unknown as typeof fetch;
+    expect(await pwnedCount("password", f)).toBe(9545824);
+    expect(asked).toBe("https://api.pwnedpasswords.com/range/5BAA6");
+    expect(await pwnedCount("something else entirely", f)).toBe(0);
+  });
+  it("rates strength", () => {
+    expect(quickStrength("123")).toBe(0);
+    expect(quickStrength("password123")).toBe(0);
+    expect(quickStrength("Tr0ub4dor&3")).toBeGreaterThanOrEqual(2);
+    expect(quickStrength("correct-horse-battery-staple-9")).toBe(4);
+  });
+});
