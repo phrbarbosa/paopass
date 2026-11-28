@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { publicKeyFingerprint } from "@paopass/core";
+  import { encryptExport, publicKeyFingerprint } from "@paopass/core";
   import CopyField from "../components/CopyField.svelte";
   import { app, toast } from "../lib/app.svelte.ts";
   import { fmtDate, getLang, setLang, t } from "../lib/i18n.ts";
@@ -68,6 +68,30 @@
     }
   }
 
+  let exportPw = $state("");
+  let exporting = $state(false);
+  async function doExport(encrypted: boolean) {
+    if (!encrypted && !confirm(t("export.plainWarn"))) return;
+    exporting = true;
+    try {
+      const data = s.exportData();
+      const stamp = new Date().toISOString().slice(0, 10);
+      const blob = encrypted
+        ? new Blob([(await encryptExport(data, exportPw)) as Uint8Array<ArrayBuffer>], { type: "application/octet-stream" })
+        : new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `paopass-export-${stamp}.${encrypted ? "ppx" : "json"}`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+      exportPw = "";
+    } catch (e) {
+      toast(String((e as Error).message ?? e));
+    } finally {
+      exporting = false;
+    }
+  }
+
   async function logout() {
     if (!confirm(t("Log out of this device") + "?")) return;
     await s.logout();
@@ -101,6 +125,16 @@
     </label>
     <span class="spacer"></span>
     <button class="danger" onclick={logout}>{t("Log out of this device")}</button>
+  </div>
+</section>
+
+<section class="card stack" style="margin-top:1rem">
+  <h2>{t("Export")}</h2>
+  <p class="muted small">{t("export.explain")}</p>
+  <div class="row wrap">
+    <input type="password" autocomplete="new-password" placeholder={t("Export password (min. 8)")} bind:value={exportPw} style="flex:1 1 14rem" />
+    <button class="primary" disabled={exporting || exportPw.length < 8} onclick={() => doExport(true)}>{t("Download encrypted export")}</button>
+    <button class="ghost small" disabled={exporting} onclick={() => doExport(false)}>{t("Unencrypted JSON")}</button>
   </div>
 </section>
 

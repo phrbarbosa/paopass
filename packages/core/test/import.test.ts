@@ -106,3 +106,35 @@ describe("other importers", () => {
     expect(parseCsv('a,"b ""c""",d\r\n1,2,3\r\n')).toEqual([["a", 'b "c"', "d"], ["1", "2", "3"]]);
   });
 });
+
+import { decryptExport, encryptExport, type ExportFile } from "../src/import/paopass.ts";
+import { hkdf } from "../src/crypto/kdf.ts";
+
+describe("PaoPass export", () => {
+  const fastKdf = async (pw: string, salt: Uint8Array) => hkdf(new TextEncoder().encode(pw), salt, "test");
+  const data: ExportFile = {
+    format: "paopass-export",
+    version: 1,
+    exportedAt: 1,
+    vaults: [{ name: "Personal", items: [{ type: "note", title: "n", createdAt: 0, updatedAt: 0, trashed: true }] }],
+  };
+
+  it("round-trips plaintext JSON through importFile, keeping trash state", async () => {
+    const r = await importFile(new TextEncoder().encode(JSON.stringify(data)));
+    expect(r.report).toMatchObject({ source: "paopass", items: 1, trashed: 1 });
+    expect(r.vaults[0]!.items[0]!.tags).toContain(TRASHED_TAG);
+  });
+
+  it("encrypts with a password and rejects a wrong one", async () => {
+    const enc = await encryptExport(data, "export password", fastKdf);
+    expect(new TextDecoder().decode(enc.subarray(0, 4))).toBe("PPX1");
+    expect(await decryptExport(enc, "export password", fastKdf)).toEqual(data);
+    await expect(decryptExport(enc, "wrong password", fastKdf)).rejects.toMatchObject({ code: "bad_password" });
+  });
+
+  it("refuses hostile KDF parameters", async () => {
+    const enc = await encryptExport(data, "export password", fastKdf);
+    new DataView(enc.buffer).setUint32(20, 0xffffffff);
+    await expect(decryptExport(enc, "export password", fastKdf)).rejects.toMatchObject({ code: "corrupt" });
+  });
+});

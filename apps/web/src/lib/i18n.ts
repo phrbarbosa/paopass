@@ -183,6 +183,12 @@ const pt: Record<string, string> = {
   "forwarded": "encaminhadas",
   "blocked": "bloqueadas",
   "No aliases yet": "Nenhum alias ainda",
+  "Export": "Exportar",
+  "export.explain": "Baixe uma cópia de tudo o que você pode ler. O arquivo criptografado pode ser reimportado em qualquer servidor PaoPass com a senha que você escolher.",
+  "export.plainWarn": "O arquivo JSON terá todas as suas senhas em texto puro. Continuar?",
+  "Export password (min. 8)": "Senha da exportação (mín. 8)",
+  "Download encrypted export": "Baixar exportação criptografada",
+  "Unencrypted JSON": "JSON sem criptografia",
 };
 
 const dicts: Record<string, Record<string, string>> = { pt };
@@ -232,6 +238,8 @@ const en: Record<string, string> = {
     "Use a different address for every site. Mail arrives in your inbox; disable an alias when it starts getting spam and senders get a bounce.",
   "aliases.disabled": "Aliases are not enabled on this server. The admin must set ALIAS_DOMAIN and Cloudflare Email Routing (see docs/self-host.md).",
   "alias.deleteWarn": "Mail to this address will be rejected from now on.",
+  "export.explain": "Download a copy of everything you can read. The encrypted file can be re-imported into any PaoPass server with the password you choose.",
+  "export.plainWarn": "The JSON file will contain all your passwords in plain text. Continue?",
   "integrity.explain":
     "Some items from the server failed cryptographic verification and were ignored. If this keeps happening, the server may be compromised.",
 };

@@ -123,6 +123,16 @@ test("create account, import Proton Pass, use items, lock/unlock, second device 
   await page.getByRole("button", { name: "Revoke" }).click();
   await expect(page.getByRole("button", { name: "Revoke" })).toHaveCount(0);
 
+  // ---- encrypted export downloads a PPX1 file
+  await page.getByPlaceholder("Export password (min. 8)").fill("export-password-1");
+  const dl = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download encrypted export" }).click();
+  const file = await dl;
+  expect(file.suggestedFilename()).toMatch(/^paopass-export-\d{4}-\d{2}-\d{2}\.ppx$/);
+  const fs = await import("node:fs/promises");
+  const head = (await fs.readFile((await file.path())!)).subarray(0, 4).toString();
+  expect(head).toBe("PPX1");
+
   // ---- invite flow produces a link
   await page.getByPlaceholder("E-mail").fill("kid@example.com");
   await page.getByRole("button", { name: "Create invite" }).click();

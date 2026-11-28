@@ -1,0 +1,113 @@
+# Self-hosting PaoPass on Cloudflare
+
+Everything runs on Cloudflare's free plan: one Worker (API + web vault + e-mail handler),
+one D1 database, two Durable Object classes, and Email Routing for aliases.
+
+## Requirements
+
+- A Cloudflare account and a domain whose DNS is on Cloudflare.
+- Node.js 22+ and pnpm (`corepack enable`).
+- `npx wrangler login` done once on your machine.
+
+## 1. Deploy
+
+```sh
+pnpm install
+pnpm --filter @paopass/server setup
+```
+
+The script asks for:
+
+- **Vault domain**, e.g. `pass.example.com`. The Worker is attached to it as a custom domain.
+- **Alias domain**, e.g. `alias.example.com` (optional; empty disables aliases).
+- **D1 database name** (default `paopass`).
+
+It then creates the database, applies migrations, generates and uploads the secrets
+(`OPAQUE_SERVER_SETUP`, `TOKEN_KEY`, `BOOTSTRAP_TOKEN`), builds the web vault and deploys.
+The generated `apps/server/wrangler.production.jsonc` is gitignored: it is your instance config.
+
+> **Never rotate `OPAQUE_SERVER_SETUP`.** Every account's login depends on it. Back it up in
+> a safe place (it is not needed to decrypt anything, only to log in).
+
+## 2. Create the owner account
+
+Open `https://pass.example.com` → **Create account** → tick *First account on this server* →
+paste the bootstrap token printed by the setup script. Download the **Emergency Kit** and keep
+it safe. Then delete the bootstrap secret:
+
+```sh
+cd apps/server && npx wrangler secret delete BOOTSTRAP_TOKEN -c wrangler.production.jsonc
+```
+
+## 3. Invite your family
+
+**Settings → Family & invites → Create invite** gives a single-use link valid for 7 days.
+Each person creates their own master password and gets their own Emergency Kit. Admins can
+disable an account (all its sessions end immediately).
+
+## 4. E-mail aliases (optional)
+
+In the Cloudflare dashboard, on the zone of your alias domain:
+
+1. **Email → Email Routing → Enable** for `alias.example.com` (Cloudflare adds the MX and SPF
+   records).
+2. **Routing rules → Catch-all address → Edit**: action **Send to a Worker**, worker `paopass`.
+3. **Destination addresses**: add every member's login e-mail and have each person click the
+   verification link. Cloudflare only forwards to verified destinations.
+
+Aliases are created in the web vault (**E-mail aliases**) or from the extension popup
+(**New alias**, named after the current site). Disabling an alias makes senders get a bounce.
+
+Replying *from* an alias needs Email Sending to arbitrary recipients, which is a paid
+Workers feature; PaoPass does not do it on the free plan.
+
+## 5. Browser extension
+
+Until the extension is published in the stores, build and load it unpacked:
+
+```sh
+pnpm --filter @paopass/extension build
+```
+
+- Chrome/Edge: `chrome://extensions` → Developer mode → **Load unpacked** →
+  `apps/extension/.output/chrome-mv3`.
+- Firefox: `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** →
+  `apps/extension/.output/firefox-mv3/manifest.json` (or install a signed build).
+
+Open the popup, enter `https://pass.example.com`, then log in with e-mail, master password and
+Secret Key. Shortcut: **Ctrl+Shift+L** fills the login for the current site.
+
+## Updating
+
+```sh
+git pull && pnpm install
+pnpm --filter @paopass/server db:migrate
+pnpm --filter @paopass/server deploy
+```
+
+## Backups
+
+- D1 **Time Travel** keeps 7 days of point-in-time history on the free plan:
+  `npx wrangler d1 time-travel restore paopass --timestamp <ISO time> -c wrangler.production.jsonc`.
+- Off-site copy (contains only ciphertext and metadata):
+  `npx wrangler d1 export paopass --remote --output paopass-$(date +%F).sql -c wrangler.production.jsonc`.
+- Each user can also export their own vault from the client.
+
+## Free-tier limits that matter
+
+| Limit | Free plan | Typical family use |
+|---|---|---|
+| Worker requests | 100,000 / day | a few hundred per device per day (sync every minute while the vault is visible) |
+| Worker CPU | 10 ms / request | heaviest request (OPAQUE login) ≈ 1–2 ms of server CPU |
+| D1 | 5 GB total, 5 M reads + 100 k writes / day | well below |
+| Durable Objects | 100,000 requests / day | rate limiting on login only |
+| Email Routing | unlimited inbound | — |
+
+## Troubleshooting
+
+- **"invalid credentials" on a new device**: check the Secret Key (from the Emergency Kit or
+  Settings on a logged-in device). The checksum catches most typos.
+- **Session ended**: the device was revoked, the account disabled, or a refresh token was
+  reused (possible theft); log in again.
+- **Aliases bounce**: the destination e-mail isn't verified in Email Routing, or the catch-all
+  rule doesn't point at the `paopass` Worker.

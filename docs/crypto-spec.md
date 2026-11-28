@@ -12,13 +12,14 @@ alters bytes on the wire or at rest MUST bump the relevant version byte/label.
   cannot run an offline dictionary attack, because every password-derived value also depends on
   a 128-bit Secret Key that never leaves the user's devices (two-secret key derivation, 2SKD).
 - **Malicious server resistance**: a server that rewrites, swaps, replays or reorders stored
-  ciphertexts is detected by clients (AEAD with context binding, per-item version counters,
-  signed vault membership manifests). A malicious server can still deny service or delete data.
+  ciphertexts is detected by clients (AEAD with context binding, per-item version counters;
+  signed vault membership manifests for shared vaults are specified in §4.4 and land with
+  family sharing). A malicious server can still deny service or delete data.
 - **Harvest-now-decrypt-later**: all key transport between users is hybrid post-quantum
   (X-Wing = ML-KEM-768 + X25519). Symmetric primitives are 256-bit.
 - **Out of scope**: compromised client device/OS/browser, malicious browser extensions with full
   page access, a malicious web-vault JS bundle served by a compromised server (mitigated by the
-  store-signed extension being the recommended client and by reproducible builds).
+  store-signed extension being the recommended client; reproducible builds are planned).
 
 ## 1. Primitives
 

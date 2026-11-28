@@ -1,0 +1,94 @@
+#!/usr/bin/env node
+// Interactive first-time deployment to your Cloudflare account.
+//
+//   pnpm --filter @paopass/server setup
+//
+// What it does (each step is printed before it runs):
+//   1. checks `wrangler whoami`
+//   2. writes wrangler.production.jsonc (gitignored) with your domain(s)
+//   3. creates the D1 database (if missing) and applies migrations
+//   4. generates and uploads secrets (OPAQUE setup, token key, bootstrap token)
+//   5. builds the web vault and deploys the Worker on your custom domain
+//   6. prints the bootstrap token you use once to create the owner account
+import { execFileSync, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, "..");
+const rl = createInterface({ input: process.stdin, output: process.stdout });
+const ask = async (q, def) => ((await rl.question(def ? `${q} [${def}]: ` : `${q}: `)).trim() || def || "");
+const wr = (args, opts = {}) => {
+  console.log(`\n$ wrangler ${args.join(" ")}`);
+  const r = spawnSync("npx", ["wrangler", ...args], { cwd: root, stdio: opts.capture ? ["inherit", "pipe", "inherit"] : "inherit", encoding: "utf8" });
+  if (r.status !== 0 && !opts.allowFail) throw new Error(`wrangler ${args[0]} failed`);
+  return r.stdout ?? "";
+};
+
+console.log("PaoPass setup — deploys to YOUR Cloudflare account.\n");
+wr(["whoami"]);
+
+const host = (await ask("Domain for the vault (must be on Cloudflare), e.g. pass.example.com")).toLowerCase();
+if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host)) throw new Error("invalid domain");
+const aliasDomain = (await ask("Domain for e-mail aliases (empty to disable), e.g. alias.example.com", "")).toLowerCase();
+const dbName = await ask("D1 database name", "paopass");
+
+const base = readFileSync(join(root, "wrangler.jsonc"), "utf8").replace(/^\s*\/\/.*$/gm, "");
+const cfg = JSON.parse(base);
+cfg.vars.INSTANCE_ORIGIN = `https://${host}`;
+cfg.vars.ALIAS_DOMAIN = aliasDomain;
+cfg.routes = [{ pattern: host, custom_domain: true }];
+cfg.d1_databases[0].database_name = dbName;
+cfg.$schema = "./node_modules/wrangler/config-schema.json";
+
+const list = wr(["d1", "list", "--json"], { capture: true });
+let db = JSON.parse(list || "[]").find((d) => d.name === dbName);
+if (!db) {
+  wr(["d1", "create", dbName]);
+  db = JSON.parse(wr(["d1", "list", "--json"], { capture: true })).find((d) => d.name === dbName);
+}
+cfg.d1_databases[0].database_id = db.uuid;
+const prodCfg = join(root, "wrangler.production.jsonc");
+writeFileSync(prodCfg, JSON.stringify(cfg, null, 2));
+console.log(`\nwrote ${prodCfg}`);
+
+wr(["d1", "migrations", "apply", dbName, "--remote", "-c", "wrangler.production.jsonc"]);
+
+const existing = wr(["secret", "list", "-c", "wrangler.production.jsonc"], { capture: true, allowFail: true });
+let bootstrap = "";
+if (!existing.includes("OPAQUE_SERVER_SETUP")) {
+  execFileSync("node", [join(here, "vendor-opaque.mjs")], { stdio: "inherit" });
+  const out = execFileSync("node", [join(here, "gen-secrets.mjs"), "--json"], { cwd: root, encoding: "utf8" });
+  const secrets = JSON.parse(out);
+  bootstrap = secrets.BOOTSTRAP_TOKEN;
+  const tmp = join(root, `.secrets-${randomBytes(6).toString("hex")}.json`);
+  writeFileSync(tmp, out, { mode: 0o600 });
+  try {
+    wr(["secret", "bulk", tmp, "-c", "wrangler.production.jsonc"]);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+} else {
+  console.log("\nSecrets already exist; keeping them (rotating OPAQUE_SERVER_SETUP would lock everyone out).");
+}
+
+console.log("\n$ pnpm --filter @paopass/web build");
+execFileSync("pnpm", ["--filter", "@paopass/web", "build"], { stdio: "inherit", cwd: join(root, "../..") });
+execFileSync("node", [join(here, "vendor-opaque.mjs")], { stdio: "inherit" });
+wr(["deploy", "-c", "wrangler.production.jsonc"]);
+
+console.log(`\n✔ PaoPass is live at https://${host}`);
+if (bootstrap) {
+  console.log(`\nBootstrap token (use it ONCE to create the owner account, then delete it):\n\n    ${bootstrap}\n`);
+  console.log(`Afterwards: npx wrangler secret delete BOOTSTRAP_TOKEN -c wrangler.production.jsonc`);
+}
+if (aliasDomain) {
+  console.log(`\nE-mail aliases: in the Cloudflare dashboard → ${aliasDomain.split(".").slice(-2).join(".")} → Email → Email Routing:`);
+  console.log(`  1. enable Email Routing for ${aliasDomain} (adds MX/SPF records)`);
+  console.log(`  2. Routing rules → Catch-all → Action "Send to a Worker" → paopass`);
+  console.log(`  3. Destination addresses → add and verify every family member's e-mail`);
+}
+rl.close();

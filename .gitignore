@@ -11,3 +11,5 @@ apps/server/src/vendor/
 test-results/
 playwright-report/
 .output/
+apps/server/wrangler.production.jsonc
+.secrets-*.json

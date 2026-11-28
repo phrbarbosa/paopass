@@ -22,6 +22,7 @@ import {
 import { KEY_STRETCHING, opaquePassword } from "../crypto/opaque-input.ts";
 import { formatSecretKey, generateSecretKey, parseSecretKey } from "../crypto/secret-key.ts";
 import type { ImportResult } from "../import/types.ts";
+import type { ExportFile } from "../import/paopass.ts";
 import { TRASHED_TAG } from "../import/protonpass.ts";
 import { type ItemPayload, searchableText } from "../items/model.ts";
 import { Api, ApiError, type Tokens } from "./api.ts";
@@ -713,6 +714,21 @@ export class Session {
     // vault rev is the cache cursor once fully synced
     await this.api.request("PUT", `/vaults/${vaultId}`, { expectedRev: cache.cursor, meta: await encryptMeta(this.vk(vaultId), { name }) });
     await this.sync();
+  }
+
+  /** Everything this account can read, decrypted, in the PaoPass export format. */
+  exportData(): ExportFile {
+    return {
+      format: "paopass-export",
+      version: 1,
+      exportedAt: Date.now(),
+      vaults: this.vaults().map((v) => ({
+        name: v.name,
+        items: this.items()
+          .filter((i) => i.vaultId === v.id)
+          .map((i) => (i.trashed ? { ...i.payload, trashed: true } : i.payload)),
+      })),
+    };
   }
 
   // ----- e-mail aliases -----

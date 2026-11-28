@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Dev secrets for local Workers runtime
+        run: pnpm --filter @paopass/server gen-secrets > apps/server/.dev.vars
+      - run: pnpm -r typecheck
+      - run: pnpm -r test
+      - run: pnpm --filter @paopass/web build
+      - run: pnpm --filter @paopass/extension build
+      - name: E2E (web vault, system Chrome)
+        run: pnpm --filter @paopass/web e2e
+        env:
+          PW_CHANNEL: chrome
+      - name: E2E (extension, Chromium)
+        run: |
+          pnpm --filter @paopass/web exec playwright install --with-deps chromium
+          pnpm --filter @paopass/web exec playwright test -c playwright.ext.config.ts
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-results
+          path: apps/web/test-results

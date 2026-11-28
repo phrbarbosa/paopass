@@ -8,13 +8,15 @@
     "vendor": "node scripts/vendor-opaque.mjs",
     "predev": "node scripts/vendor-opaque.mjs",
     "dev": "wrangler dev",
-    "deploy": "node scripts/vendor-opaque.mjs && wrangler deploy",
+    "deploy": "pnpm --filter @paopass/web build && node scripts/vendor-opaque.mjs && wrangler deploy -c wrangler.production.jsonc",
     "types": "wrangler types",
     "typecheck": "node scripts/vendor-opaque.mjs && wrangler types && tsc --noEmit",
     "pretest": "node scripts/vendor-opaque.mjs",
     "test": "vitest run",
     "gen-secrets": "node scripts/gen-secrets.mjs",
-    "db:local": "wrangler d1 migrations apply paopass --local"
+    "db:local": "wrangler d1 migrations apply paopass --local",
+    "setup": "node scripts/setup.mjs",
+    "db:migrate": "wrangler d1 migrations apply paopass --remote -c wrangler.production.jsonc"
   },
   "dependencies": {
     "@paopass/core": "workspace:*",
