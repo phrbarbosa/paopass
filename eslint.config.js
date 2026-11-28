@@ -21,6 +21,7 @@ export default tseslint.config(
       "**/test-results/**",
       "**/playwright-report/**",
       "reports/**",
+      ".claude/**",
       "coverage/**",
       "**/coverage/**",
       ".stryker-tmp/**",

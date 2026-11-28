@@ -239,6 +239,8 @@ const steps = [
           "**/.wrangler",
           "--skip-dirs",
           "reports",
+          "--skip-dirs",
+          ".claude",
           "--ignorefile",
           "/repo/.trivyignore.yaml",
           "--format",
@@ -377,10 +379,10 @@ const steps = [
     tool: "pnpm licenses",
     stage: "full",
     run: () => {
-      const r = sh("pnpm", ["licenses", "list", "--prod", "--json"], { id: "licenses" });
+      const r = sh("pnpm", ["-r", "licenses", "list", "--prod", "--json"], { id: "licenses" });
       const d = parseJson(r.stdout, {});
       const allowed =
-        /^(MIT|ISC|0BSD|BSD-2-Clause|BSD-3-Clause|Apache-2\.0|MPL-2\.0|CC0-1\.0|CC-BY-4\.0|Unlicense|BlueOak-1\.0\.0|Python-2\.0|LGPL-[23]\.\d(-or-later|-only)?|AGPL-3\.0(-or-later|-only)?|GPL-3\.0(-or-later|-only)?|\(MIT OR .+\)|\(.+ OR MIT\)|\(.+ OR Apache-2\.0\))$/;
+        /^(MIT|ISC|0BSD|BSD-2-Clause|BSD-3-Clause|Apache-2\.0|MPL-2\.0|CC0-1\.0|CC-BY-4\.0|Unlicense|BlueOak-1\.0\.0|Python-2\.0|LGPL-[23]\.\d(\+|-or-later|-only)?|AGPL-3\.0(-or-later|-only)?|GPL-3\.0(-or-later|-only)?|\(MIT OR .+\)|\(.+ OR MIT\)|\(.+ OR Apache-2\.0\))$/;
       const bad = [];
       let n = 0;
       for (const [license, pkgs] of Object.entries(d))
@@ -405,7 +407,7 @@ const steps = [
           "web-ext",
           "lint",
           "--source-dir",
-          "apps/extension/.output/firefox-mv3",
+          join(root, "apps/extension/.output/firefox-mv3"),
           "--output",
           "json",
           "--no-config-discovery",

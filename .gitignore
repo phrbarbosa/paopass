@@ -17,3 +17,4 @@ apps/server/wrangler.production.jsonc
 reports/
 coverage/
 .stryker-tmp/
+.claude/

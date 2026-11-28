@@ -12,3 +12,4 @@ coverage
 **/coverage
 docs/security/report.md
 apps/server/migrations
+.claude
