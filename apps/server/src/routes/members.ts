@@ -63,13 +63,16 @@ members.post("/:vid/members", async (c) => {
       db
         .prepare("UPDATE vaults SET manifest = ?, manifest_version = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND manifest_version = ?")
         .bind(body.manifest, body.manifestVersion, ts, vid, cur.manifest_version),
+      // Guards compare against THIS request's manifest, so a request that lost a race applies nothing.
       db
         .prepare(
           `INSERT INTO vault_members (vault_id, user_id, role, key_version, sealed_key, added_by, created_at)
-           SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT manifest_version FROM vaults WHERE id = ?) = ?`,
+           SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT manifest FROM vaults WHERE id = ?) = ? AND (SELECT key_version FROM vaults WHERE id = ?) = ?`,
         )
-        .bind(vid, body.userId, body.role, body.keyVersion, body.sealedKey, userId, ts, vid, body.manifestVersion),
-      db.prepare("UPDATE users SET account_rev = account_rev + 1 WHERE id = ?").bind(body.userId),
+        .bind(vid, body.userId, body.role, body.keyVersion, body.sealedKey, userId, ts, vid, body.manifest, vid, body.keyVersion),
+      db
+        .prepare("UPDATE users SET account_rev = account_rev + 1 WHERE id = ? AND (SELECT manifest FROM vaults WHERE id = ?) = ?")
+        .bind(body.userId, vid, body.manifest),
     ]);
     if (res[0]!.meta.changes !== 1 || res[1]!.meta.changes !== 1) throw new ApiError("conflict", "membership changed, sync and retry");
   } catch (e) {
@@ -94,7 +97,9 @@ members.put("/:vid/members/:uid", async (c) => {
     db
       .prepare("UPDATE vaults SET manifest = ?, manifest_version = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND manifest_version = ?")
       .bind(body.manifest, body.manifestVersion, now(), vid, cur.manifest_version),
-    db.prepare("UPDATE vault_members SET role = ? WHERE vault_id = ? AND user_id = ? AND role != 'owner'").bind(body.role, vid, uid),
+    db
+      .prepare("UPDATE vault_members SET role = ? WHERE vault_id = ? AND user_id = ? AND role != 'owner' AND (SELECT manifest FROM vaults WHERE id = ?) = ?")
+      .bind(body.role, vid, uid, vid, body.manifest),
   ]);
   if (res[0]!.meta.changes !== 1 || res[1]!.meta.changes !== 1) throw new ApiError("conflict", "membership changed or user not a member");
   notifyVault(c, vid);
@@ -137,26 +142,31 @@ members.post("/:vid/rotate", async (c) => {
       )
       .bind(body.keyVersion, body.meta, body.manifest, body.manifestVersion, ts, vid, cur.key_version, cur.manifest_version),
   ];
+  // Every dependent statement is guarded by this request's freshly encrypted meta (unique random
+  // nonce): if another rotation won the race, none of these apply.
+  const mine = "(SELECT meta FROM vaults WHERE id = ?) = ?";
   if (body.removeUserId) {
     stmts.push(
-      db.prepare("DELETE FROM vault_members WHERE vault_id = ? AND user_id = ?").bind(vid, body.removeUserId),
-      db.prepare("UPDATE users SET account_rev = account_rev + 1 WHERE id = ?").bind(body.removeUserId),
+      db.prepare(`DELETE FROM vault_members WHERE vault_id = ? AND user_id = ? AND ${mine}`).bind(vid, body.removeUserId, vid, body.meta),
+      db.prepare(`UPDATE users SET account_rev = account_rev + 1 WHERE id = ? AND ${mine}`).bind(body.removeUserId, vid, body.meta),
     );
   }
   for (const m of body.members) {
     stmts.push(
-      db.prepare("UPDATE vault_members SET sealed_key = ?, key_version = ? WHERE vault_id = ? AND user_id = ?").bind(m.sealedKey, body.keyVersion, vid, m.userId),
+      db
+        .prepare(`UPDATE vault_members SET sealed_key = ?, key_version = ? WHERE vault_id = ? AND user_id = ? AND ${mine}`)
+        .bind(m.sealedKey, body.keyVersion, vid, m.userId, vid, body.meta),
     );
   }
   for (const it of body.items) {
     stmts.push(
       db
-        .prepare("UPDATE items SET wrapped_key = ?, key_version = ?, rev = (SELECT rev FROM vaults WHERE id = ?), updated_at = ? WHERE id = ? AND vault_id = ?")
-        .bind(it.wrappedKey, body.keyVersion, vid, ts, it.id, vid),
+        .prepare(`UPDATE items SET wrapped_key = ?, key_version = ?, rev = (SELECT rev FROM vaults WHERE id = ?), updated_at = ? WHERE id = ? AND vault_id = ? AND ${mine}`)
+        .bind(it.wrappedKey, body.keyVersion, vid, ts, it.id, vid, vid, body.meta),
     );
   }
   // Old versions were wrapped under the retired key; a removed member may have kept it.
-  stmts.push(db.prepare("DELETE FROM item_history WHERE item_id IN (SELECT id FROM items WHERE vault_id = ?)").bind(vid));
+  stmts.push(db.prepare(`DELETE FROM item_history WHERE item_id IN (SELECT id FROM items WHERE vault_id = ?) AND ${mine}`).bind(vid, vid, body.meta));
   const res = await db.batch(stmts);
   if (res[0]!.meta.changes !== 1) throw new ApiError("conflict", "vault changed, sync and retry");
   notifyVault(c, vid);

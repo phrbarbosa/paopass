@@ -97,6 +97,7 @@ function $$render() {
   let tfa = $state<{ enabled: boolean; recoveryCodesLeft?: number } | null>(null);
   let enrol = $state<{ uri: string; secret: string; ticket: string } | null>(null);
   let tfaCode = $state("");
+  let tfaPw = $state("");
   let recovery = $state<string[]>([]);
   async function loadTfa() {
     tfa = await s.twoFactorStatus();
@@ -116,8 +117,8 @@ function $$render() {
   async function disableTfa(e: SubmitEvent) {
     e.preventDefault();
     try {
-      await s.disableTwoFactor(tfaCode);
-      tfaCode = "";
+      await s.disableTwoFactor(tfaCode, tfaPw);
+      tfaCode = tfaPw = "";
       await loadTfa();
     } catch (err) {
       toast(String((err as Error).message ?? err));
@@ -223,12 +224,19 @@ if(error){ { svelteHTML.createElement("p", { "class":`error`,});error; }}
      }
   } else if (tfa?.enabled){
      { svelteHTML.createElement("p", { "class":`small muted`,});tfa.recoveryCodesLeft; t("recovery codes left"); }
-     { svelteHTML.createElement("form", {   "class":`row`,"onsubmit":disableTfa,});
+     { svelteHTML.createElement("form", {   "class":`row wrap`,"onsubmit":disableTfa,});
        { svelteHTML.createElement("input", {        "class":`mono`,"placeholder":t("Code to disable"),"required":true,"bind:value":tfaCode,"style":`width:12rem`,});/*Ωignore_startΩ*/() => tfaCode = __sveltets_2_any(null);/*Ωignore_endΩ*/}
+       { svelteHTML.createElement("input", {          "type":`password`,"autocomplete":`current-password`,"placeholder":t("Master password"),"required":true,"bind:value":tfaPw,"style":`width:14rem`,});/*Ωignore_startΩ*/() => tfaPw = __sveltets_2_any(null);/*Ωignore_endΩ*/}
        { svelteHTML.createElement("button", { "class":`danger`,});t("Disable"); }
      }
   } else if (tfa){
-     { svelteHTML.createElement("div", {}); { svelteHTML.createElement("button", {   "class":`primary`,"onclick":async () => (enrol = await s.startTotp()),});t("Enable"); } }
+     { svelteHTML.createElement("form", {   "class":`row wrap`,"onsubmit":async (e) => {
+      e.preventDefault();
+      try { enrol = await s.startTotp(tfaPw); tfaPw = ""; } catch (err) { toast(String((err as Error).message ?? err)); }
+    },});
+       { svelteHTML.createElement("input", {          "type":`password`,"autocomplete":`current-password`,"placeholder":t("Master password"),"required":true,"bind:value":tfaPw,"style":`flex:1 1 14rem`,});/*Ωignore_startΩ*/() => tfaPw = __sveltets_2_any(null);/*Ωignore_endΩ*/}
+       { svelteHTML.createElement("button", { "class":`primary`,});t("Enable"); }
+     }
   }
  }
 

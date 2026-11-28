@@ -117,7 +117,8 @@ Stored on the server:
 
 ```
 wrapped_ak        = enc(KEK, AK,                         aad("account-key", user_id))
-wrapped_privkeys  = enc(AK,  json{xw_sk, sig_sk},        aad("user-private-keys", user_id))
+wrapped_privkeys  = enc(AK,  json{xw_sk, sig_sk, pv},    aad("user-private-keys", user_id))
+                    (pv = personal vault id: authenticated, so the server can't swap the personal vault)
 public_keys       = { xw_pk, sig_pk, self_sig }
 self_sig          = Ed25519(sig_sk, "paopass/v1/public-keys" ‖ lp(user_id) ‖ xw_pk ‖ sig_pk)
 ```
@@ -151,7 +152,11 @@ new KEK, and installs a **new** RK. The server revokes every session and clears 
 32 random bytes per vault, with an integer `key_version` (starts at 1, incremented on rotation,
 e.g. after removing a member).
 
-VK is delivered to each member (including the owner, uniformly) by hybrid sealing:
+**Vaults you own**: your copy of VK is wrapped with your Account Key,
+`enc(AK, VK, aad("vault-key-self", vault_id, user_id, key_version))`. A public-key seal can be
+produced by anyone (including the server), so it is never accepted as the key of a vault you own.
+
+**Vaults owned by someone else**: VK is delivered by hybrid sealing:
 
 ```
 seal(pk_xw, pt, aad):
@@ -171,6 +176,9 @@ can be shared/moved by re-wrapping a single key.
 wrapped_ik = enc(VK, IK,                 aad("item-key", vault_id, item_id, key_version))
 content    = enc(IK, json(item_payload), aad("item",     vault_id, item_id, str(item_version)))
 ```
+
+A **fresh IK is generated for every version**, so someone who once held an item key (e.g. a
+member removed from a shared vault) can't read later versions.
 
 `item_version` is a client-maintained counter, incremented on every edit and also stored inside
 `item_payload`. Clients remember the highest version they have seen per item and refuse to
@@ -196,15 +204,22 @@ manifest = json{ vault_id, version, prev_hash, members: [{ user_id, role, finger
 signature = Ed25519(owner.sig_sk, "paopass/v1/manifest" ‖ canonical_json(manifest))
 ```
 
-Canonical form: JSON with fixed key order `{vaultId, version, ownerId, prevHash, members}`,
+The manifest also carries `keyVersion` and `keyCommit = HMAC-SHA256(VK, "paopass/v1/vault-key-commit" ‖ lp(vault_id) ‖ lp(key_version))`.
+A member uses a sealed VK only if it matches the commitment in a valid owner-signed manifest
+that lists them; otherwise the vault is treated as untrusted (no reads, no writes).
+
+Canonical form: JSON with fixed key order `{vaultId, version, ownerId, prevHash, keyVersion, keyCommit, members}`,
 members sorted by `userId`, each `{userId, role, fingerprint}`. Only the owner changes
 membership; every change is version + 1 with `prevHash = b64u(SHA-256(canonical(previous)))`.
 
 Clients verify the manifest of every shared vault after each sync against the owner's signing
 key, pinned on first use (TOFU) — a later change of that key raises a warning instead of being
 trusted. A manifest that fails verification, omits the current user, or whose version is lower
-than the highest seen raises an integrity warning. When adding a member, the owner checks the
-member's safety number (compared out of band) before sealing the vault key.
+than the highest seen raises an integrity warning and makes a vault owned by someone else
+unusable. Each vault's owner and kind are pinned on first sight. The owner only builds a new
+manifest on top of one that verifies under their own key, seals to a new member only after the
+user confirms the safety number, and at rotation seals only to keys whose fingerprint equals
+the one recorded (and signed) in the manifest.
 
 **Removing a member rotates the vault key** (`key_version + 1`): a fresh VK is sealed to each
 remaining member, every item key is re-wrapped under it (item content is untouched), the vault
@@ -219,9 +234,16 @@ those passwords.
 - The server issues an access token (5 min) and a refresh token (rotating, 30 days idle). Both
   are bound to the device key thumbprint (`cnf.jkt`).
 - Every API request carries `PP-Proof`, a compact signature by the device key over
-  `"paopass/v1/proof" ‖ lp(method) ‖ lp(path+query) ‖ lp(iat) ‖ lp(sha256(access_token))`.
-  The server rejects proofs older than 60 s or signed by another key. A stolen token alone is
-  useless.
+  `"paopass/v1/proof" ‖ lp(method) ‖ lp(path+query) ‖ lp(iat) ‖ lp(sha256(access_token)) ‖ lp(sha256(body))`
+  (`"stream"` instead of the body hash for streamed attachment uploads). The server rejects
+  proofs older than 60 s, signed by another key, or for a different body. A stolen token alone
+  is useless, and every request also checks that its session hasn't been revoked.
+- At `login/finish` the device also signs `"paopass/v1/device-login" ‖ lp(sha256(ticket)) ‖ lp(user_id)`:
+  knowing a device's public key is not enough to be treated as that (already trusted) device.
+- The refresh token is stored on the device encrypted under AK, so a locked device can't call
+  the API at all.
+- Recovery-kit changes and enabling/disabling two-factor require a fresh OPAQUE
+  re-authentication on the same session (within 5 minutes).
 - The OPAQUE `session_key` is used once, to authenticate the device-key registration message at
   `login/finish` (HMAC), binding the device key to the authenticated OPAQUE exchange.
 

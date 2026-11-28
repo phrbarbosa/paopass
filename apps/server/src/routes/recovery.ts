@@ -11,6 +11,7 @@ import { auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { sendAlert } from "../lib/mail.ts";
 import { opaqueServer } from "../lib/opaque.ts";
+import { requireFreshAuth } from "./reauth.ts";
 import { LIMITS, enforce } from "../lib/ratelimit.ts";
 import { b64u, deviceName, email, json, p256Jwk } from "../lib/schema.ts";
 import { newSession } from "../lib/sessions.ts";
@@ -35,6 +36,7 @@ recoverySettings.get("/", async (c) => {
 });
 recoverySettings.put("/", async (c) => {
   const { userId, deviceId } = c.get("auth");
+  await requireFreshAuth(c);
   const body = await json(c.req.raw, SetRecovery);
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE users SET wrapped_ak_recovery = ?, recovery_verifier = ?, updated_at = ? WHERE id = ?").bind(body.wrappedAkRecovery, body.verifier, now(), userId),

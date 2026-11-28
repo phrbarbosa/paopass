@@ -32,6 +32,10 @@ cryptographic constructions are specified in [crypto-spec.md](crypto-spec.md).
 
 ### Malicious or compromised server
 - Cannot learn the password: OPAQUE never transmits a password-equivalent.
+- Cannot make a client use a vault key of its choosing: keys of vaults you own are wrapped with
+  your Account Key; keys of vaults shared with you must match a commitment in the owner-signed
+  manifest; the personal vault id is inside your encrypted account bundle; vault owner/kind are
+  pinned (tested in `apps/server/test/malicious-server.test.ts`).
 - Cannot swap ciphertexts between items/vaults/fields or replay an older version undetected:
   AEAD associated data binds vault id, item id and item version; clients keep the highest
   version seen and refuse rollbacks (shown as an "integrity warning").
@@ -62,8 +66,11 @@ Out of scope. Auto-lock (default 15 min), clipboard wipe after 30 s and memory c
 lock reduce exposure but cannot defeat local malware.
 
 ### Stolen locked device (disk image)
-The device stores the Secret Key and an Argon2id(64 MiB, t=3)-wrapped Account Key. An attacker
-must guess the master password at Argon2id cost per guess. Use a strong master password.
+The device stores the Secret Key, an Argon2id(64 MiB, t=3)-wrapped Account Key, and a refresh
+token encrypted under that Account Key. An attacker must guess the master password at Argon2id
+cost per guess before they can decrypt anything or even talk to the server. Sensitive account
+changes (recovery kit, two-factor) additionally need a fresh OPAQUE proof of the password.
+Use a strong master password.
 
 ### Phishing / look-alike domains (autofill)
 The extension never autofills on page load, only on explicit user action. A login is filled
@@ -86,7 +93,20 @@ data is gone — deliberately.
 ### Alias abuse
 Unknown, disabled or suspended aliases are rejected at SMTP time; nothing is stored.
 
+## Review log
+
+- 2026-11-28 internal adversarial review (independent agent, code-read): found and fixed a
+  vault-key substitution by a malicious server (critical), owner signing unverified manifests
+  (high), recovery-kit takeover from a stolen logged-in device and item-key reuse after member
+  removal (medium), plus proof/body binding, batch races and a 2FA skip via public device keys
+  (low). Each fix has a regression test. This is not a substitute for an external audit.
+
 ## Known limitations
+
+- First login on a brand-new device trusts the server's claim of who owns each *shared* vault
+  (trust on first use). A server could present one of your shared vaults as owned by an
+  account it controls; your existing items there would then fail to decrypt (visible), and only
+  new items written to it would be exposed. Your personal vault is not affected.
 
 - No external audit yet.
 - JavaScript cannot guarantee secret erasure from memory.

@@ -48,16 +48,23 @@ export class Device {
     return new Device(name, keys, { kty: "EC", crv: "P-256", x: j.x!, y: j.y! });
   }
 
+  async loginSig(ticket: string, userId: string): Promise<string> {
+    const th = b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ticket))));
+    const msg = concat(lp("paopass/v1/device-login"), lp(th), lp(userId));
+    return b64u(new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, this.keys.privateKey, msg)));
+  }
+
   async jkt(): Promise<string> {
     const { jwk } = this;
     const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y })));
     return b64u(new Uint8Array(d));
   }
 
-  async proof(method: string, url: string, token: string, iat = Math.floor(Date.now() / 1000)): Promise<string> {
+  async proof(method: string, url: string, token: string, iat = Math.floor(Date.now() / 1000), body = ""): Promise<string> {
     const u = new URL(url);
     const th = b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))));
-    const msg = concat(lp("paopass/v1/proof"), lp(method.toUpperCase()), lp(u.pathname + u.search), lp(String(iat)), lp(th));
+    const bh = b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body))));
+    const msg = concat(lp("paopass/v1/proof"), lp(method.toUpperCase()), lp(u.pathname + u.search), lp(String(iat)), lp(th), lp(bh));
     const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, this.keys.privateKey, msg));
     return `${iat}.${b64u(sig)}`;
   }
@@ -88,14 +95,15 @@ export class TestUser {
     const url = `https://pass.test/api/v1${path}`;
     const token = opts.token ?? this.session.accessToken;
     const dev = opts.device ?? this.device;
+    const json = body === undefined ? "" : JSON.stringify(body);
     return call(path, {
       method,
       headers: {
         Authorization: `PP ${token}`,
-        "PP-Proof": await dev.proof(method, url, token),
+        "PP-Proof": await dev.proof(method, url, token, undefined, json),
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : json,
     });
   }
 }
@@ -187,6 +195,7 @@ export async function login(
       finishLoginRequest: fin.finishLoginRequest,
       device: { name: device.name, jwk: device.jwk },
       deviceMac: b64u(mac),
+      deviceSig: await device.loginSig(s.ticket, s.userId),
     }),
   });
   const body = await r2.json<any>();

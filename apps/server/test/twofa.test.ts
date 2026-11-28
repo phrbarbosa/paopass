@@ -35,7 +35,8 @@ describe("two-factor (TOTP) for new devices", () => {
     });
     expect(await a.twoFactorStatus()).toEqual({ enabled: false });
 
-    const start = await a.startTotp();
+    await expect(a.startTotp("wrong password")).rejects.toThrow(/wrong master password|invalid/);
+    const start = await a.startTotp("two factor password");
     const params = parseTotp(start.uri);
     expect(params.secret.length).toBeGreaterThanOrEqual(20);
     await expect(a.confirmTotp(start.ticket, "000000")).rejects.toBeInstanceOf(ApiError);
@@ -67,8 +68,8 @@ describe("two-factor (TOTP) for new devices", () => {
     expect(again.newDevice).toBe(false);
 
     // disabling needs a valid code
-    await expect(a.disableTwoFactor("000000")).rejects.toBeInstanceOf(ApiError);
-    await a.disableTwoFactor(recoveryCodes[2]!);
+    await expect(a.disableTwoFactor("000000", "two factor password")).rejects.toBeInstanceOf(ApiError);
+    await a.disableTwoFactor(recoveryCodes[2]!, "two factor password");
     expect((await a.twoFactorStatus()).enabled).toBe(false);
     expect((await login(platform(), creds)).newDevice).toBe(true);
   });

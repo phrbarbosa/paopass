@@ -2,7 +2,8 @@
  * Device-bound request proofs (crypto-spec §5), DPoP-like:
  *
  *   PP-Proof: <iat>.<b64u(ECDSA-P256-SHA256 signature)>
- *   signed   = "paopass/v1/proof" ‖ lp(METHOD) ‖ lp(path?query) ‖ lp(iat) ‖ lp(sha256(token))
+ *   signed   = "paopass/v1/proof" ‖ lp(METHOD) ‖ lp(path?query) ‖ lp(iat) ‖ lp(sha256(token)) ‖ lp(body)
+ *   body     = b64u(sha256(raw body bytes)), or "stream" for streamed attachment uploads
  *
  * `token` is the access token (or the refresh token on /auth/refresh).
  */
@@ -12,7 +13,7 @@ import { fromB64u, sha256b64u } from "./util.ts";
 
 export const PROOF_MAX_SKEW_S = 60;
 
-export async function proofMessage(method: string, url: string, iat: number, token: string): Promise<Uint8Array> {
+export async function proofMessage(method: string, url: string, iat: number, token: string, bodyHash: string): Promise<Uint8Array> {
   const u = new URL(url);
   return concat(
     lp("paopass/v1/proof"),
@@ -20,7 +21,14 @@ export async function proofMessage(method: string, url: string, iat: number, tok
     lp(u.pathname + u.search),
     lp(String(iat)),
     lp(await sha256b64u(token)),
+    lp(bodyHash),
   );
+}
+
+/** Hash of the request body for the proof. Streamed attachment uploads sign "stream". */
+export async function requestBodyHash(req: Request): Promise<string> {
+  if (/\/attachments\//.test(new URL(req.url).pathname) && req.method === "PUT") return "stream";
+  return sha256b64u(new Uint8Array(await req.clone().arrayBuffer()));
 }
 
 const keyCache = new Map<string, Promise<CryptoKey>>();
@@ -39,7 +47,7 @@ function importDeviceKey(x: string, y: string): Promise<CryptoKey> {
   return p;
 }
 
-export async function verifyProof(req: Request, token: string, jwk: { x: string; y: string }): Promise<void> {
+export async function verifyProof(req: Request, token: string, jwk: { x: string; y: string }, bodyHash?: string): Promise<void> {
   const header = req.headers.get("PP-Proof");
   if (!header) throw new ApiError("unauthorized", "missing proof");
   const dot = header.indexOf(".");
@@ -62,7 +70,7 @@ export async function verifyProof(req: Request, token: string, jwk: { x: string;
     { name: "ECDSA", hash: "SHA-256" },
     key,
     sig as Uint8Array<ArrayBuffer>,
-    (await proofMessage(req.method, req.url, iat, token)) as Uint8Array<ArrayBuffer>,
+    (await proofMessage(req.method, req.url, iat, token, bodyHash ?? (await requestBodyHash(req)))) as Uint8Array<ArrayBuffer>,
   );
   if (!ok) throw new ApiError("unauthorized", "invalid proof");
 }

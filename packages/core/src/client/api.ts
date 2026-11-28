@@ -88,7 +88,7 @@ export class Api {
         headers: {
           ...headers,
           Authorization: `PP ${token}`,
-          "PP-Proof": await signProof(this.device!, method, url, token),
+          "PP-Proof": await signProof(this.device!, method, url, token, body && method === "PUT" && path.includes("/attachments/") ? { stream: true } : body),
           ...(body ? { "Content-Type": "application/octet-stream" } : {}),
         },
         body: body as BodyInit | undefined,
@@ -106,14 +106,16 @@ export class Api {
   private async authed(method: string, path: string, body: unknown): Promise<Response> {
     const url = this.baseUrl + path;
     const token = this.tokens!.accessToken;
-    return this.raw(method, path, body, { Authorization: `PP ${token}`, "PP-Proof": await signProof(this.device!, method, url, token) });
+    const json = body === undefined ? undefined : JSON.stringify(body);
+    return this.raw(method, path, json, { Authorization: `PP ${token}`, "PP-Proof": await signProof(this.device!, method, url, token, json) });
   }
 
   private raw(method: string, path: string, body: unknown, headers: Record<string, string>): Promise<Response> {
+    const json = body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body);
     return this.f(this.baseUrl + path, {
       method,
-      headers: body === undefined ? headers : { ...headers, "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: json === undefined ? headers : { ...headers, "Content-Type": "application/json" },
+      body: json,
     });
   }
 
@@ -138,7 +140,8 @@ export class Api {
     if (!this.tokens || !this.device) throw new ApiError(401, "unauthorized", "not logged in");
     const rt = this.tokens.refreshToken;
     const url = this.baseUrl + "/auth/refresh";
-    const res = await this.raw("POST", "/auth/refresh", { refreshToken: rt }, { "PP-Proof": await signProof(this.device, "POST", url, rt) });
+    const json = JSON.stringify({ refreshToken: rt });
+    const res = await this.raw("POST", "/auth/refresh", json, { "PP-Proof": await signProof(this.device, "POST", url, rt, json) });
     if (res.status === 401 || res.status === 403) {
       this.tokens = undefined;
       this.o.onSessionLost?.();

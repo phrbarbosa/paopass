@@ -96,18 +96,21 @@ vaults.post("/:vid/items", async (c) => {
     ...body.items.map((i) =>
       db
         .prepare(
+          // Guard: a rotation that committed in between would leave this item under a retired key.
           `INSERT INTO items (id, vault_id, rev, version, key_version, wrapped_key, content, size, created_at, updated_at)
-           VALUES (?, ?, (SELECT rev FROM vaults WHERE id = ?), ?, ?, ?, ?, ?, ?, ?)`,
+           SELECT ?, ?, (SELECT rev FROM vaults WHERE id = ?), ?, ?, ?, ?, ?, ?, ? WHERE (SELECT key_version FROM vaults WHERE id = ?) = ?`,
         )
-        .bind(i.id, vid, vid, i.version, i.keyVersion, i.wrappedKey, i.content, i.content.length, ts, ts),
+        .bind(i.id, vid, vid, i.version, i.keyVersion, i.wrappedKey, i.content, i.content.length, ts, ts, vid, i.keyVersion),
     ),
   ];
+  let res: D1Result[];
   try {
-    await db.batch(stmts);
+    res = await db.batch(stmts);
   } catch (e) {
     if (/UNIQUE|constraint/i.test(String(e))) throw new ApiError("conflict", "item id already exists");
     throw e;
   }
+  if (res.slice(1).some((r) => r.meta.changes !== 1)) throw new ApiError("conflict", "vault key was rotated, sync and retry");
   const rev = await db.prepare("SELECT rev FROM vaults WHERE id = ?").bind(vid).first<number>("rev");
   notifyVault(c, vid, rev ?? undefined);
   return c.json({ rev, created: body.items.length }, 201);
@@ -123,7 +126,7 @@ vaults.put("/:vid/items/:iid", async (c) => {
   if (body.keyVersion !== m.keyVersion) throw new ApiError("conflict", "vault key was rotated, sync and retry");
   const ts = now();
   const db = c.env.DB;
-  const cond = "id = ? AND vault_id = ? AND rev = ? AND deleted_at IS NULL AND version < ?";
+  const cond = "id = ? AND vault_id = ? AND rev = ? AND deleted_at IS NULL AND version < ? AND (SELECT key_version FROM vaults WHERE id = vault_id) = ?";
   const res = await db.batch([
     db.prepare("UPDATE vaults SET rev = rev + 1, updated_at = ? WHERE id = ?").bind(ts, vid),
     db
@@ -131,7 +134,7 @@ vaults.put("/:vid/items/:iid", async (c) => {
         `INSERT OR IGNORE INTO item_history (item_id, version, key_version, wrapped_key, content, created_at)
          SELECT id, version, key_version, wrapped_key, content, updated_at FROM items WHERE ${cond}`,
       )
-      .bind(iid, vid, body.expectedRev, body.version),
+      .bind(iid, vid, body.expectedRev, body.version, body.keyVersion),
     db
       .prepare(
         `UPDATE items SET rev = (SELECT rev FROM vaults WHERE id = ?), version = ?, key_version = ?, wrapped_key = ?, content = ?,
@@ -153,6 +156,7 @@ vaults.put("/:vid/items/:iid", async (c) => {
         vid,
         body.expectedRev,
         body.version,
+        body.keyVersion,
       ),
     db
       .prepare(

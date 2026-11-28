@@ -36,6 +36,8 @@ export interface UnlockedAccount {
   encSk: Bytes;
   signSk: Bytes;
   publicKeys: PublicKeys;
+  /** Id of the personal vault, stored inside the AK-encrypted bundle (the server can't swap it). */
+  personalVaultId?: string;
 }
 
 function publicKeysMessage(userId: string, encPk: Uint8Array, signPk: Uint8Array): Bytes {
@@ -53,13 +55,13 @@ export function publicKeyFingerprint(userId: string, pk: PublicKeys): string {
 }
 
 /** First-time account setup: fresh AK and key pairs, wrapped under KEK. */
-export async function createAccount(kek: SymKey, userId: string): Promise<{ bundle: AccountBundle; account: UnlockedAccount }> {
+export async function createAccount(kek: SymKey, userId: string, personalVaultId?: string): Promise<{ bundle: AccountBundle; account: UnlockedAccount }> {
   const akRaw = randomBytes(32);
   const enc = generateEncKeyPair();
   const sig = generateSignKeyPair();
   const ak = await importKey(akRaw);
   const wrappedAk = await encrypt(kek, akRaw, aad("account-key", userId));
-  const priv = utf8(JSON.stringify({ encSk: b64u(enc.secretKey), signSk: b64u(sig.secretKey) }));
+  const priv = utf8(JSON.stringify({ encSk: b64u(enc.secretKey), signSk: b64u(sig.secretKey), pv: personalVaultId }));
   const wrappedPrivateKeys = await encrypt(ak, priv, aad("user-private-keys", userId));
   akRaw.fill(0);
   priv.fill(0);
@@ -70,7 +72,7 @@ export async function createAccount(kek: SymKey, userId: string): Promise<{ bund
   };
   return {
     bundle: { wrappedAk: b64u(wrappedAk), wrappedPrivateKeys: b64u(wrappedPrivateKeys), publicKeys },
-    account: { userId, ak, encSk: enc.secretKey, signSk: sig.secretKey, publicKeys },
+    account: { userId, ak, encSk: enc.secretKey, signSk: sig.secretKey, publicKeys, personalVaultId },
   };
 }
 
@@ -80,7 +82,7 @@ export async function unlockAccount(kek: SymKey, userId: string, bundle: Account
   const ak = await importKey(akRaw);
   akRaw.fill(0);
   const privRaw = await decrypt(ak, fromB64u(bundle.wrappedPrivateKeys), aad("user-private-keys", userId));
-  const priv = JSON.parse(fromUtf8(privRaw)) as { encSk: string; signSk: string };
+  const priv = JSON.parse(fromUtf8(privRaw)) as { encSk: string; signSk: string; pv?: string };
   privRaw.fill(0);
   const encSk = fromB64u(priv.encSk);
   const signSk = fromB64u(priv.signSk);
@@ -91,7 +93,7 @@ export async function unlockAccount(kek: SymKey, userId: string, bundle: Account
   ) {
     throw new DecryptError();
   }
-  return { userId, ak, encSk, signSk, publicKeys: bundle.publicKeys };
+  return { userId, ak, encSk, signSk, publicKeys: bundle.publicKeys, personalVaultId: priv.pv };
 }
 
 /** Re-wrap AK under a new KEK (master password change). AK itself never changes. */
@@ -125,6 +127,25 @@ export async function sealVaultKey(vk: VaultKey, memberId: string, memberEncPk: 
   return b64u(await seal(fromB64u(memberEncPk), vk.raw, vaultKeyAad(vk.vaultId, memberId, vk.keyVersion)));
 }
 
+/**
+ * Vaults you OWN keep your copy of the vault key wrapped with your Account Key: unlike a
+ * public-key seal (which anyone, including the server, can produce), this can't be forged.
+ */
+export async function selfWrapVaultKey(account: UnlockedAccount, vk: VaultKey): Promise<string> {
+  return b64u(await encrypt(account.ak, vk.raw, aad("vault-key-self", vk.vaultId, account.userId, String(vk.keyVersion))));
+}
+
+export async function openSelfVaultKey(account: UnlockedAccount, vaultId: string, keyVersion: number, wrapped: string): Promise<VaultKey> {
+  const raw = await decrypt(account.ak, fromB64u(wrapped), aad("vault-key-self", vaultId, account.userId, String(keyVersion)));
+  return { vaultId, keyVersion, raw, key: await importKey(raw) };
+}
+
+/** Commitment to a vault key, published in the owner-signed manifest so members can check the key they were given. */
+export async function vaultKeyCommitment(vk: VaultKey): Promise<string> {
+  const k = await crypto.subtle.importKey("raw", vk.raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return b64u(new Uint8Array(await crypto.subtle.sign("HMAC", k, concat(lp("paopass/v1/vault-key-commit"), lp(vk.vaultId), lp(String(vk.keyVersion))))));
+}
+
 export async function openVaultKey(
   account: UnlockedAccount,
   vaultId: string,
@@ -152,26 +173,14 @@ const itemKeyAad = (vaultId: string, itemId: string, keyVersion: number) =>
 const itemAad = (vaultId: string, itemId: string, version: number) => aad("item", vaultId, itemId, String(version));
 
 /**
- * Encrypt an item payload. Pass `existingWrappedKey` to keep the item key across edits
- * (required so attachment keys stored in the payload stay valid); omit for new items.
+ * Encrypt an item payload under a FRESH item key. A new key per version means that anyone
+ * who once held an older item key (e.g. a member removed from a shared vault) can't read
+ * later versions. Attachment file keys live inside the payload, so they are unaffected.
  */
-export async function encryptItem<T extends object>(
-  vk: VaultKey,
-  itemId: string,
-  version: number,
-  payload: T,
-  existingWrappedKey?: string,
-): Promise<EncryptedItem> {
+export async function encryptItem<T extends object>(vk: VaultKey, itemId: string, version: number, payload: T): Promise<EncryptedItem> {
   if (!Number.isSafeInteger(version) || version < 1) throw new RangeError("item version must be >= 1");
-  let ikRaw: Bytes;
-  let wrappedKey: string;
-  if (existingWrappedKey) {
-    ikRaw = await decrypt(vk.key, fromB64u(existingWrappedKey), itemKeyAad(vk.vaultId, itemId, vk.keyVersion));
-    wrappedKey = existingWrappedKey;
-  } else {
-    ikRaw = randomBytes(32);
-    wrappedKey = b64u(await encrypt(vk.key, ikRaw, itemKeyAad(vk.vaultId, itemId, vk.keyVersion)));
-  }
+  const ikRaw = randomBytes(32);
+  const wrappedKey = b64u(await encrypt(vk.key, ikRaw, itemKeyAad(vk.vaultId, itemId, vk.keyVersion)));
   const ik = await importKey(ikRaw);
   ikRaw.fill(0);
   const body = utf8(JSON.stringify({ v: version, p: payload }));

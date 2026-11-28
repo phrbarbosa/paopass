@@ -1,12 +1,12 @@
 import { Hono, type Context } from "hono";
 import * as v from "valibot";
-import { equalBytes, verifyPublicKeys } from "@paopass/core";
+import { concat, equalBytes, lp, verifyPublicKeys } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
 import { requireAuth } from "../lib/auth.ts";
 import { auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { identifiers, opaqueServer } from "../lib/opaque.ts";
-import { verifyProof } from "../lib/proof.ts";
+import { requestBodyHash, verifyProof } from "../lib/proof.ts";
 import { LIMITS, enforce, resetLimit } from "../lib/ratelimit.ts";
 import { SEALED_KEY_MAX, b64u, deviceName, email, json, p256Jwk, publicKeys, uuid } from "../lib/schema.ts";
 import { newSession } from "../lib/sessions.ts";
@@ -40,6 +40,8 @@ const LoginFinish = v.strictObject({
   finishLoginRequest: b64u(200),
   device: Device,
   deviceMac: b64u(43),
+  /** ECDSA signature by the device key over the login ticket: proves possession, not just knowledge of the public key. */
+  deviceSig: b64u(100),
 });
 
 const Refresh = v.strictObject({ refreshToken: v.pipe(v.string(), v.maxLength(100)) });
@@ -63,6 +65,16 @@ function timingSafeEqualStr(a: string, b: string): boolean {
 /** Decoy id for unknown e-mails so login/start does not reveal which accounts exist. */
 async function decoyUserId(env: AppEnv, mail: string): Promise<string> {
   return uuidFromBytes(await hmac((await keys(env)).decoy, "decoy-user-id", mail));
+}
+
+async function verifyDeviceLogin(jwk: { x: string; y: string }, sig: string, ticket: string, userId: string): Promise<boolean> {
+  try {
+    const key = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y, ext: true }, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    const msg = concat(lp("paopass/v1/device-login"), lp(await sha256b64u(ticket)), lp(userId));
+    return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, fromB64u(sig) as Uint8Array<ArrayBuffer>, msg as Uint8Array<ArrayBuffer>);
+  } catch {
+    return false;
+  }
 }
 
 export async function deviceBindingMac(sessionKeyB64u: string, jkt: string, userId: string): Promise<Uint8Array> {
@@ -227,6 +239,7 @@ auth.post("/login/finish", async (c) => {
     throw await fail();
   }
   if (!equalBytes(mac, await deviceBindingMac(sessionKey, jkt, t.uid))) throw await fail();
+  if (!(await verifyDeviceLogin(body.device.jwk, body.deviceSig, body.ticket, t.uid))) throw await fail();
 
   const user = await db
     .prepare("SELECT id, email, role, wrapped_ak, wrapped_private_keys, enc_pk, sign_pk, self_sig FROM users WHERE id = ? AND disabled_at IS NULL")
@@ -351,6 +364,7 @@ async function completeLogin(
 }
 
 auth.post("/refresh", async (c) => {
+  const bodyHash = await requestBodyHash(c.req.raw);
   const body = await json(c.req.raw, Refresh);
   await enforce(c.env, `refresh:ip:${clientIp(c.req.raw)}`, LIMITS.refresh);
   const db = c.env.DB;
@@ -389,7 +403,7 @@ auth.post("/refresh", async (c) => {
     throw new ApiError("unauthorized", "session ended");
   }
   const jwk = JSON.parse(row.jwk) as { x: string; y: string };
-  await verifyProof(c.req.raw, body.refreshToken, jwk);
+  await verifyProof(c.req.raw, body.refreshToken, jwk, bodyHash);
 
   const next = "ppr1." + randomToken(32);
   const rotated = await db

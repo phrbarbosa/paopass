@@ -39,7 +39,9 @@ describe("Recovery key", () => {
     const s = formatRecoveryKey(rk);
     expect(s).toMatch(/^PPR1(-[0-9A-Z]{5}){11}$/);
     expect(parseRecoveryKey(s.toLowerCase())).toEqual(rk);
-    expect(() => parseRecoveryKey(s.slice(0, -1) + (s.endsWith("A") ? "B" : "A"))).toThrow(SecretKeyFormatError);
+    // change a data character (the last one only carries 2 bits plus padding)
+    const i = 12;
+    expect(() => parseRecoveryKey(s.slice(0, i) + (s[i] === "A" ? "B" : "A") + s.slice(i + 1))).toThrow(SecretKeyFormatError);
     const ak = new Uint8Array(32).fill(5);
     const w = await wrapAkForRecovery(rk, ak, "u1");
     expect(await unwrapAkWithRecovery(rk, w, "u1")).toEqual(ak);

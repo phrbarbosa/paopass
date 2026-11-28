@@ -22,6 +22,8 @@ describe("Recovery Kit", () => {
     const itemId = await a.createItem(a.personalVaultId!, { type: "login", title: "Bank", password: "keep-me", createdAt: 0, updatedAt: 0 });
     expect(await a.recoveryStatus()).toEqual({ enabled: false });
     await expect(a.setupRecovery("wrong password")).rejects.toBeInstanceOf(ApiError);
+    // a session that hasn't re-authenticated recently can't change the kit (stolen logged-in device)
+    await expect(a.api.request("PUT", "/account/recovery", { wrappedAkRecovery: "AAAA", verifier: "A".repeat(43) })).rejects.toMatchObject({ status: 403 });
     const rk = await a.setupRecovery("original password");
     expect(rk).toMatch(/^PPR1-/);
     expect(await a.recoveryStatus()).toEqual({ enabled: true });
@@ -39,7 +41,13 @@ describe("Recovery Kit", () => {
     await expect(a.sync()).rejects.toBeInstanceOf(ApiError);
     await expect(login(platform(), { email, password: "original password", secretKey: oldSk, deviceName: "x" })).rejects.toBeInstanceOf(ApiError);
     await expect(recoverAccount(platform(), { email, recoveryKey: rk, newPassword: "y".repeat(12), deviceName: "x" })).rejects.toMatchObject({ status: 401 });
-    const fresh = await login(platform(), { email, password: "brand new password", secretKey: r.secretKey, deviceName: "phone" });
+    const kv = new MemoryKV();
+    const fresh = await login({ ...platform(), kv }, { email, password: "brand new password", secretKey: r.secretKey, deviceName: "phone" });
     expect(fresh.session.item(itemId)!.payload).toMatchObject({ password: "keep-me" });
+    // what a thief finds on the disk of a locked device: no usable refresh token
+    const st = await kv.get<{ refreshToken: string }>("paopass:state");
+    expect(st!.refreshToken).not.toMatch(/ppr1\./);
+    const raw = JSON.stringify(st);
+    expect(raw).not.toContain("ppr1.");
   });
 });

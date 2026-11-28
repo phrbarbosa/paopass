@@ -26,7 +26,7 @@ describe("family sharing", () => {
     const netflix = await owner.createItem(vaultId, { type: "login", title: "Netflix", username: "family", password: "n3tfl1x", createdAt: now(), updatedAt: now() });
 
     // personal vaults can't be shared; members must be verified by safety number if given
-    await expect(owner.shareVault(owner.personalVaultId!, kid.userId, "read")).rejects.toThrow(/personal/);
+    await expect(owner.shareVault(owner.personalVaultId!, kid.userId, "read", "x")).rejects.toThrow(/personal/);
     await expect(owner.shareVault(vaultId, kid.userId, "write", "00000 00000")).rejects.toThrow(/safety number/);
     const kidFp = (await owner.directory()).find((u) => u.id === kid.userId)!.fingerprint;
     await owner.shareVault(vaultId, kid.userId, "write", kidFp);
@@ -46,7 +46,7 @@ describe("family sharing", () => {
     expect(owner.item(netflix)!.payload.title).toBe("Netflix (kid)");
 
     // only the owner manages membership
-    await expect(kid.shareVault(vaultId, owner.userId, "read")).rejects.toThrow(/owner/);
+    await expect(kid.shareVault(vaultId, owner.userId, "read", "x")).rejects.toThrow(/owner/);
 
     // downgrade to read: kid can no longer write
     await owner.setMemberRole(vaultId, kid.userId, "read");

@@ -8,6 +8,7 @@ import { ApiError } from "../lib/errors.ts";
 import { b64u, json } from "../lib/schema.ts";
 import { openAtRest, openTicket, sealAtRest, sealTicket } from "../lib/tokens.ts";
 import { now, sha256b64u, utf8 } from "../lib/util.ts";
+import { requireFreshAuth } from "./reauth.ts";
 
 const STEP = 30;
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -73,6 +74,7 @@ twofa.get("/", async (c) => {
 
 twofa.post("/totp/start", async (c) => {
   const { userId } = c.get("auth");
+  await requireFreshAuth(c);
   if (await hasTwoFactor(c.env, userId)) throw new ApiError("conflict", "two-factor is already enabled");
   const email = await c.env.DB.prepare("SELECT email FROM users WHERE id = ?").bind(userId).first<string>("email");
   const secret = randomBase32(32); // 160 bits
@@ -114,6 +116,7 @@ const Disable = v.strictObject({ code: v.pipe(v.string(), v.maxLength(32)) });
 
 twofa.post("/disable", async (c) => {
   const { userId, deviceId } = c.get("auth");
+  await requireFreshAuth(c);
   const body = await json(c.req.raw, Disable);
   if (!(await verifySecondFactor(c.env, userId, body.code))) throw new ApiError("unauthorized", "invalid code");
   await c.env.DB.batch([

@@ -18,6 +18,9 @@ export interface Manifest {
   ownerId: string;
   /** b64u(SHA-256(canonical(previous manifest))), "" for version 1. */
   prevHash: string;
+  /** Current vault key version and HMAC commitment to that key (members verify what they were sealed). */
+  keyVersion: number;
+  keyCommit: string;
   members: ManifestMember[];
 }
 
@@ -33,7 +36,15 @@ export function canonicalManifest(m: Manifest): string {
   const members = [...m.members]
     .sort((a, b) => (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0))
     .map((x) => ({ userId: x.userId, role: x.role, fingerprint: x.fingerprint }));
-  return JSON.stringify({ vaultId: m.vaultId, version: m.version, ownerId: m.ownerId, prevHash: m.prevHash, members });
+  return JSON.stringify({
+    vaultId: m.vaultId,
+    version: m.version,
+    ownerId: m.ownerId,
+    prevHash: m.prevHash,
+    keyVersion: m.keyVersion,
+    keyCommit: m.keyCommit,
+    members,
+  });
 }
 
 export function manifestHash(m: Manifest): string {
@@ -53,6 +64,14 @@ export function verifyManifest(s: SignedManifest, ownerSignPk: Uint8Array): bool
 }
 
 /** Next manifest in the chain (version + 1, prevHash of the current one). */
-export function nextManifest(cur: Manifest, members: ManifestMember[]): Manifest {
-  return { vaultId: cur.vaultId, ownerId: cur.ownerId, version: cur.version + 1, prevHash: manifestHash(cur), members };
+export function nextManifest(cur: Manifest, members: ManifestMember[], key?: { keyVersion: number; keyCommit: string }): Manifest {
+  return {
+    vaultId: cur.vaultId,
+    ownerId: cur.ownerId,
+    version: cur.version + 1,
+    prevHash: manifestHash(cur),
+    keyVersion: key?.keyVersion ?? cur.keyVersion,
+    keyCommit: key?.keyCommit ?? cur.keyCommit,
+    members,
+  };
 }

@@ -14,6 +14,7 @@ import { members } from "./routes/members.ts";
 import { recovery, recoverySettings } from "./routes/recovery.ts";
 import { publicSends, sends } from "./routes/sends.ts";
 import { attachments } from "./routes/attachments.ts";
+import { reauth } from "./routes/reauth.ts";
 import { vaults } from "./routes/vaults.ts";
 import { runMaintenance } from "./maintenance.ts";
 
@@ -54,6 +55,7 @@ api.route("/vaults", members);
 api.route("/vaults", vaults);
 api.route("/account/2fa", twofa);
 api.route("/account/recovery", recoverySettings);
+api.route("/account/reauth", reauth);
 api.route("/account", account);
 api.route("/admin", admin);
 api.route("/aliases", aliases);

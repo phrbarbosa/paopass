@@ -187,7 +187,9 @@ test("create account, import Proton Pass, use items, lock/unlock, second device 
 
   // ---- enable two-factor in Settings, then a new device must provide a code
   await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByRole("button", { name: "Enable", exact: true }).click();
+  const tfaSection = page.locator("section.card", { has: page.getByRole("heading", { name: /Two-factor/ }) });
+  await tfaSection.getByPlaceholder("Master password").fill(PASSWORD);
+  await tfaSection.getByRole("button", { name: "Enable", exact: true }).click();
   const secret = (await page.locator(".kv, section").getByText(/^[A-Z2-7]{32}$/).first().innerText()).trim();
   const { code } = await totp(parseTotp(secret));
   await page.getByPlaceholder("123456").fill(code);
@@ -233,7 +235,7 @@ test("create account, import Proton Pass, use items, lock/unlock, second device 
   await page.getByRole("button", { name: "Settings" }).click();
 
   // ---- Recovery Kit: create it, then reset a "forgotten" master password from a new browser
-  await page.getByPlaceholder("Master password").fill(PASSWORD);
+  await page.locator("section.card", { has: page.getByRole("heading", { name: /Recovery Kit/ }) }).getByPlaceholder("Master password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create recovery key" }).click();
   const rk = (await page.locator(".secret-key").filter({ hasText: /^PPR1-/ }).innerText()).trim();
   expect(rk).toMatch(/^PPR1(-[0-9A-Z]{5}){11}$/);
