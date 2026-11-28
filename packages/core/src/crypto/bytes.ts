@@ -1,0 +1,105 @@
+/** Byte helpers. No dependencies; safe in browsers, extensions and Workers. */
+
+export type Bytes = Uint8Array<ArrayBuffer>;
+
+const te = new TextEncoder();
+const td = new TextDecoder("utf-8", { fatal: true });
+
+export function utf8(s: string): Bytes {
+  return te.encode(s) as Bytes;
+}
+
+export function fromUtf8(b: Uint8Array): string {
+  return td.decode(b);
+}
+
+export function concat(...parts: Uint8Array[]): Bytes {
+  let len = 0;
+  for (const p of parts) len += p.length;
+  const out = new Uint8Array(len);
+  let off = 0;
+  for (const p of parts) {
+    out.set(p, off);
+    off += p.length;
+  }
+  return out;
+}
+
+export function u32be(n: number): Bytes {
+  if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) throw new RangeError("u32 out of range");
+  const b = new Uint8Array(4);
+  new DataView(b.buffer).setUint32(0, n, false);
+  return b;
+}
+
+/** Length-prefixed UTF-8 string (u32be length ‖ bytes). Injective encoding for AAD/signatures. */
+export function lp(s: string | Uint8Array): Bytes {
+  const b = typeof s === "string" ? utf8(s) : s;
+  return concat(u32be(b.length), b);
+}
+
+export function randomBytes(n: number): Bytes {
+  const b = new Uint8Array(n);
+  crypto.getRandomValues(b);
+  return b;
+}
+
+/** Constant-time comparison for equal-length inputs; returns false on length mismatch. */
+export function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!;
+  return diff === 0;
+}
+
+const B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const B64URL_REV = (() => {
+  const r = new Int16Array(128).fill(-1);
+  for (let i = 0; i < B64URL.length; i++) r[B64URL.charCodeAt(i)] = i;
+  return r;
+})();
+
+/** Unpadded base64url (RFC 4648 §5). */
+export function b64u(b: Uint8Array): string {
+  let out = "";
+  let i = 0;
+  for (; i + 2 < b.length; i += 3) {
+    const n = (b[i]! << 16) | (b[i + 1]! << 8) | b[i + 2]!;
+    out += B64URL[n >> 18]! + B64URL[(n >> 12) & 63]! + B64URL[(n >> 6) & 63]! + B64URL[n & 63]!;
+  }
+  if (i < b.length) {
+    const rem = b.length - i;
+    const n = (b[i]! << 16) | (rem === 2 ? b[i + 1]! << 8 : 0);
+    out += B64URL[n >> 18]! + B64URL[(n >> 12) & 63]!;
+    if (rem === 2) out += B64URL[(n >> 6) & 63]!;
+  }
+  return out;
+}
+
+export function fromB64u(s: string): Bytes {
+  if (s.length % 4 === 1) throw new Error("invalid base64url length");
+  const out = new Uint8Array(Math.floor((s.length * 3) / 4));
+  let o = 0;
+  let acc = 0;
+  let bits = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    const v = c < 128 ? B64URL_REV[c]! : -1;
+    if (v < 0) throw new Error("invalid base64url character");
+    acc = (acc << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out[o++] = (acc >> bits) & 0xff;
+    }
+  }
+  // Reject non-canonical encodings (non-zero trailing bits).
+  if (bits > 0 && (acc & ((1 << bits) - 1)) !== 0) throw new Error("non-canonical base64url");
+  return out.subarray(0, o) as Bytes;
+}
+
+export function hex(b: Uint8Array): string {
+  let s = "";
+  for (const x of b) s += x.toString(16).padStart(2, "0");
+  return s;
+}

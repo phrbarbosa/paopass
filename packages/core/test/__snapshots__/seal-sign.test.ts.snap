@@ -1,0 +1,3 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Ed25519 > fingerprints are stable and 8×5 digits 1`] = `"80031 81700 07137 26870 28785 96625 24169 77563"`;

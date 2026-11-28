@@ -1,0 +1,218 @@
+# PaoPass cryptography specification — v1
+
+Status: draft, implemented in `packages/core/src/crypto/`. Every construction here has
+test vectors or property tests in `packages/core/test/`. Any change to this document that
+alters bytes on the wire or at rest MUST bump the relevant version byte/label.
+
+## 0. Goals and threat model (summary — full version in `threat-model.md`)
+
+- **Zero knowledge**: the server (and Cloudflare, which terminates TLS) never learns the master
+  password, the Secret Key, any key that decrypts vault data, or any plaintext item field.
+- **Database theft is not enough**: an attacker holding a full copy of D1 + R2 + Worker secrets
+  cannot run an offline dictionary attack, because every password-derived value also depends on
+  a 128-bit Secret Key that never leaves the user's devices (two-secret key derivation, 2SKD).
+- **Malicious server resistance**: a server that rewrites, swaps, replays or reorders stored
+  ciphertexts is detected by clients (AEAD with context binding, per-item version counters,
+  signed vault membership manifests). A malicious server can still deny service or delete data.
+- **Harvest-now-decrypt-later**: all key transport between users is hybrid post-quantum
+  (X-Wing = ML-KEM-768 + X25519). Symmetric primitives are 256-bit.
+- **Out of scope**: compromised client device/OS/browser, malicious browser extensions with full
+  page access, a malicious web-vault JS bundle served by a compromised server (mitigated by the
+  store-signed extension being the recommended client and by reproducible builds).
+
+## 1. Primitives
+
+| Use | Primitive | Implementation |
+|---|---|---|
+| Password authentication + key stretching | OPAQUE (RFC 9807), ristretto255 + SHA-512, Argon2id KSF | `opaque-ke` via `@serenity-kit/opaque` |
+| Argon2id parameters | m = 64 MiB, t = 3, p = 4 (RFC 9106 §4 "second recommended") | serenity `memory-constrained` |
+| Symmetric AEAD | AES-256-GCM, 96-bit random nonce, 128-bit tag | WebCrypto |
+| KDF | HKDF-SHA-256 | WebCrypto |
+| Hybrid KEM | X-Wing (draft-connolly-cfrg-xwing-kem), ML-KEM-768 + X25519 | `@noble/post-quantum` `ml_kem768_x25519` |
+| Signatures | Ed25519 | `@noble/curves` |
+| Hash | SHA-256 | WebCrypto / `@noble/hashes` |
+| Randomness | `crypto.getRandomValues` | platform CSPRNG |
+
+Binary values are encoded as unpadded base64url (RFC 4648 §5) in JSON. Text is UTF-8.
+
+## 2. Encodings
+
+### 2.1 Associated data (`aad`)
+
+Every AEAD operation binds a *context* so a ciphertext produced for one purpose, user, vault,
+item, field or version cannot be accepted in another:
+
+```
+aad(purpose, f1, …, fn) = "paopass/v1" ‖ lp(purpose) ‖ lp(f1) ‖ … ‖ lp(fn)
+lp(x) = u32be(len(utf8(x))) ‖ utf8(x)
+```
+
+Length prefixing makes the encoding injective (no `("ab","c")` vs `("a","bc")` collisions).
+
+### 2.2 Sealed box (`enc`)
+
+```
+enc(K, pt, aad) = 0x01 ‖ nonce[12] ‖ AES-256-GCM(K, nonce, pt, aad)   (ciphertext ‖ tag)
+```
+
+`0x01` is the format version. Decryption rejects any other version, any input shorter than
+1 + 12 + 16 bytes, and any authentication failure, with a single generic error.
+
+Nonces are random. With 96-bit random nonces, NIST's 2^32-messages-per-key bound is far above
+our usage (one key per item; account and vault keys encrypt at most a few thousand messages).
+
+## 3. Account secrets
+
+### 3.1 Master password
+
+Normalised with Unicode NFKC before use. Never sent to the server, never stored.
+
+### 3.2 Secret Key (SK)
+
+16 random bytes generated on the first device at sign-up. Displayed and stored as
+
+```
+PP1-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX     (Crockford base32 of SK ‖ checksum)
+checksum = SHA-256("paopass/v1/secret-key" ‖ SK)[0..2]
+```
+
+16 + 2 = 18 bytes = 144 bits → 29 base32 characters (the last group shorter). Parsing is
+case-insensitive, ignores spaces/dashes and maps `O→0`, `I/L→1`. A wrong checksum is reported
+as a typo, never silently accepted.
+
+SK is stored on each trusted device (extension storage / IndexedDB) and in the user's printed
+**Emergency Kit**. It is never sent to the server.
+
+### 3.3 OPAQUE password input
+
+```
+opaque_password = NFKC(master_password) ‖ U+0000 ‖ base64url(SK)
+```
+
+Because SK is mixed in *before* Argon2id and OPAQUE, the OPAQUE registration record stored on
+the server cannot be attacked offline even by someone who also holds the server's OPAQUE setup
+secret: they would have to guess 128 random bits in addition to the password.
+
+The OPAQUE `userIdentifier` is the immutable user id (UUID), not the e-mail, so e-mail changes
+do not invalidate the registration record. Client and server identifiers are bound
+(`identifiers = { client: user_id, server: <instance origin> }`) so a record cannot be replayed
+against another PaoPass instance.
+
+### 3.4 Key Encryption Key (KEK)
+
+```
+KEK = HKDF-SHA256(ikm = OPAQUE export_key, salt = utf8(user_id), info = "paopass/v1/kek", L = 32)
+```
+
+`export_key` is only available to the client after a successful OPAQUE registration or login.
+
+### 3.5 Account Key (AK) and user key pairs
+
+- `AK` = 32 random bytes, generated once. Rotating the master password re-wraps AK; it does not
+  change AK.
+- Encryption key pair: X-Wing, `xw_sk` (32-byte seed), `xw_pk` (1216 bytes).
+- Signing key pair: Ed25519, `sig_sk` (32 bytes), `sig_pk` (32 bytes).
+
+Stored on the server:
+
+```
+wrapped_ak        = enc(KEK, AK,                         aad("account-key", user_id))
+wrapped_privkeys  = enc(AK,  json{xw_sk, sig_sk},        aad("user-private-keys", user_id))
+public_keys       = { xw_pk, sig_pk, self_sig }
+self_sig          = Ed25519(sig_sk, "paopass/v1/public-keys" ‖ lp(user_id) ‖ xw_pk ‖ sig_pk)
+```
+
+Fingerprint shown to humans for out-of-band verification:
+
+```
+h = SHA-512("paopass/v1/fingerprint" ‖ lp(user_id) ‖ xw_pk ‖ sig_pk)
+fingerprint = for i in 0..7: u40be(h[5i .. 5i+5]) mod 100000, zero-padded to 5 digits, space-joined
+              (Signal-style safety number, 8 groups of 5 digits)
+```
+
+### 3.6 Recovery key (optional, Recovery Kit)
+
+32 random bytes `RK`, printed. `wrapped_ak_recovery = enc(HKDF(RK, info="paopass/v1/recovery"), AK, aad("account-key-recovery", user_id))`.
+The server stores `recovery_verifier = SHA-256(HKDF(RK, info="paopass/v1/recovery-auth"))` to
+authorise a password reset (re-registration of OPAQUE) without ever learning RK.
+
+## 4. Vaults and items
+
+### 4.1 Vault key (VK)
+
+32 random bytes per vault, with an integer `key_version` (starts at 1, incremented on rotation,
+e.g. after removing a member).
+
+VK is delivered to each member (including the owner, uniformly) by hybrid sealing:
+
+```
+seal(pk_xw, pt, aad):
+  (ct_kem, ss) = XWing.Encapsulate(pk_xw)
+  K            = HKDF-SHA256(ikm = ss, salt = "", info = "paopass/v1/seal", L = 32)
+  return ct_kem[1120] ‖ enc(K, pt, aad)
+
+vault_key_for_member = seal(member.xw_pk, VK, aad("vault-key", vault_id, member_id, key_version))
+```
+
+### 4.2 Item key (IK) and item content
+
+Each item has its own random 32-byte IK, so a ciphertext leak is scoped to one item and an item
+can be shared/moved by re-wrapping a single key.
+
+```
+wrapped_ik = enc(VK, IK,                 aad("item-key", vault_id, item_id, key_version))
+content    = enc(IK, json(item_payload), aad("item",     vault_id, item_id, str(item_version)))
+```
+
+`item_version` is a client-maintained counter, incremented on every edit and also stored inside
+`item_payload`. Clients remember the highest version they have seen per item and refuse to
+display a lower one (rollback protection); the decrypted inner version must equal the AAD
+version.
+
+**Everything user-visible is inside `item_payload`**: title, URLs, usernames, notes, folder,
+tags, icon hint, custom fields, TOTP secrets, passkeys. The server sees only ids, sizes,
+timestamps and the vault an item belongs to.
+
+### 4.3 Attachments
+
+Attachment key `FK` (32 bytes) is stored inside the item payload. The file is split into 64 KiB
+chunks; chunk *i* is `enc(FK, chunk_i, aad("attachment", item_id, attachment_id, str(i), last?"1":"0"))`.
+The `last` flag prevents truncation attacks.
+
+### 4.4 Vault membership manifest (shared vaults)
+
+```
+manifest = json{ vault_id, version, prev_hash, members: [{ user_id, role, fingerprint }] }
+signature = Ed25519(owner.sig_sk, "paopass/v1/manifest" ‖ canonical_json(manifest))
+```
+
+Clients only seal/accept vault keys for members listed in the latest manifest they can verify
+against the owner's pinned signing key, and refuse a manifest whose `version` decreases or whose
+`prev_hash` does not chain. This prevents a malicious server from silently adding a member.
+
+## 5. Sessions and device binding
+
+- On first login each device creates a non-extractable ECDSA P-256 key pair (WebCrypto) and
+  registers its public key (JWK thumbprint, RFC 7638) with the session.
+- The server issues an access token (5 min) and a refresh token (rotating, 30 days idle). Both
+  are bound to the device key thumbprint (`cnf.jkt`).
+- Every API request carries `PP-Proof`, a compact signature by the device key over
+  `"paopass/v1/proof" ‖ lp(method) ‖ lp(path+query) ‖ lp(iat) ‖ lp(sha256(access_token))`.
+  The server rejects proofs older than 60 s or signed by another key. A stolen token alone is
+  useless.
+- The OPAQUE `session_key` is used once, to authenticate the device-key registration message at
+  `login/finish` (HMAC), binding the device key to the authenticated OPAQUE exchange.
+
+## 6. Exports
+
+Encrypted export: `PPX1` magic ‖ salt[16] ‖ Argon2id(m=64 MiB, t=3, p=4) params ‖ `enc(K, json(export), aad("export"))`.
+Plaintext export is JSON and the UI warns about it.
+
+## 7. Known limitations (documented on purpose)
+
+- JavaScript cannot guarantee secret erasure from memory; keys live as long as the unlocked
+  session. Auto-lock clears references and, where possible, uses non-extractable `CryptoKey`s.
+- Ed25519 signatures are not post-quantum. A future quantum adversary could forge *new*
+  manifests, but could not decrypt recorded traffic. Upgrade path: hybrid Ed25519 + ML-DSA-65.
+- The server learns metadata: number of items, sizes, timestamps, vault membership graph, alias
+  addresses (needed to route mail), and IP addresses.

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+*.local
+coverage/
+.output/
+.wxt/
+worker-configuration.d.ts
+apps/server/src/vendor/
