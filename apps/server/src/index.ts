@@ -1,0 +1,47 @@
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import type { AppEnv, HonoEnv } from "./env.ts";
+import { requireAuth } from "./lib/auth.ts";
+import { ApiError, onError } from "./lib/errors.ts";
+import { account } from "./routes/account.ts";
+import { admin } from "./routes/admin.ts";
+import { auth } from "./routes/auth.ts";
+import { sync } from "./routes/sync.ts";
+import { vaults } from "./routes/vaults.ts";
+import { runMaintenance } from "./maintenance.ts";
+
+export { RateLimiter } from "./do/rate-limiter.ts";
+
+export const app = new Hono<HonoEnv>();
+
+app.onError(onError);
+app.notFound((c) => c.json({ error: "not_found", message: "no such route" }, 404));
+
+app.use("/api/*", async (c, next) => {
+  await next();
+  c.header("Cache-Control", "no-store");
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("Referrer-Policy", "no-referrer");
+  c.header("Cross-Origin-Resource-Policy", "same-origin");
+});
+app.use("/api/*", bodyLimit({ maxSize: 4 * 1024 * 1024, onError: () => { throw new ApiError("payload_too_large", "request body too large"); } }));
+
+const api = new Hono<HonoEnv>();
+api.get("/health", (c) => c.json({ ok: true, origin: c.env.INSTANCE_ORIGIN, version: "0.1.0" }));
+api.route("/auth", auth);
+api.use("/sync/*", requireAuth);
+api.use("/vaults/*", requireAuth);
+api.use("/account/*", requireAuth);
+api.use("/admin/*", requireAuth);
+api.route("/sync", sync);
+api.route("/vaults", vaults);
+api.route("/account", account);
+api.route("/admin", admin);
+app.route("/api/v1", api);
+
+export default {
+  fetch: app.fetch,
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(runMaintenance(env));
+  },
+} satisfies ExportedHandler<AppEnv>;

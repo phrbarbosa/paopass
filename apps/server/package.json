@@ -5,10 +5,13 @@
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
+    "vendor": "node scripts/vendor-opaque.mjs",
+    "predev": "node scripts/vendor-opaque.mjs",
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "deploy": "node scripts/vendor-opaque.mjs && wrangler deploy",
     "types": "wrangler types",
-    "typecheck": "wrangler types && tsc --noEmit",
+    "typecheck": "node scripts/vendor-opaque.mjs && wrangler types && tsc --noEmit",
+    "pretest": "node scripts/vendor-opaque.mjs",
     "test": "vitest run"
   },
   "dependencies": {
@@ -18,7 +21,7 @@
     "valibot": "^1.5.0"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "@cloudflare/vitest-plugin": "^1.9.2",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "wrangler": "^4.168.0"

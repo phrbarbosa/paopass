@@ -9,7 +9,7 @@
     "./*": "./src/*.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
     "test": "vitest run"
   },
   "dependencies": {
@@ -19,6 +19,7 @@
     "@serenity-kit/opaque": "^1.1.0"
   },
   "devDependencies": {
+    "@types/node": "^26.6.11",
     "fast-check": "^4.11.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

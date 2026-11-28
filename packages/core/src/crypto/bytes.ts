@@ -3,7 +3,7 @@
 export type Bytes = Uint8Array<ArrayBuffer>;
 
 const te = new TextEncoder();
-const td = new TextDecoder("utf-8", { fatal: true });
+const td = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 
 export function utf8(s: string): Bytes {
   return te.encode(s) as Bytes;

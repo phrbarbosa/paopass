@@ -1,0 +1,4 @@
+# Generate with: pnpm --filter @paopass/server gen-secrets > .dev.vars
+OPAQUE_SERVER_SETUP=
+TOKEN_KEY=
+BOOTSTRAP_TOKEN=

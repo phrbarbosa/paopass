@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "paopass",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-20",
+  "observability": { "enabled": true },
+  // Pre-compiled wasm (OPAQUE) — see scripts/vendor-opaque.mjs
+  "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": false }],
+  "vars": {
+    // Public origin of this instance. Bound into OPAQUE so records can't be replayed elsewhere.
+    "INSTANCE_ORIGIN": "http://localhost:8787"
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "paopass", "migrations_dir": "./migrations" }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "RATE_LIMITER", "class_name": "RateLimiter" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RateLimiter"] }],
+  "triggers": { "crons": ["17 3 * * *"] }
+  // Secrets (wrangler secret put): OPAQUE_SERVER_SETUP, TOKEN_KEY, BOOTSTRAP_TOKEN
+}

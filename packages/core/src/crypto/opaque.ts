@@ -4,15 +4,9 @@
  * cannot be attacked offline without the Secret Key.
  */
 import * as opaque from "@serenity-kit/opaque";
-import { b64u } from "./bytes.ts";
 
-/** Argon2id m=64MiB t=3 p=4 (RFC 9106 second recommended option). */
-export const KEY_STRETCHING = "memory-constrained" as const;
-
-export function opaquePassword(masterPassword: string, secretKey: Uint8Array): string {
-  if (masterPassword.length === 0) throw new Error("empty master password");
-  return masterPassword.normalize("NFKC") + "\u0000" + b64u(secretKey);
-}
+export { KEY_STRETCHING, opaquePassword } from "./opaque-input.ts";
+import { KEY_STRETCHING } from "./opaque-input.ts";
 
 export interface Identifiers {
   /** Immutable user id (UUID). */

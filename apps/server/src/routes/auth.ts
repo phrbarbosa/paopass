@@ -1,0 +1,348 @@
+import { Hono } from "hono";
+import * as v from "valibot";
+import { equalBytes, verifyPublicKeys } from "@paopass/core";
+import type { AppEnv, HonoEnv } from "../env.ts";
+import { requireAuth } from "../lib/auth.ts";
+import { auditStmt } from "../lib/audit.ts";
+import { ApiError } from "../lib/errors.ts";
+import { identifiers, opaqueServer } from "../lib/opaque.ts";
+import { verifyProof } from "../lib/proof.ts";
+import { LIMITS, enforce, resetLimit } from "../lib/ratelimit.ts";
+import { SEALED_KEY_MAX, b64u, deviceName, email, json, p256Jwk, publicKeys, uuid } from "../lib/schema.ts";
+import { newSession } from "../lib/sessions.ts";
+import { ACCESS_TTL_S, REFRESH_TTL_MS, issueAccessToken, keys, openTicket, sealTicket } from "../lib/tokens.ts";
+import { clientIp, fromB64u, hmac, hmacKey, jwkThumbprint, now, randomToken, sha256b64u, utf8, uuidFromBytes } from "../lib/util.ts";
+
+type Role = "owner" | "admin" | "member";
+
+const RegisterStart = v.strictObject({
+  email,
+  invite: v.optional(b64u(64)),
+  bootstrap: v.optional(v.pipe(v.string(), v.maxLength(200))),
+  registrationRequest: b64u(200),
+});
+
+const Device = v.strictObject({ name: deviceName, jwk: p256Jwk });
+
+const RegisterFinish = v.strictObject({
+  ticket: b64u(2000),
+  registrationRecord: b64u(400),
+  account: v.strictObject({ wrappedAk: b64u(200), wrappedPrivateKeys: b64u(400), publicKeys }),
+  personalVault: v.strictObject({ id: uuid, meta: b64u(4000), sealedKey: b64u(SEALED_KEY_MAX) }),
+  device: Device,
+});
+
+const LoginStart = v.strictObject({ email, startLoginRequest: b64u(200) });
+const LoginFinish = v.strictObject({
+  ticket: b64u(2000),
+  finishLoginRequest: b64u(200),
+  device: Device,
+  deviceMac: b64u(43),
+});
+
+const Refresh = v.strictObject({ refreshToken: v.pipe(v.string(), v.maxLength(100)) });
+
+interface RegisterTicket {
+  uid: string;
+  email: string;
+  role: Role;
+  inviteHash: string | null;
+}
+interface LoginTicket {
+  uid: string;
+  st: string;
+  known: boolean;
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  return equalBytes(utf8(a), utf8(b));
+}
+
+/** Decoy id for unknown e-mails so login/start does not reveal which accounts exist. */
+async function decoyUserId(env: AppEnv, mail: string): Promise<string> {
+  return uuidFromBytes(await hmac((await keys(env)).decoy, "decoy-user-id", mail));
+}
+
+export async function deviceBindingMac(sessionKeyB64u: string, jkt: string, userId: string): Promise<Uint8Array> {
+  return hmac(await hmacKey(fromB64u(sessionKeyB64u)), "paopass/v1/device-bind", jkt, userId);
+}
+
+export const auth = new Hono<HonoEnv>();
+
+auth.post("/register/start", async (c) => {
+  const body = await json(c.req.raw, RegisterStart);
+  await enforce(c.env, `register:ip:${clientIp(c.req.raw)}`, LIMITS.registerIp);
+
+  let role: Role;
+  let inviteHash: string | null = null;
+  if (body.bootstrap !== undefined) {
+    if (!c.env.BOOTSTRAP_TOKEN || !timingSafeEqualStr(body.bootstrap, c.env.BOOTSTRAP_TOKEN)) {
+      throw new ApiError("forbidden", "invalid bootstrap token");
+    }
+    const n = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<number>("n");
+    if (n !== 0) throw new ApiError("forbidden", "instance already bootstrapped");
+    role = "owner";
+  } else if (body.invite !== undefined) {
+    inviteHash = await sha256b64u(body.invite);
+    const inv = await c.env.DB.prepare(
+      "SELECT email, role FROM invites WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?",
+    )
+      .bind(inviteHash, now())
+      .first<{ email: string; role: Role }>();
+    if (!inv || inv.email.toLowerCase() !== body.email) throw new ApiError("forbidden", "invalid invite");
+    role = inv.role;
+  } else {
+    throw new ApiError("forbidden", "an invite is required");
+  }
+
+  const exists = await c.env.DB.prepare("SELECT 1 AS x FROM users WHERE email = ?").bind(body.email).first();
+  if (exists) throw new ApiError("conflict", "e-mail already registered");
+
+  const uid = crypto.randomUUID();
+  const { o, setup } = await opaqueServer(c.env);
+  const { registrationResponse } = o.createRegistrationResponse({
+    serverSetup: setup,
+    userIdentifier: uid,
+    registrationRequest: body.registrationRequest,
+  });
+  const ticket = await sealTicket(c.env, "register", { uid, email: body.email, role, inviteHash } satisfies RegisterTicket, 15 * 60_000);
+  return c.json({ userId: uid, registrationResponse, ticket, serverIdentifier: c.env.INSTANCE_ORIGIN });
+});
+
+auth.post("/register/finish", async (c) => {
+  const body = await json(c.req.raw, RegisterFinish);
+  const t = await openTicket<RegisterTicket>(c.env, "register", body.ticket);
+  if (!verifyPublicKeys(t.uid, body.account.publicKeys)) throw new ApiError("bad_request", "public keys are not self-signed");
+
+  const ts = now();
+  const db = c.env.DB;
+  if (t.inviteHash) {
+    const claim = await db
+      .prepare("UPDATE invites SET used_at = ? WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?")
+      .bind(ts, t.inviteHash, ts)
+      .run();
+    if (claim.meta.changes !== 1) throw new ApiError("conflict", "invite already used or expired");
+  }
+
+  const jkt = await jwkThumbprint(body.device.jwk);
+  const deviceId = crypto.randomUUID();
+  const { stmt: sessionStmt, issued } = await newSession(c.env, { userId: t.uid, deviceId, role: t.role, jwk: body.device.jwk });
+  const pk = body.account.publicKeys;
+  const userInsert =
+    t.role === "owner"
+      ? // Only the very first account may be an owner; guards against a bootstrap race.
+        db
+          .prepare(
+            `INSERT INTO users (id, email, role, opaque_record, wrapped_ak, wrapped_private_keys, enc_pk, sign_pk, self_sig, created_at, updated_at)
+             SELECT ?, ?, 'owner', ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)`,
+          )
+          .bind(t.uid, t.email, body.registrationRecord, body.account.wrappedAk, body.account.wrappedPrivateKeys, pk.encPk, pk.signPk, pk.selfSig, ts, ts)
+      : db
+          .prepare(
+            `INSERT INTO users (id, email, role, opaque_record, wrapped_ak, wrapped_private_keys, enc_pk, sign_pk, self_sig, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(t.uid, t.email, t.role, body.registrationRecord, body.account.wrappedAk, body.account.wrappedPrivateKeys, pk.encPk, pk.signPk, pk.selfSig, ts, ts);
+
+  const pv = body.personalVault;
+  const stmts = [
+    userInsert,
+    db
+      .prepare("INSERT INTO vaults (id, owner_id, kind, meta, created_at, updated_at) VALUES (?, ?, 'personal', ?, ?, ?)")
+      .bind(pv.id, t.uid, pv.meta, ts, ts),
+    db
+      .prepare(
+        "INSERT INTO vault_members (vault_id, user_id, role, key_version, sealed_key, added_by, created_at) VALUES (?, ?, 'owner', 1, ?, ?, ?)",
+      )
+      .bind(pv.id, t.uid, pv.sealedKey, t.uid, ts),
+    db
+      .prepare("INSERT INTO devices (id, user_id, name, jkt, jwk, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(deviceId, t.uid, body.device.name, jkt, JSON.stringify(body.device.jwk), ts, ts),
+    sessionStmt,
+    auditStmt(c.env, c.req.raw, { userId: t.uid, event: "account.created", deviceId, detail: { role: t.role } }),
+  ];
+  if (t.inviteHash) stmts.push(db.prepare("UPDATE invites SET used_by = ? WHERE code_hash = ?").bind(t.uid, t.inviteHash));
+
+  try {
+    await db.batch(stmts);
+  } catch (e) {
+    if (t.inviteHash) await db.prepare("UPDATE invites SET used_at = NULL WHERE code_hash = ?").bind(t.inviteHash).run();
+    const msg = String(e);
+    if (/UNIQUE|FOREIGN KEY|constraint/i.test(msg)) throw new ApiError("conflict", "account could not be created");
+    throw e;
+  }
+  return c.json({ userId: t.uid, email: t.email, role: t.role, session: issued }, 201);
+});
+
+auth.post("/login/start", async (c) => {
+  const body = await json(c.req.raw, LoginStart);
+  await enforce(c.env, `login:ip:${clientIp(c.req.raw)}`, LIMITS.loginIp);
+  await enforce(c.env, `login:acct:${body.email}`, LIMITS.loginAccount);
+
+  const user = await c.env.DB.prepare("SELECT id, opaque_record FROM users WHERE email = ? AND disabled_at IS NULL")
+    .bind(body.email)
+    .first<{ id: string; opaque_record: string }>();
+  const uid = user?.id ?? (await decoyUserId(c.env, body.email));
+  const { o, setup } = await opaqueServer(c.env);
+  const { serverLoginState, loginResponse } = o.startLogin({
+    serverSetup: setup,
+    registrationRecord: user?.opaque_record ?? null,
+    startLoginRequest: body.startLoginRequest,
+    userIdentifier: uid,
+    identifiers: identifiers(c.env, uid),
+  });
+  const ticket = await sealTicket(c.env, "login", { uid, st: serverLoginState, known: !!user } satisfies LoginTicket, 2 * 60_000);
+  return c.json({ userId: uid, loginResponse, ticket, serverIdentifier: c.env.INSTANCE_ORIGIN });
+});
+
+auth.post("/login/finish", async (c) => {
+  const body = await json(c.req.raw, LoginFinish);
+  const t = await openTicket<LoginTicket>(c.env, "login", body.ticket);
+  const db = c.env.DB;
+  const fail = async () => {
+    if (t.known) await auditStmt(c.env, c.req.raw, { userId: t.uid, event: "login.failure" }).run();
+    return new ApiError("unauthorized", "invalid credentials");
+  };
+  if (!t.known) throw await fail();
+
+  const { o } = await opaqueServer(c.env);
+  let sessionKey: string;
+  try {
+    ({ sessionKey } = o.finishLogin({
+      serverLoginState: t.st,
+      finishLoginRequest: body.finishLoginRequest,
+      identifiers: identifiers(c.env, t.uid),
+    }));
+  } catch {
+    throw await fail();
+  }
+
+  const jkt = await jwkThumbprint(body.device.jwk);
+  let mac: Uint8Array;
+  try {
+    mac = fromB64u(body.deviceMac);
+  } catch {
+    throw await fail();
+  }
+  if (!equalBytes(mac, await deviceBindingMac(sessionKey, jkt, t.uid))) throw await fail();
+
+  const user = await db
+    .prepare("SELECT id, email, role, wrapped_ak, wrapped_private_keys, enc_pk, sign_pk, self_sig FROM users WHERE id = ? AND disabled_at IS NULL")
+    .bind(t.uid)
+    .first<{
+      id: string;
+      email: string;
+      role: Role;
+      wrapped_ak: string;
+      wrapped_private_keys: string;
+      enc_pk: string;
+      sign_pk: string;
+      self_sig: string;
+    }>();
+  if (!user) throw await fail();
+
+  const ts = now();
+  const existing = await db
+    .prepare("SELECT id, revoked_at FROM devices WHERE user_id = ? AND jkt = ?")
+    .bind(user.id, jkt)
+    .first<{ id: string; revoked_at: number | null }>();
+  if (existing?.revoked_at) throw new ApiError("forbidden", "this device was revoked");
+  const deviceId = existing?.id ?? crypto.randomUUID();
+  const stmts: D1PreparedStatement[] = [];
+  if (existing) {
+    stmts.push(db.prepare("UPDATE devices SET last_seen_at = ?, name = ? WHERE id = ?").bind(ts, body.device.name, deviceId));
+  } else {
+    stmts.push(
+      db
+        .prepare("INSERT INTO devices (id, user_id, name, jkt, jwk, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(deviceId, user.id, body.device.name, jkt, JSON.stringify(body.device.jwk), ts, ts),
+      auditStmt(c.env, c.req.raw, { userId: user.id, event: "device.new", deviceId, detail: { name: body.device.name } }),
+    );
+  }
+  const { stmt, issued } = await newSession(c.env, { userId: user.id, deviceId, role: user.role, jwk: body.device.jwk });
+  stmts.push(stmt, auditStmt(c.env, c.req.raw, { userId: user.id, event: "login.success", deviceId }));
+  await db.batch(stmts);
+  await resetLimit(c.env, `login:acct:${user.email}`);
+
+  return c.json({
+    userId: user.id,
+    email: user.email,
+    role: user.role,
+    newDevice: !existing,
+    account: {
+      wrappedAk: user.wrapped_ak,
+      wrappedPrivateKeys: user.wrapped_private_keys,
+      publicKeys: { encPk: user.enc_pk, signPk: user.sign_pk, selfSig: user.self_sig },
+    },
+    session: issued,
+  });
+});
+
+auth.post("/refresh", async (c) => {
+  const body = await json(c.req.raw, Refresh);
+  await enforce(c.env, `refresh:ip:${clientIp(c.req.raw)}`, LIMITS.refresh);
+  const db = c.env.DB;
+  const hash = await sha256b64u(body.refreshToken);
+  const row = await db
+    .prepare(
+      `SELECT s.id, s.user_id, s.device_id, s.expires_at, s.revoked_at, d.jwk, d.revoked_at AS device_revoked, u.role, u.disabled_at
+       FROM sessions s JOIN devices d ON d.id = s.device_id JOIN users u ON u.id = s.user_id
+       WHERE s.refresh_hash = ?`,
+    )
+    .bind(hash)
+    .first<{
+      id: string;
+      user_id: string;
+      device_id: string;
+      expires_at: number;
+      revoked_at: number | null;
+      jwk: string;
+      device_revoked: number | null;
+      role: Role;
+      disabled_at: number | null;
+    }>();
+  const ts = now();
+  if (!row) {
+    // A rotated-out token was presented again: someone else holds a copy. Kill the session.
+    const stolen = await db
+      .prepare("UPDATE sessions SET revoked_at = ? WHERE prev_refresh_hash = ? AND revoked_at IS NULL RETURNING id, user_id, device_id")
+      .bind(ts, hash)
+      .first<{ id: string; user_id: string; device_id: string }>();
+    if (stolen) {
+      await auditStmt(c.env, c.req.raw, { userId: stolen.user_id, event: "session.refresh_reuse", deviceId: stolen.device_id }).run();
+    }
+    throw new ApiError("unauthorized", "invalid refresh token");
+  }
+  if (row.revoked_at || row.device_revoked || row.disabled_at || row.expires_at < ts) {
+    throw new ApiError("unauthorized", "session ended");
+  }
+  const jwk = JSON.parse(row.jwk) as { x: string; y: string };
+  await verifyProof(c.req.raw, body.refreshToken, jwk);
+
+  const next = "ppr1." + randomToken(32);
+  const rotated = await db
+    .prepare(
+      "UPDATE sessions SET prev_refresh_hash = refresh_hash, refresh_hash = ?, last_used_at = ?, expires_at = ? WHERE id = ? AND refresh_hash = ?",
+    )
+    .bind(await sha256b64u(next), ts, ts + REFRESH_TTL_MS, row.id, hash)
+    .run();
+  if (rotated.meta.changes !== 1) throw new ApiError("unauthorized", "concurrent refresh");
+  const accessToken = await issueAccessToken(c.env, {
+    sub: row.user_id,
+    sid: row.id,
+    did: row.device_id,
+    role: row.role,
+    x: jwk.x,
+    y: jwk.y,
+  });
+  return c.json({ accessToken, refreshToken: next, expiresIn: ACCESS_TTL_S });
+});
+
+auth.post("/logout", requireAuth, async (c) => {
+  const a = c.get("auth");
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), a.sessionId),
+    auditStmt(c.env, c.req.raw, { userId: a.userId, event: "session.logout", deviceId: a.deviceId }),
+  ]);
+  return c.body(null, 204);
+});
