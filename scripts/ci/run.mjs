@@ -401,16 +401,7 @@ const steps = [
     run: () => {
       const r = sh(
         "npx",
-        [
-          "web-ext",
-          "lint",
-          "--source-dir",
-          "apps/extension/.output/firefox-mv3",
-          "--output",
-          "json",
-          "--no-config-discovery",
-          "--self-hosted",
-        ],
+        ["web-ext", "lint", "--source-dir", ".output/firefox-mv3", "--output", "json", "--no-config-discovery", "--self-hosted"],
         { id: "web-ext", cwd: join(root, "apps/extension") },
       );
       const j = parseJson(r.stdout.slice(Math.max(0, r.stdout.indexOf("{"))), {});
