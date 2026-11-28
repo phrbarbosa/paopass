@@ -37,16 +37,26 @@ export interface ChainCheck {
   brokenAt?: number;
 }
 
-/** Verifies hashes and links of rows sorted by ascending id. Rows written before chaining existed (no hash) are skipped. */
+/**
+ * Verifies hashes and links of rows sorted by ascending id. Rows written before chaining existed
+ * (no hash) are accepted only before the first hashed row, and that row must then start the
+ * chain (prev_hash ""): a hashless row anywhere else is a forgery that would otherwise reset the
+ * link check and hide an edit or a deletion next to it. Ids must strictly increase.
+ */
 export function verifyAuditChain(rows: ChainedAuditRow[]): ChainCheck {
   let checked = 0;
   let prev: ChainedAuditRow | undefined;
+  let legacy = false;
+  let lastId = -Infinity;
   for (const r of rows) {
+    if (!(r.id > lastId)) return { ok: false, checked, brokenAt: r.id };
+    lastId = r.id;
     if (r.hash === null) {
-      prev = undefined;
+      if (prev !== undefined) return { ok: false, checked, brokenAt: r.id };
+      legacy = true;
       continue;
     }
-    const linked = prev === undefined || r.prevHash === prev.hash;
+    const linked = prev === undefined ? !legacy || r.prevHash === "" : r.prevHash === prev.hash;
     if (!linked || r.prevHash === null || auditHash(r.prevHash, r) !== r.hash) return { ok: false, checked, brokenAt: r.id };
     checked++;
     prev = r;

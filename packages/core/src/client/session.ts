@@ -180,10 +180,15 @@ interface DeviceState {
   /** Highest vault key version accepted per vault: a server can't roll a vault back to a retired key. */
   keySeen?: Record<string, number>;
   /** Newest activity-log row verified on this device: a later rewrite or truncation is detected. */
-  auditPin?: { id: number; hash: string };
+  auditPin?: { id: number; hash: string; at?: number };
 }
 
 const STATE_KEY = "paopass:state";
+/** Activity-log paging for chain verification (the server caps a page at 500 rows). */
+const AUDIT_PAGE = 500;
+const AUDIT_MAX_PAGES = 40;
+/** The server deletes activity rows after 365 days. */
+const AUDIT_RETENTION_MS = 365 * 24 * 3600 * 1000;
 const vaultKeyName = (id: string) => `paopass:vault:${id}`;
 
 // ---------- public types ----------
@@ -1613,27 +1618,40 @@ export class Session {
   }
 
   /**
-   * Checks the hash chain of the newest 500 activity rows and that the newest row verified
-   * earlier on this device is still there, unchanged. Then pins the current head.
+   * Checks the hash chain of the activity log. Without a pin, the newest 500 rows are checked.
+   * With a pin (the newest row verified earlier on this device), it pages back until the pinned
+   * row is included and requires it unchanged and an unbroken chain from it to the head, so a
+   * server can't rewrite, drop or truncate anything verified before (a missing pinned row is a
+   * break, unless it is older than the server's retention). Then pins the current head.
    */
   async verifyActivityChain(): Promise<ChainCheck> {
-    const events = await this.activity({ limit: 500 });
-    const rows = events.map((e) => ({ ...e, userId: this.userId })).sort((a, b) => a.id - b.id);
+    const pin = this.st.auditPin;
+    const rows: ChainedAuditRow[] = [];
+    let before: number | undefined;
+    for (let page = 0; page < AUDIT_MAX_PAGES; page++) {
+      const events = await this.activity({ limit: AUDIT_PAGE, ...(before !== undefined ? { before } : {}) });
+      rows.push(...events.map((e) => ({ ...e, userId: this.userId })));
+      const oldest = Math.min(...events.map((e) => e.id));
+      // Stop at the end of the log, once the pin is covered, or if the server ignores `before`.
+      if (!pin || events.length < AUDIT_PAGE || oldest <= pin.id || (before !== undefined && oldest >= before)) break;
+      before = oldest;
+    }
+    rows.sort((a, b) => a.id - b.id);
     const res = verifyAuditChain(rows);
     if (!res.ok) return res;
-    const pin = this.st.auditPin;
-    const oldest = rows[0];
     const newest = rows[rows.length - 1];
     if (pin) {
-      const covered = !!oldest && oldest.id <= pin.id;
       const pinned = rows.find((r) => r.id === pin.id);
-      if (!newest || newest.id < pin.id || (covered && pinned?.hash !== pin.hash)) {
+      const expired = pin.at !== undefined && pin.at < Date.now() - AUDIT_RETENTION_MS && (rows[0]?.id ?? 0) > pin.id;
+      // verifyAuditChain already rejects hashless rows after the first hashed one, so a present,
+      // unchanged pinned row means every row from it to the head is linked.
+      if (!newest || newest.id < pin.id || (pinned ? pinned.hash !== pin.hash : !expired)) {
         return { ok: false, checked: res.checked, brokenAt: pin.id };
       }
     }
     const head = [...rows].reverse().find((r) => r.hash !== null);
     if (head?.hash && (head.id !== pin?.id || head.hash !== pin.hash)) {
-      this.st.auditPin = { id: head.id, hash: head.hash };
+      this.st.auditPin = { id: head.id, hash: head.hash, at: head.at };
       await this.p.kv.set(STATE_KEY, this.st);
     }
     return res;

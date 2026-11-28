@@ -43,4 +43,22 @@ describe("activity log hash chain", () => {
     const rows = [legacy, ...chain(2)];
     expect(verifyAuditChain(rows)).toEqual({ ok: true, checked: 2 });
   });
+
+  it("rejects a hashless row once the chain has started (a malicious server can't use it to hide an edit)", () => {
+    const rows = chain(5);
+    const nulled = rows.map((r) => (r.id === 3 ? { ...r, hash: null, prevHash: null, event: "forged" } : r));
+    expect(verifyAuditChain(nulled)).toEqual({ ok: false, checked: 2, brokenAt: 3 });
+    // Rows 3 and 4 deleted, a hashless spacer put in their place.
+    const spacer: ChainedAuditRow = { ...rows[2]!, id: 3, hash: null, prevHash: null };
+    expect(verifyAuditChain([rows[0]!, rows[1]!, spacer, rows[4]!])).toMatchObject({ ok: false, brokenAt: 3 });
+    // Turning the start of the chain into "legacy" rows doesn't work either: the next row doesn't start a chain.
+    const prefix = rows.map((r) => (r.id <= 2 ? { ...r, hash: null, prevHash: null } : r));
+    expect(verifyAuditChain(prefix)).toMatchObject({ ok: false, brokenAt: 3 });
+  });
+
+  it("rejects duplicate or unordered ids", () => {
+    const rows = chain(3);
+    expect(verifyAuditChain([rows[0]!, rows[1]!, rows[1]!, rows[2]!])).toMatchObject({ ok: false, brokenAt: 2 });
+    expect(verifyAuditChain([rows[1]!, rows[0]!])).toMatchObject({ ok: false, brokenAt: 1 });
+  });
 });
