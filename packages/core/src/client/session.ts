@@ -838,8 +838,15 @@ export class Session {
         sock.addEventListener("message", (e: MessageEvent) => {
           if (e.data !== "pong") void this.sync().catch(() => {});
         });
-        sock.addEventListener("close", () => {
+        sock.addEventListener("close", (e: CloseEvent) => {
           if (ping !== undefined) clearInterval(ping);
+          // 4001: the server ended this session (revoked, password changed, account disabled).
+          // Don't reconnect; a sync surfaces the 401 and the app signs out (onSessionLost).
+          if (e.code === 4001) {
+            stopped = true;
+            void this.sync().catch(() => {});
+            return;
+          }
           again();
         });
       } catch {

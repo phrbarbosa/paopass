@@ -11,6 +11,12 @@ export function friendlyError(e: unknown): string {
   if (e instanceof ApiError) {
     const m = e.message.toLowerCase();
     if (e.code === "rate_limited") return t("Too many attempts. Wait a few minutes and try again.");
+    if (e.code === "twofa_reseal_needed")
+      return t(
+        "Your one-time code can't be checked after a server key change. Use a recovery code or a security key, then turn two-factor on again.",
+      );
+    if (m.includes("expired ticket") || m.includes("invalid ticket"))
+      return t("The sign-in took too long or was interrupted. Please start again.");
     if (e.code === "session_lost") return t("Your session ended. Sign in again.");
     if (m.includes("invalid credentials")) return t("E-mail, master password or Secret Key is incorrect.");
     if (m.includes("invalid code") || m.includes("two-factor")) return t("That code didn't work. Try the newest code from your app.");

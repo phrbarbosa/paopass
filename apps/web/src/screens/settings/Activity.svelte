@@ -61,6 +61,14 @@
   };
 
   const label = (e: string) => t(LABELS[e]?.[0] ?? e);
+  /** Failed sign-ins are logged at most once per 15 min; the row says how many more were folded in. */
+  const suppressed = (detail: string | null): number => {
+    try {
+      return Number((JSON.parse(detail ?? "{}") as { suppressed?: number }).suppressed ?? 0);
+    } catch {
+      return 0;
+    }
+  };
 </script>
 
 {#if chain}
@@ -90,7 +98,9 @@
           <span class="ico {meta?.[2] ?? 'neutral'}"><Icon name={meta?.[1] ?? "info"} size={16} /></span>
           <div class="grow">
             <div class="row">
-              <strong>{label(e.event)}</strong>{#if meta?.[2] === "danger"}<Badge tone="danger">{t("Review")}</Badge>{/if}
+              <strong>{label(e.event)}</strong>{#if suppressed(e.detail) > 0}<span class="muted small">
+                  {tn(suppressed(e.detail), "(+{n} more attempt)", "(+{n} more attempts)")}
+                </span>{/if}{#if meta?.[2] === "danger"}<Badge tone="danger">{t("Review")}</Badge>{/if}
             </div>
             <p class="muted xsmall">
               <time datetime={new Date(e.at).toISOString()} title={fmtDate(e.at)}>{fmtRelative(e.at)}</time>

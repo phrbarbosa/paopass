@@ -1,5 +1,7 @@
 // Português (Brasil). Keys are the English source strings (or ids resolved in en.ts). Checked by scripts/i18n-check.mjs.
 export const pt: Record<string, string> = {
+  "(+{n} more attempt)": "(+{n} tentativa)",
+  "(+{n} more attempts)": "(+{n} tentativas)",
   "(write it by hand only if you keep this on paper)": "(escreva à mão só se guardar isto em papel)",
   "1 day": "1 dia",
   "1 hour": "1 hora",
@@ -38,7 +40,6 @@ export const pt: Record<string, string> = {
   "Account enabled": "Conta reativada",
   "account.deleteWarn":
     "Seus itens, aliases, Sends e anexos são apagados deste servidor. Cofres compartilhados com você continuam com os donos. Você será desconectado de todos os dispositivos.",
-  Active: "Ativo",
   "Active links": "Links ativos",
   "Active: {address}": "Ativo: {address}",
   Activity: "Atividade",
@@ -166,7 +167,6 @@ export const pt: Record<string, string> = {
   "Current code": "Código atual",
   "Current master password": "Senha mestra atual",
   Dark: "Escuro",
-  "Data exported": "Dados exportados",
   Date: "Data",
   Delete: "Excluir",
   "Delete account": "Excluir conta",
@@ -429,8 +429,6 @@ export const pt: Record<string, string> = {
   "One-time code": "Código de uso único",
   "One-time code (2FA) setup key": "Chave de configuração do código de uso único (2FA)",
   "Only a 5-character hash prefix leaves this device.": "Só um prefixo de 5 caracteres do hash sai deste dispositivo.",
-  "Only needed on a new device. It's in your Emergency Kit (PP1-…).":
-    "Só é pedida em dispositivo novo. Está no seu Kit de Emergência (PP1-…).",
   "Open (no password)": "Aberta (sem senha)",
   "Open file": "Abrir arquivo",
   "Open source": "Código aberto",
@@ -628,8 +626,6 @@ export const pt: Record<string, string> = {
   "The camera isn't available. Paste the code instead.": "A câmera não está disponível. Cole o código.",
   "The file looks damaged. Export it again.": "O arquivo parece danificado. Exporte de novo.",
   "The item will move when you save.": "O item será movido quando você salvar.",
-  "The link is only shown when created. Create a new invite if it was lost.":
-    "O link só aparece na criação. Crie um novo convite se ele se perdeu.",
   "The owner of this server can't delete their own account.": "O dono deste servidor não pode excluir a própria conta.",
   "The passwords don't match.": "As senhas não são iguais.",
   "The security key step was cancelled. Sign in again to use a one-time code instead.":
@@ -637,6 +633,7 @@ export const pt: Record<string, string> = {
   "The sender gave it to you separately.": "Quem enviou passou para você separadamente.",
   "The server had a problem. Try again in a moment.": "O servidor teve um problema. Tente de novo daqui a pouco.",
   "The setup token is wrong, or this server already has an owner.": "O token de instalação está errado, ou este servidor já tem um dono.",
+  "The sign-in took too long or was interrupted. Please start again.": "A entrada demorou demais ou foi interrompida. Comece de novo.",
   "Their e-mail": "E-mail da pessoa",
   Theme: "Tema",
   "Theme, light or dark, language": "Tema, claro ou escuro, idioma",
@@ -757,6 +754,8 @@ export const pt: Record<string, string> = {
   "Your data stays as it is; other devices are signed out and will need the new password.":
     "Seus dados continuam como estão; os outros dispositivos são desconectados e vão precisar da senha nova.",
   "Your link is ready": "Seu link está pronto",
+  "Your one-time code can't be checked after a server key change. Use a recovery code or a security key, then turn two-factor on again.":
+    "Seu código de uso único não pode ser verificado depois de uma troca de chave no servidor. Use um código de recuperação ou uma chave de segurança e depois ligue os dois fatores de novo.",
   "Your passwords are unique and strong.": "Suas senhas são únicas e fortes.",
   "Your personal vault is just for you": "Seu cofre pessoal é só seu",
   "Your session ended. Sign in again.": "Sua sessão terminou. Entre de novo.",
