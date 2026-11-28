@@ -11,7 +11,7 @@ const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; // Crockford: no I, L, O, U
 const CHECK_DOMAIN = utf8("paopass/v1/secret-key");
 
 export class SecretKeyFormatError extends Error {
-  constructor(public readonly reason: "prefix" | "length" | "character" | "checksum") {
+  constructor(public readonly reason: "prefix" | "version" | "length" | "character" | "checksum") {
     super(`invalid Secret Key (${reason})`);
     this.name = "SecretKeyFormatError";
   }

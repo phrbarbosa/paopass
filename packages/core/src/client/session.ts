@@ -38,6 +38,7 @@ import {
 } from "../crypto/manifest.ts";
 import { KEY_STRETCHING, opaquePassword } from "../crypto/opaque-input.ts";
 import { formatSecretKey, generateSecretKey, parseSecretKey } from "../crypto/secret-key.ts";
+import { formatSetupCode } from "../crypto/setup-code.ts";
 import { sealSend } from "../crypto/send.ts";
 import { decryptFile, encryptFile } from "../crypto/attachment.ts";
 import type { Attachment } from "../items/model.ts";
@@ -690,6 +691,11 @@ export class Session {
   }
   get publicKeys() {
     return this.account.publicKeys;
+  }
+
+  /** "PPS1-…" code (or QR payload) to set up another device: origin, e-mail and Secret Key, never the password. */
+  setupCode(): string {
+    return formatSetupCode({ origin: new URL(this.p.baseUrl).origin, email: this.email, secretKey: this.secretKey });
   }
 
   onChange(fn: () => void): () => void {
