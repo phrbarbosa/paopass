@@ -1,0 +1,722 @@
+/**
+ * Client account lifecycle: register, log in, lock/unlock, sync and item operations.
+ * UI-agnostic: the web vault and the browser extension both drive this class.
+ */
+import { argon2id } from "hash-wasm";
+import { DecryptError, aad, decrypt, encrypt, importKey } from "../crypto/aead.ts";
+import { b64u, concat, fromB64u, fromUtf8, lp, randomBytes, utf8 } from "../crypto/bytes.ts";
+import {
+  type AccountBundle,
+  type EncryptedItem,
+  type UnlockedAccount,
+  type VaultKey,
+  createAccount,
+  createVaultKey,
+  decryptItem,
+  deriveKek,
+  encryptItem,
+  openVaultKey,
+  sealVaultKey,
+  unlockAccount,
+} from "../crypto/keys.ts";
+import { KEY_STRETCHING, opaquePassword } from "../crypto/opaque-input.ts";
+import { formatSecretKey, generateSecretKey, parseSecretKey } from "../crypto/secret-key.ts";
+import type { ImportResult } from "../import/types.ts";
+import { TRASHED_TAG } from "../import/protonpass.ts";
+import { type ItemPayload, searchableText } from "../items/model.ts";
+import { Api, ApiError, type Tokens } from "./api.ts";
+import { type DeviceKey, generateDeviceKey, jwkThumbprint } from "./device.ts";
+
+// ---------- injected platform pieces ----------
+
+/** Shape of `@serenity-kit/opaque` (browser build or the Workers-vendored build). */
+export interface OpaqueModule {
+  ready: Promise<void>;
+  client: {
+    startRegistration(p: { password: string }): { clientRegistrationState: string; registrationRequest: string };
+    finishRegistration(p: {
+      password: string;
+      clientRegistrationState: string;
+      registrationResponse: string;
+      identifiers?: { client?: string; server?: string };
+      keyStretching?: typeof KEY_STRETCHING;
+    }): { registrationRecord: string; exportKey: string };
+    startLogin(p: { password: string }): { clientLoginState: string; startLoginRequest: string };
+    finishLogin(p: {
+      password: string;
+      clientLoginState: string;
+      loginResponse: string;
+      identifiers?: { client?: string; server?: string };
+      keyStretching?: typeof KEY_STRETCHING;
+    }): { finishLoginRequest: string; sessionKey: string; exportKey: string } | undefined;
+  };
+}
+
+/** Async key-value persistence (IndexedDB, chrome.storage.local, memory). Values are structured-cloneable. */
+export interface KV {
+  get<T>(key: string): Promise<T | undefined>;
+  set(key: string, value: unknown): Promise<void>;
+  del(key: string): Promise<void>;
+}
+
+/** In-memory KV (tests, ephemeral sessions). Stores references: CryptoKey isn't cloneable everywhere. */
+export class MemoryKV implements KV {
+  private m = new Map<string, unknown>();
+  async get<T>(k: string) {
+    return this.m.get(k) as T | undefined;
+  }
+  async set(k: string, v: unknown) {
+    this.m.set(k, v);
+  }
+  async del(k: string) {
+    this.m.delete(k);
+  }
+}
+
+/** Local unlock KDF. Default: Argon2id m=64 MiB, t=3, p=4 (same cost as the OPAQUE KSF). */
+export type LocalKdf = (password: string, salt: Uint8Array) => Promise<Uint8Array>;
+
+export const defaultLocalKdf: LocalKdf = async (password, salt) =>
+  argon2id({ password, salt, iterations: 3, memorySize: 65536, parallelism: 4, hashLength: 32, outputType: "binary" });
+
+export interface Platform {
+  baseUrl: string;
+  opaque: OpaqueModule;
+  kv: KV;
+  fetch?: typeof fetch;
+  localKdf?: LocalKdf;
+  onSessionLost?: () => void;
+}
+
+// ---------- persisted state ----------
+
+interface ServerItem {
+  id: string;
+  rev: number;
+  version: number;
+  keyVersion: number;
+  wrappedKey: string | null;
+  content: string | null;
+  createdAt: number;
+  updatedAt: number;
+  trashedAt: number | null;
+  deleted: boolean;
+}
+
+interface VaultCache {
+  id: string;
+  kind: "personal" | "shared";
+  ownerId: string;
+  role: "owner" | "manage" | "write" | "read";
+  keyVersion: number;
+  sealedKey: string;
+  meta: string;
+  cursor: number;
+  items: Record<string, ServerItem>;
+  /** Highest item version ever seen, for rollback detection. */
+  maxVersion: Record<string, number>;
+}
+
+interface DeviceState {
+  v: 1;
+  baseUrl: string;
+  userId: string;
+  email: string;
+  role: "owner" | "admin" | "member";
+  deviceName: string;
+  device: DeviceKey;
+  secretKey: string; // b64u
+  refreshToken: string;
+  bundle: AccountBundle;
+  local: { salt: string; wrappedAk: string };
+  vaultIds: string[];
+}
+
+const STATE_KEY = "paopass:state";
+const vaultKeyName = (id: string) => `paopass:vault:${id}`;
+
+// ---------- public types ----------
+
+export interface VaultInfo {
+  id: string;
+  name: string;
+  kind: "personal" | "shared";
+  role: VaultCache["role"];
+  itemCount: number;
+}
+
+export interface DecryptedItem {
+  id: string;
+  vaultId: string;
+  rev: number;
+  version: number;
+  trashed: boolean;
+  payload: ItemPayload;
+  /** Lower-cased search haystack (no secrets). */
+  search: string;
+}
+
+export interface IntegrityWarning {
+  vaultId: string;
+  itemId: string;
+  reason: "rollback" | "decrypt_failed";
+}
+
+// ---------- flows ----------
+
+async function persistLocalUnlock(kdf: LocalKdf, pw: string, ak: Uint8Array, userId: string) {
+  const salt = randomBytes(16);
+  const luk = await importKey(await kdf(pw, salt));
+  return { salt: b64u(salt), wrappedAk: b64u(await encrypt(luk, ak, aad("local-account-key", userId))) };
+}
+
+function tokensFrom(s: { accessToken: string; refreshToken: string; expiresIn: number }): Tokens {
+  return { accessToken: s.accessToken, refreshToken: s.refreshToken, accessExpiresAt: Date.now() + s.expiresIn * 1000 };
+}
+
+function makeApi(p: Platform, getState: () => DeviceState | undefined): Api {
+  return new Api({
+    baseUrl: p.baseUrl,
+    fetch: p.fetch,
+    onSessionLost: p.onSessionLost,
+    onTokens: async (t) => {
+      const st = getState();
+      if (st) {
+        st.refreshToken = t.refreshToken;
+        await p.kv.set(STATE_KEY, st);
+      }
+    },
+  });
+}
+
+/**
+ * The AK is generated inside createAccount and never leaves it as raw bytes, so for the local
+ * unlock wrap we re-derive it by decrypting the bundle once with the KEK.
+ */
+async function rawAk(kek: CryptoKey, userId: string, bundle: AccountBundle): Promise<Uint8Array> {
+  return decrypt(kek, fromB64u(bundle.wrappedAk), aad("account-key", userId));
+}
+
+export async function register(
+  p: Platform,
+  o: { email: string; password: string; invite?: string; bootstrap?: string; deviceName: string },
+): Promise<{ session: Session; secretKey: string }> {
+  await p.opaque.ready;
+  const api = makeApi(p, () => undefined);
+  const sk = generateSecretKey();
+  const pw = opaquePassword(o.password, sk);
+  const { clientRegistrationState, registrationRequest } = p.opaque.client.startRegistration({ password: pw });
+  const start = await api.public<{ userId: string; registrationResponse: string; ticket: string; serverIdentifier: string }>(
+    "POST",
+    "/auth/register/start",
+    { email: o.email, registrationRequest, ...(o.invite ? { invite: o.invite } : {}), ...(o.bootstrap ? { bootstrap: o.bootstrap } : {}) },
+  );
+  const fin = p.opaque.client.finishRegistration({
+    password: pw,
+    clientRegistrationState,
+    registrationResponse: start.registrationResponse,
+    identifiers: { client: start.userId, server: start.serverIdentifier },
+    keyStretching: KEY_STRETCHING,
+  });
+  const kek = await deriveKek(fin.exportKey, start.userId);
+  const { bundle, account } = await createAccount(kek, start.userId);
+  const vaultId = crypto.randomUUID();
+  const vk = await createVaultKey(vaultId);
+  const device = await generateDeviceKey();
+  const res = await api.public<{ role: DeviceState["role"]; email: string; session: { accessToken: string; refreshToken: string; expiresIn: number } }>(
+    "POST",
+    "/auth/register/finish",
+    {
+      ticket: start.ticket,
+      registrationRecord: fin.registrationRecord,
+      account: bundle,
+      personalVault: { id: vaultId, meta: await encryptMeta(vk, { name: "Personal" }), sealedKey: await sealVaultKey(vk, start.userId, bundle.publicKeys.encPk) },
+      device: { name: o.deviceName, jwk: device.jwk },
+    },
+  );
+  const ak = await rawAk(kek, start.userId, bundle);
+  const state: DeviceState = {
+    v: 1,
+    baseUrl: p.baseUrl,
+    userId: start.userId,
+    email: res.email,
+    role: res.role,
+    deviceName: o.deviceName,
+    device,
+    secretKey: b64u(sk),
+    refreshToken: res.session.refreshToken,
+    bundle,
+    local: await persistLocalUnlock(p.localKdf ?? defaultLocalKdf, pw, ak, start.userId),
+    vaultIds: [],
+  };
+  ak.fill(0);
+  await p.kv.set(STATE_KEY, state);
+  const session = new Session(p, state, account, tokensFrom(res.session));
+  await session.sync();
+  return { session, secretKey: formatSecretKey(sk) };
+}
+
+export async function login(
+  p: Platform,
+  o: { email: string; password: string; secretKey: string; deviceName: string },
+): Promise<{ session: Session; newDevice: boolean }> {
+  await p.opaque.ready;
+  const sk = parseSecretKey(o.secretKey);
+  const pw = opaquePassword(o.password, sk);
+  const existing = await p.kv.get<DeviceState>(STATE_KEY);
+  // Re-use this device's key if it already belongs to this account (avoids "new device" noise).
+  const device = existing && existing.email === o.email.toLowerCase() ? existing.device : await generateDeviceKey();
+  const api = makeApi(p, () => undefined);
+  const { clientLoginState, startLoginRequest } = p.opaque.client.startLogin({ password: pw });
+  const start = await api.public<{ userId: string; loginResponse: string; ticket: string; serverIdentifier: string }>("POST", "/auth/login/start", {
+    email: o.email,
+    startLoginRequest,
+  });
+  const fin = p.opaque.client.finishLogin({
+    password: pw,
+    clientLoginState,
+    loginResponse: start.loginResponse,
+    identifiers: { client: start.userId, server: start.serverIdentifier },
+    keyStretching: KEY_STRETCHING,
+  });
+  if (!fin) throw new ApiError(401, "invalid_credentials", "wrong e-mail, password or Secret Key");
+  const macKey = await crypto.subtle.importKey("raw", fromB64u(fin.sessionKey), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const deviceMac = b64u(
+    new Uint8Array(await crypto.subtle.sign("HMAC", macKey, concat(lp("paopass/v1/device-bind"), lp(await jwkThumbprint(device.jwk)), lp(start.userId)))),
+  );
+  const res = await api.public<{
+    userId: string;
+    email: string;
+    role: DeviceState["role"];
+    newDevice: boolean;
+    account: AccountBundle;
+    session: { accessToken: string; refreshToken: string; expiresIn: number };
+  }>("POST", "/auth/login/finish", { ticket: start.ticket, finishLoginRequest: fin.finishLoginRequest, device: { name: o.deviceName, jwk: device.jwk }, deviceMac });
+  const kek = await deriveKek(fin.exportKey, res.userId);
+  const account = await unlockAccount(kek, res.userId, res.account);
+  const ak = await rawAk(kek, res.userId, res.account);
+  const sameUser = existing?.userId === res.userId;
+  const state: DeviceState = {
+    v: 1,
+    baseUrl: p.baseUrl,
+    userId: res.userId,
+    email: res.email,
+    role: res.role,
+    deviceName: o.deviceName,
+    device,
+    secretKey: b64u(sk),
+    refreshToken: res.session.refreshToken,
+    bundle: res.account,
+    local: await persistLocalUnlock(p.localKdf ?? defaultLocalKdf, pw, ak, res.userId),
+    vaultIds: sameUser ? existing!.vaultIds : [],
+  };
+  ak.fill(0);
+  if (existing && !sameUser) await wipeDevice(p.kv, existing);
+  await p.kv.set(STATE_KEY, state);
+  const session = new Session(p, state, account, tokensFrom(res.session));
+  await session.sync();
+  return { session, newDevice: res.newDevice };
+}
+
+async function wipeDevice(kv: KV, st: DeviceState) {
+  for (const id of st.vaultIds) await kv.del(vaultKeyName(id));
+  await kv.del(STATE_KEY);
+}
+
+/** A device that has logged in before but is locked. */
+export class LockedDevice {
+  constructor(
+    private readonly p: Platform,
+    private readonly st: DeviceState,
+  ) {}
+
+  static async restore(p: Platform): Promise<LockedDevice | undefined> {
+    const st = await p.kv.get<DeviceState>(STATE_KEY);
+    return st && st.v === 1 ? new LockedDevice(p, st) : undefined;
+  }
+
+  get email() {
+    return this.st.email;
+  }
+  get userId() {
+    return this.st.userId;
+  }
+  get secretKey() {
+    return formatSecretKey(fromB64u(this.st.secretKey));
+  }
+
+  /** Offline unlock with the master password (no network needed). */
+  async unlock(password: string): Promise<Session> {
+    const pw = opaquePassword(password, fromB64u(this.st.secretKey));
+    const luk = await importKey(await (this.p.localKdf ?? defaultLocalKdf)(pw, fromB64u(this.st.local.salt)));
+    let akRaw: Uint8Array;
+    try {
+      akRaw = await decrypt(luk, fromB64u(this.st.local.wrappedAk), aad("local-account-key", this.st.userId));
+    } catch (e) {
+      if (e instanceof DecryptError) throw new ApiError(401, "invalid_credentials", "wrong master password");
+      throw e;
+    }
+    // Rebuild a KEK-equivalent: the bundle's private keys are wrapped by AK directly.
+    const ak = await importKey(akRaw);
+    akRaw.fill(0);
+    const priv = JSON.parse(
+      fromUtf8(await decrypt(ak, fromB64u(this.st.bundle.wrappedPrivateKeys), aad("user-private-keys", this.st.userId))),
+    ) as { encSk: string; signSk: string };
+    const account: UnlockedAccount = {
+      userId: this.st.userId,
+      ak,
+      encSk: fromB64u(priv.encSk),
+      signSk: fromB64u(priv.signSk),
+      publicKeys: this.st.bundle.publicKeys,
+    };
+    const s = new Session(this.p, this.st, account, undefined);
+    await s.loadCache();
+    return s;
+  }
+
+  async forget(): Promise<void> {
+    await wipeDevice(this.p.kv, this.st);
+  }
+}
+
+// ---------- unlocked session ----------
+
+async function encryptMeta(vk: VaultKey, meta: { name: string }): Promise<string> {
+  return b64u(await encrypt(vk.key, utf8(JSON.stringify(meta)), aad("vault-meta", vk.vaultId)));
+}
+
+async function decryptMeta(vk: VaultKey, meta: string): Promise<{ name: string }> {
+  return JSON.parse(fromUtf8(await decrypt(vk.key, fromB64u(meta), aad("vault-meta", vk.vaultId))));
+}
+
+export class Session {
+  readonly api: Api;
+  private vaultCaches = new Map<string, VaultCache>();
+  private vaultKeys = new Map<string, VaultKey>();
+  private vaultNames = new Map<string, string>();
+  private index = new Map<string, DecryptedItem>();
+  private listeners = new Set<() => void>();
+  readonly warnings: IntegrityWarning[] = [];
+  private syncing: Promise<void> | undefined;
+
+  constructor(
+    private readonly p: Platform,
+    private readonly st: DeviceState,
+    private account: UnlockedAccount,
+    tokens: Tokens | undefined,
+  ) {
+    this.api = makeApi(p, () => this.st);
+    this.api.setSession(st.device, tokens ?? { accessToken: "", refreshToken: st.refreshToken, accessExpiresAt: 0 });
+  }
+
+  get userId() {
+    return this.st.userId;
+  }
+  get email() {
+    return this.st.email;
+  }
+  get role() {
+    return this.st.role;
+  }
+  get secretKey() {
+    return formatSecretKey(fromB64u(this.st.secretKey));
+  }
+  get publicKeys() {
+    return this.account.publicKeys;
+  }
+
+  onChange(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+  private emit() {
+    for (const fn of this.listeners) fn();
+  }
+
+  /** Drop every key and decrypted item from memory. */
+  lock(): LockedDevice {
+    this.index.clear();
+    this.vaultKeys.clear();
+    this.vaultNames.clear();
+    this.account.encSk.fill(0);
+    this.account.signSk.fill(0);
+    this.api.clearSession();
+    this.listeners.clear();
+    return new LockedDevice(this.p, this.st);
+  }
+
+  async logout(): Promise<void> {
+    try {
+      await this.api.request("POST", "/auth/logout");
+    } catch {
+      /* best effort */
+    }
+    this.lock();
+    await wipeDevice(this.p.kv, this.st);
+  }
+
+  // ----- reading -----
+
+  vaults(): VaultInfo[] {
+    return [...this.vaultCaches.values()]
+      .map((c) => ({
+        id: c.id,
+        name: this.vaultNames.get(c.id) ?? "…",
+        kind: c.kind,
+        role: c.role,
+        itemCount: [...this.index.values()].filter((i) => i.vaultId === c.id && !i.trashed).length,
+      }))
+      .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "personal" ? -1 : 1));
+  }
+
+  get personalVaultId(): string | undefined {
+    return [...this.vaultCaches.values()].find((v) => v.kind === "personal")?.id;
+  }
+
+  items(): DecryptedItem[] {
+    return [...this.index.values()];
+  }
+
+  item(id: string): DecryptedItem | undefined {
+    return this.index.get(id);
+  }
+
+  search(q: string, opts: { vaultId?: string; trashed?: boolean } = {}): DecryptedItem[] {
+    const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return this.items()
+      .filter((i) => (opts.trashed ? i.trashed : !i.trashed))
+      .filter((i) => !opts.vaultId || i.vaultId === opts.vaultId)
+      .filter((i) => terms.every((t) => i.search.includes(t)))
+      .sort((a, b) => Number(!!b.payload.favorite) - Number(!!a.payload.favorite) || a.payload.title.localeCompare(b.payload.title));
+  }
+
+  // ----- sync -----
+
+  async loadCache(): Promise<void> {
+    for (const id of this.st.vaultIds) {
+      const c = await this.p.kv.get<VaultCache>(vaultKeyName(id));
+      if (c) await this.applyVault(c, false);
+    }
+    this.emit();
+  }
+
+  sync(): Promise<void> {
+    this.syncing ??= this.doSync().finally(() => (this.syncing = undefined));
+    return this.syncing;
+  }
+
+  private async doSync(): Promise<void> {
+    for (let round = 0; round < 50; round++) {
+      const cursors: Record<string, number> = {};
+      for (const [id, c] of this.vaultCaches) cursors[id] = c.cursor;
+      const res = await this.api.request<{
+        vaults: Array<Omit<VaultCache, "items" | "maxVersion" | "cursor"> & { cursor: number; more: boolean; items: ServerItem[] }>;
+        removed: string[];
+      }>("POST", "/sync", { vaults: cursors });
+      let more = false;
+      for (const v of res.vaults) {
+        const prev = this.vaultCaches.get(v.id);
+        const cache: VaultCache = {
+          id: v.id,
+          kind: v.kind,
+          ownerId: v.ownerId,
+          role: v.role,
+          keyVersion: v.keyVersion,
+          sealedKey: v.sealedKey,
+          meta: v.meta,
+          cursor: v.cursor,
+          items: { ...(prev?.items ?? {}) },
+          maxVersion: { ...(prev?.maxVersion ?? {}) },
+        };
+        if (prev && prev.keyVersion !== v.keyVersion) {
+          // Key rotation: older ciphertexts are re-sent by the server; start clean.
+          cache.items = {};
+        }
+        for (const it of v.items) {
+          const seen = cache.maxVersion[it.id] ?? 0;
+          if (!it.deleted && it.version < seen) {
+            this.warnings.push({ vaultId: v.id, itemId: it.id, reason: "rollback" });
+            continue;
+          }
+          if (it.deleted) {
+            delete cache.items[it.id];
+          } else {
+            cache.items[it.id] = it;
+            cache.maxVersion[it.id] = Math.max(seen, it.version);
+          }
+        }
+        await this.p.kv.set(vaultKeyName(v.id), cache);
+        await this.applyVault(cache, true);
+        if (v.more) more = true;
+      }
+      for (const id of res.removed) {
+        this.vaultCaches.delete(id);
+        this.vaultKeys.delete(id);
+        for (const [iid, it] of this.index) if (it.vaultId === id) this.index.delete(iid);
+        await this.p.kv.del(vaultKeyName(id));
+      }
+      const ids = [...this.vaultCaches.keys()];
+      if (ids.join() !== this.st.vaultIds.join()) {
+        this.st.vaultIds = ids;
+        await this.p.kv.set(STATE_KEY, this.st);
+      }
+      this.emit();
+      if (!more) return;
+    }
+  }
+
+  private async applyVault(cache: VaultCache, fromNetwork: boolean): Promise<void> {
+    this.vaultCaches.set(cache.id, cache);
+    let vk = this.vaultKeys.get(cache.id);
+    if (!vk || vk.keyVersion !== cache.keyVersion) {
+      vk = await openVaultKey(this.account, cache.id, cache.keyVersion, cache.sealedKey);
+      this.vaultKeys.set(cache.id, vk);
+    }
+    try {
+      this.vaultNames.set(cache.id, (await decryptMeta(vk, cache.meta)).name);
+    } catch {
+      this.vaultNames.set(cache.id, "(unreadable)");
+    }
+    const present = new Set(Object.keys(cache.items));
+    for (const [iid, it] of this.index) if (it.vaultId === cache.id && !present.has(iid)) this.index.delete(iid);
+    for (const it of Object.values(cache.items)) {
+      const cur = this.index.get(it.id);
+      if (cur && cur.rev === it.rev && !fromNetwork) continue;
+      if (cur && cur.rev === it.rev && cur.version === it.version) continue;
+      try {
+        const payload = await decryptItem<ItemPayload>(vk, this.envelope(cache.id, it));
+        this.index.set(it.id, { id: it.id, vaultId: cache.id, rev: it.rev, version: it.version, trashed: it.trashedAt !== null, payload, search: searchableText(payload) });
+      } catch {
+        this.warnings.push({ vaultId: cache.id, itemId: it.id, reason: "decrypt_failed" });
+      }
+    }
+  }
+
+  private envelope(vaultId: string, it: ServerItem): EncryptedItem {
+    return { itemId: it.id, vaultId, keyVersion: it.keyVersion, version: it.version, wrappedKey: it.wrappedKey!, content: it.content! };
+  }
+
+  // ----- writing -----
+
+  private vk(vaultId: string): VaultKey {
+    const vk = this.vaultKeys.get(vaultId);
+    if (!vk) throw new Error("unknown vault");
+    return vk;
+  }
+
+  async createItem(vaultId: string, payload: ItemPayload): Promise<string> {
+    const [id] = await this.createItems(vaultId, [payload]);
+    return id!;
+  }
+
+  /** Batch create (≤100 per request; larger inputs are chunked). */
+  async createItems(vaultId: string, payloads: ItemPayload[], onProgress?: (done: number) => void): Promise<string[]> {
+    const vk = this.vk(vaultId);
+    const ids: string[] = [];
+    for (let i = 0; i < payloads.length; i += 100) {
+      const chunk = payloads.slice(i, i + 100);
+      const items = [];
+      for (const p of chunk) {
+        const id = crypto.randomUUID();
+        ids.push(id);
+        const e = await encryptItem(vk, id, 1, p);
+        items.push({ id, version: 1, keyVersion: vk.keyVersion, wrappedKey: e.wrappedKey, content: e.content });
+      }
+      await this.api.request("POST", `/vaults/${vaultId}/items`, { items });
+      onProgress?.(Math.min(i + 100, payloads.length));
+    }
+    await this.sync();
+    return ids;
+  }
+
+  async updateItem(id: string, payload: ItemPayload, opts: { trashed?: boolean } = {}): Promise<void> {
+    const cur = this.index.get(id);
+    if (!cur) throw new Error("item not found");
+    const cache = this.vaultCaches.get(cur.vaultId)!;
+    const server = cache.items[id]!;
+    const vk = this.vk(cur.vaultId);
+    const version = server.version + 1;
+    const e = await encryptItem(vk, id, version, { ...payload, updatedAt: Date.now() }, server.wrappedKey ?? undefined);
+    try {
+      await this.api.request("PUT", `/vaults/${cur.vaultId}/items/${id}`, {
+        expectedRev: server.rev,
+        version,
+        keyVersion: vk.keyVersion,
+        wrappedKey: e.wrappedKey,
+        content: e.content,
+        ...(opts.trashed === undefined ? {} : { trashed: opts.trashed }),
+      });
+    } finally {
+      await this.sync();
+    }
+  }
+
+  trashItem(id: string) {
+    const cur = this.index.get(id);
+    if (!cur) throw new Error("item not found");
+    return this.updateItem(id, cur.payload, { trashed: true });
+  }
+
+  restoreItem(id: string) {
+    const cur = this.index.get(id);
+    if (!cur) throw new Error("item not found");
+    return this.updateItem(id, cur.payload, { trashed: false });
+  }
+
+  async deleteItem(id: string): Promise<void> {
+    const cur = this.index.get(id);
+    if (!cur) throw new Error("item not found");
+    const server = this.vaultCaches.get(cur.vaultId)!.items[id]!;
+    await this.api.request("DELETE", `/vaults/${cur.vaultId}/items/${id}?expectedRev=${server.rev}`);
+    await this.sync();
+  }
+
+  async createVault(name: string): Promise<string> {
+    const id = crypto.randomUUID();
+    const vk = await createVaultKey(id);
+    await this.api.request("POST", "/vaults", {
+      id,
+      meta: await encryptMeta(vk, { name }),
+      sealedKey: await sealVaultKey(vk, this.userId, this.account.publicKeys.encPk),
+    });
+    await this.sync();
+    return id;
+  }
+
+  async renameVault(vaultId: string, name: string): Promise<void> {
+    const cache = this.vaultCaches.get(vaultId);
+    if (!cache) throw new Error("unknown vault");
+    // vault rev is the cache cursor once fully synced
+    await this.api.request("PUT", `/vaults/${vaultId}`, { expectedRev: cache.cursor, meta: await encryptMeta(this.vk(vaultId), { name }) });
+    await this.sync();
+  }
+
+  /**
+   * Store an import. `mode: "separate"` creates one PaoPass vault per source vault
+   * (names prefixed with nothing); `"merge"` puts everything in the given vault.
+   */
+  async importResult(
+    r: ImportResult,
+    opts: { mode: "separate" | "merge"; targetVaultId?: string; onProgress?: (done: number, total: number) => void },
+  ): Promise<{ created: number; trashed: number }> {
+    const total = r.vaults.reduce((n, v) => n + v.items.length, 0);
+    let done = 0;
+    let trashed = 0;
+    for (const v of r.vaults) {
+      if (!v.items.length) continue;
+      const vaultId =
+        opts.mode === "merge" ? (opts.targetVaultId ?? this.personalVaultId!) : await this.createVault(v.name);
+      const clean = v.items.map((i) => ({ ...i, tags: i.tags?.filter((t) => t !== TRASHED_TAG) }));
+      const ids = await this.createItems(vaultId, clean, (n) => opts.onProgress?.(done + n, total));
+      done += v.items.length;
+      // Items that were in the source's trash go to our trash.
+      for (let k = 0; k < v.items.length; k++) {
+        if (v.items[k]!.tags?.includes(TRASHED_TAG)) {
+          await this.trashItem(ids[k]!);
+          trashed++;
+        }
+      }
+    }
+    return { created: done, trashed };
+  }
+}

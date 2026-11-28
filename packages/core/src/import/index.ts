@@ -1,0 +1,30 @@
+import { importProtonPass, type ProtonImportOptions } from "./protonpass.ts";
+import { importBitwardenJson, importBrowserCsv } from "./others.ts";
+import { ImportError, type ImportResult } from "./types.ts";
+
+export * from "./types.ts";
+export { importProtonPass, TRASHED_TAG } from "./protonpass.ts";
+export { importBitwardenJson, importBrowserCsv } from "./others.ts";
+export type { DecryptPgp, ProtonImportOptions } from "./protonpass.ts";
+
+export type ImportFormat = "auto" | "protonpass" | "bitwarden" | "browser-csv";
+
+/** Detects the format from content (not the file name) and imports it. */
+export async function importFile(bytes: Uint8Array, format: ImportFormat = "auto", opts: ProtonImportOptions = {}): Promise<ImportResult> {
+  if (format === "protonpass") return importProtonPass(bytes, opts);
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) return importProtonPass(bytes, opts); // ZIP → Proton
+  const text = new TextDecoder().decode(bytes);
+  const t = text.trimStart();
+  if (format === "bitwarden") return importBitwardenJson(text);
+  if (format === "browser-csv") return importBrowserCsv(text);
+  if (t.startsWith("-----BEGIN PGP")) return importProtonPass(bytes, opts);
+  if (t.startsWith("{")) {
+    const j = JSON.parse(t);
+    if (j && typeof j === "object" && "vaults" in j) return importProtonPass(text, opts);
+    if (j && typeof j === "object" && Array.isArray(j.items)) return importBitwardenJson(text);
+    throw new ImportError("Unknown JSON export format.", "unsupported");
+  }
+  const header = t.split(/\r?\n/, 1)[0]!.toLowerCase();
+  if (header.includes("type") && header.includes("vault")) return importProtonPass(text, opts);
+  return importBrowserCsv(text);
+}

@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+import { strToU8, zipSync } from "fflate";
+import { ImportError, TRASHED_TAG, importBitwardenJson, importBrowserCsv, importFile } from "../src/import/index.ts";
+import { parseCsv } from "../src/import/csv.ts";
+import type { CardItem, IdentityItem, LoginItem, WifiItem } from "../src/items/model.ts";
+import { protonExport } from "./fixtures/protonpass-export.ts";
+
+const zip = (files: Record<string, string>) => zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, strToU8(v)])));
+
+describe("Proton Pass import", () => {
+  it("imports the ZIP export with every item type", async () => {
+    const bytes = zip({ "Proton Pass/data.json": JSON.stringify(protonExport), "Proton Pass/files/a1/scan.pdf": "%PDF" });
+    const r = await importFile(bytes);
+    expect(r.report).toMatchObject({ source: "protonpass", vaults: 2, items: 8, trashed: 1 });
+    expect(r.report.byType).toEqual({ login: 1, note: 1, alias: 1, card: 1, identity: 1, wifi: 1, sshKey: 1, custom: 1 });
+    expect(r.vaults.map((v) => v.name)).toEqual(["Personal", "Família"]);
+
+    const login = r.vaults[0]!.items[0] as LoginItem;
+    expect(login).toMatchObject({
+      type: "login",
+      title: "Example Forum",
+      username: "user123",
+      email: "user@example.org",
+      password: "correct-horse-battery-staple",
+      favorite: true,
+      note: "old account",
+      createdAt: 1700000000000,
+    });
+    expect(login.urls?.map((u) => u.url)).toEqual(["https://forum.example.org/login", "https://m.example.org"]);
+    expect(login.totp).toContain("JBSWY3DPEHPK3PXP");
+    expect(login.fields?.map((f) => f.kind)).toEqual(["hidden", "totp", "date"]);
+    expect(login.fields?.[2]?.value).toBe("2023-07-22");
+    expect(login.passkeys?.[0]).toMatchObject({ rpId: "example.org", userName: "user123" });
+    expect(login.passkeys?.[0]?.privateKey).toBeUndefined();
+
+    expect(r.vaults[0]!.items[1]!.tags).toContain(TRASHED_TAG);
+    expect(r.vaults[0]!.items[2]).toMatchObject({ type: "alias", address: "shopping.abc123@passmail.example" });
+    expect(r.vaults[0]!.items[3] as CardItem).toMatchObject({ number: "4111111111111111", cvv: "123", expMonth: "07", expYear: "2029", pin: "0000" });
+    const id = r.vaults[1]!.items[0] as IdentityItem;
+    expect(id.fields?.find((f) => f.name === "Docs · CPF")).toMatchObject({ kind: "hidden", value: "000.000.000-00" });
+    expect(id.fields?.find((f) => f.name === "Passport number")?.kind).toBe("hidden");
+    expect((r.vaults[1]!.items[1] as WifiItem).security).toBe("wpa2");
+    expect(r.report.warnings.join(" ")).toMatch(/passkey/);
+    expect(r.report.warnings.join(" ")).toMatch(/attachment/);
+  });
+
+  it("can skip trashed items", async () => {
+    const r = await importFile(new TextEncoder().encode(JSON.stringify(protonExport)), "auto", { includeTrashed: false });
+    expect(r.report.items).toBe(7);
+  });
+
+  it("asks for a passphrase for the PGP export and uses the injected decryptor", async () => {
+    const bytes = zip({ "Proton Pass/data.pgp": "-----BEGIN PGP MESSAGE-----\nfake\n-----END PGP MESSAGE-----" });
+    await expect(importFile(bytes)).rejects.toMatchObject({ code: "encrypted" });
+    const decryptPgp = async (_d: Uint8Array, pass: string) => {
+      if (pass !== "export-pass") throw new Error("bad");
+      return JSON.stringify(protonExport);
+    };
+    await expect(importFile(bytes, "auto", { decryptPgp, passphrase: "nope" })).rejects.toMatchObject({ code: "bad_password" });
+    const r = await importFile(bytes, "auto", { decryptPgp, passphrase: "export-pass" });
+    expect(r.report.items).toBe(8);
+  });
+
+  it("imports the CSV export", async () => {
+    const csv =
+      "type,name,url,email,username,password,note,totp,createTime,modifyTime,vault\n" +
+      'login,Site,"https://a.example, https://b.example",me@example.org,me,"p,w""d","multi\nline",,1700000000,1700000000,Personal\n' +
+      "alias,shop,,shop@alias.example,,,,,1700000000,1700000000,Personal\n";
+    const r = await importFile(new TextEncoder().encode(csv));
+    expect(r.report.items).toBe(2);
+    const l = r.vaults[0]!.items[0] as LoginItem;
+    expect(l.password).toBe('p,w"d');
+    expect(l.note).toBe("multi\nline");
+    expect(l.urls).toHaveLength(2);
+  });
+
+  it("rejects unrelated files with a clear error", async () => {
+    await expect(importFile(zip({ "readme.txt": "hi" }))).rejects.toBeInstanceOf(ImportError);
+    await expect(importFile(new TextEncoder().encode('{"foo":1}'))).rejects.toBeInstanceOf(ImportError);
+    await expect(importFile(new TextEncoder().encode(JSON.stringify({ ...protonExport, encrypted: true })))).rejects.toMatchObject({ code: "encrypted" });
+  });
+});
+
+describe("other importers", () => {
+  it("Bitwarden JSON", () => {
+    const r = importBitwardenJson(
+      JSON.stringify({
+        encrypted: false,
+        folders: [{ id: "f", name: "Work" }],
+        items: [
+          { type: 1, name: "Git", folderId: "f", login: { username: "u", password: "p", uris: [{ uri: "https://git.example" }], totp: "JBSWY3DPEHPK3PXP" }, fields: [{ name: "x", value: "y", type: 1 }] },
+          { type: 2, name: "Note", notes: "n" },
+        ],
+      }),
+    );
+    expect(r.report.byType).toEqual({ login: 1, note: 1 });
+    expect(r.vaults[0]!.items[0]).toMatchObject({ folder: "Work", username: "u", fields: [{ kind: "hidden" }] });
+  });
+
+  it("browser CSV", () => {
+    const r = importBrowserCsv("name,url,username,password,note\nGit,https://git.example,u,p,\n");
+    expect(r.vaults[0]!.items[0]).toMatchObject({ title: "Git", username: "u", password: "p" });
+  });
+
+  it("CSV parser handles quotes and CRLF", () => {
+    expect(parseCsv('a,"b ""c""",d\r\n1,2,3\r\n')).toEqual([["a", 'b "c"', "d"], ["1", "2", "3"]]);
+  });
+});
