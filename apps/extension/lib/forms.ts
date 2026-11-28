@@ -7,16 +7,21 @@
  *    invisible field (transparent, clipped, off-screen, covered by another element) can never
  *    harvest a credential, card or address.
  */
-import { fieldKey, isEmailField, menuKind, type FieldInfo, type FieldKey, type MenuKind } from "./fields.ts";
+import { CARD_KEYS, IDENTITY_KEYS, fieldKey, isEmailField, menuKind, type FieldInfo, type FieldKey, type MenuKind } from "./fields.ts";
 import {
   MIN_OPACITY,
+  NEAR_PX,
   clipPathHides,
   clipRect,
   effectiveOpacity,
+  filterHides,
+  gap,
   mostlyVisible,
   outsideDocument,
   rect,
+  sameColorAsBackground,
   samplePoints,
+  textHidden,
   uncovered,
   type Rect,
 } from "./geometry.ts";
@@ -61,8 +66,14 @@ function hits(hit: Element | null, el: HTMLElement): boolean {
   return !!labels && [...labels].some((l) => l === hit || l.contains(hit));
 }
 
-/** Strict check: may a secret be written into this field right now? */
-export function isFillable(el: HTMLElement, opts: { scroll?: boolean } = {}): boolean {
+/**
+ * Strict check: may a secret be written into this field right now?
+ *
+ * `scroll`: scroll a field that is on the page but outside the viewport into view, then check
+ * it there. `planning`: a field outside the viewport passes on its styles and size alone (it is
+ * fully checked, hit tests included, when the value is actually written).
+ */
+export function isFillable(el: HTMLElement, opts: { scroll?: boolean; planning?: boolean } = {}): boolean {
   if (!isRendered(el)) return false;
   if (typeof el.checkVisibility === "function" && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
   const doc = el.ownerDocument;
@@ -71,9 +82,14 @@ export function isFillable(el: HTMLElement, opts: { scroll?: boolean } = {}): bo
   const styles = chain.map((n) => getComputedStyle(n));
   if (effectiveOpacity(styles) < MIN_OPACITY) return false;
   if (styles.some((s) => s.visibility !== "visible" && s.visibility !== "")) return false;
-  if (styles.some((s) => clipPathHides(s.clipPath))) return false;
+  if (styles.some((s) => clipPathHides(s.clipPath) || filterHides(s.filter || ""))) return false;
   // Legacy `clip: rect(...)` only applies to absolutely positioned boxes (the "sr-only" trick).
   if (styles.some((s) => s.clip && s.clip !== "auto" && (s.position === "absolute" || s.position === "fixed"))) return false;
+  const own = styles[0]!;
+  const textColor = own.getPropertyValue("-webkit-text-fill-color") || own.color;
+  const text = { color: own.color, textFillColor: textColor, fontSize: own.fontSize, textIndent: own.textIndent };
+  if (textHidden(text, el.getBoundingClientRect().width)) return false;
+  if (sameColorAsBackground(textColor, styles)) return false;
 
   const measure = () => {
     const full = toRect(el.getBoundingClientRect());
@@ -89,6 +105,7 @@ export function isFillable(el: HTMLElement, opts: { scroll?: boolean } = {}): bo
   const root = doc.documentElement;
   if (outsideDocument(m.full, { x: win.scrollX, y: win.scrollY }, { width: root.scrollWidth, height: root.scrollHeight })) return false;
   if (!mostlyVisible(m.full, m.visible)) return false;
+  if (!mostlyVisible(m.visible!, m.inView) && opts.planning) return true;
   if (!mostlyVisible(m.visible!, m.inView) && opts.scroll) {
     el.scrollIntoView({ block: "center", inline: "nearest" });
     m = measure();
@@ -173,6 +190,23 @@ export function otpField(root: ParentNode = document): HTMLInputElement | undefi
   return inputs(root).find((i) => i.type !== "password" && keyOf(i) === "one-time-code");
 }
 
+/**
+ * The value each password field last had after a trusted `input` event (the user typing,
+ * pasting, or the browser's own autofill) or after PaoPass filled it. A submitted password is
+ * reported for saving only if it is still that value: a page script that writes a guess into
+ * the field and submits it cannot learn from the save prompt whether the guess is the stored
+ * password.
+ */
+const userValues = new WeakMap<HTMLInputElement, string>();
+
+export function noteUserInput(el: EventTarget | null) {
+  if (el instanceof HTMLInputElement && el.type === "password") userValues.set(el, el.value);
+}
+
+export function typedByUser(el: HTMLInputElement): boolean {
+  return userValues.get(el) === el.value;
+}
+
 /** Set a value the way frameworks (React, Vue, Angular) notice. */
 export function setValue(el: Field, value: string) {
   el.focus();
@@ -189,6 +223,7 @@ export function setValue(el: Field, value: string) {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     Reflect.apply(setter, el, [value]);
     el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertReplacementText", data: value }));
+    noteUserInput(el);
   }
   el.dispatchEvent(new Event("change", { bubbles: true }));
   el.blur();
@@ -234,10 +269,36 @@ export function fillEmail(address: string | undefined, anchor?: Element): boolea
   return put(el ?? inputs(anchor ? scopeOf(anchor) : document).find((i) => isEmailField(fieldInfo(i))), address);
 }
 
-/** Card / identity: every visible field of the form whose autocomplete key we have a value for. */
-export function fillByKey(values: FillValues, anchor?: Element): boolean {
+/** Field keys a card or identity fill may write (e-mail included: identities carry one). */
+const PLAN_KEYS: ReadonlySet<FieldKey> = new Set<FieldKey>([...CARD_KEYS, ...IDENTITY_KEYS, "email"]);
+
+export interface FillPlan {
+  fields: Field[];
+  /** Distinct keys of `fields`, in page order: shown in the menu as "Fills: …". */
+  keys: FieldKey[];
+}
+
+/**
+ * Card / identity: the fields a fill may touch, decided when the user opens the menu on
+ * `anchor`. Only fields of the same form (or form-like container) that are visible and lie
+ * within NEAR_PX of the anchor qualify, so a form cannot collect a phone number, address or
+ * card number through fields the user never sees; the menu lists the keys before the user
+ * picks an item, and the fill writes nothing outside the plan.
+ */
+export function planByKey(anchor: HTMLElement): FillPlan {
+  const a = toRect(anchor.getBoundingClientRect());
+  const out = fields(scopeOf(anchor)).filter((f) => {
+    const k = keyOf(f);
+    return !!k && PLAN_KEYS.has(k) && gap(a, toRect(f.getBoundingClientRect())) <= NEAR_PX && isFillable(f, { planning: true });
+  });
+  return { fields: out, keys: [...new Set(out.map((f) => keyOf(f)!))] };
+}
+
+/** Card / identity: write the values we have into the planned fields (each re-checked). */
+export function fillByKey(values: FillValues, plan: readonly Field[]): boolean {
   let filled = false;
-  for (const f of fields(anchor ? scopeOf(anchor) : document)) {
+  for (const f of plan) {
+    if (!f.isConnected) continue;
     const k = keyOf(f);
     let v = k && values[k];
     if (!v) continue;
@@ -256,6 +317,8 @@ function shortYear(f: Field): boolean {
 export interface Captured {
   username: string;
   password: string;
+  /** The field the password was read from. */
+  field: HTMLInputElement;
 }
 
 /** Credentials currently typed in the form that contains `pw` (or the page). */
@@ -263,6 +326,6 @@ export function capture(pw: HTMLInputElement | undefined = passwordFields()[0]):
   if (!pw || !pw.value) return undefined;
   // On sign-up / change-password forms the last password field is the new one.
   const pws = passwordFields(scopeOf(pw));
-  const password = (pws.length > 1 ? pws.at(-1)! : pw).value;
-  return { username: usernameFieldFor(pws[0] ?? pw)?.value.trim() ?? "", password };
+  const field = pws.length > 1 ? pws.at(-1)! : pw;
+  return { username: usernameFieldFor(pws[0] ?? pw)?.value.trim() ?? "", password: field.value, field };
 }

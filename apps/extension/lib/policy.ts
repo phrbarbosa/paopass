@@ -76,3 +76,31 @@ export function fillDecisionNoSite(c: Omit<FrameContext, "matches">): FillDecisi
 export function allowedWith(d: FillDecision, confirmed: boolean): boolean {
   return d.allow || (confirmed && "confirm" in d);
 }
+
+/** Submitted logins considered per tab and minute (each one is compared with the vault). */
+export const SUBMITS_PER_MINUTE = 3;
+
+/**
+ * Sliding-window limit on reported login submissions. Returns the timestamps to keep and
+ * whether this one is allowed; a refused attempt is not recorded, so a page that keeps trying
+ * stays refused only until its earlier attempts age out.
+ */
+export function admitSubmit(
+  times: readonly number[],
+  now: number,
+  max = SUBMITS_PER_MINUTE,
+  windowMs = 60_000,
+): { ok: boolean; times: number[] } {
+  const recent = times.filter((t) => now - t < windowMs && t <= now);
+  if (recent.length >= max) return { ok: false, times: recent };
+  return { ok: true, times: [...recent, now] };
+}
+
+/** Which frame a popup / shortcut fill goes to: one frame, never every allowed one. */
+export function pickFillFrame<T extends { frameId: number; hasLogin: boolean; focused: boolean }>(frames: readonly T[]): T | undefined {
+  return (
+    frames.find((f) => f.focused && f.hasLogin) ??
+    frames.find((f) => f.frameId === 0 && f.hasLogin) ??
+    [...frames].sort((a, b) => a.frameId - b.frameId).find((f) => f.hasLogin)
+  );
+}

@@ -127,15 +127,36 @@ The extension runs a content script on every page, so every page is treated as a
   framed by another site, or any plain-http page other than localhost, needs an explicit
   confirmation in the popup or inline menu. The content script re-checks that its origin is
   the one the command names.
-- **No invisible targets** (`lib/forms.ts`). Right before writing a value, each field must have a
-  real size, an effective opacity ≥ 0.1 across its ancestors (including `filter: opacity()`),
-  no hiding `visibility`/`clip`/`clip-path`, at least half of it left after `overflow`
-  clipping, be inside the document and viewport, and win hit tests (`elementFromPoint`) at its
-  centre and most sample points. This blocks hidden-field harvesting of logins, cards and
-  addresses (tested in e2e).
+- **No invisible targets** (`lib/forms.ts`, `lib/geometry.ts`). Right before writing a value,
+  each field must be at least 10×10 px after clipping, have an effective opacity ≥ 0.5 across
+  its ancestors (including `filter: opacity()`), no hiding `visibility`/`clip`/`clip-path` and
+  no blurring or darkening filter, readable text (colour and `-webkit-text-fill-color` alpha
+  ≥ 0.5, not the colour of the background behind it, font ≥ 6 px, not indented out of the
+  box), at least half of it left after `overflow` clipping, be inside the document and
+  viewport, and win hit tests (`elementFromPoint`) at its centre and most sample points.
+- **Cards and identities fill only what the user is shown.** When the menu opens on a card or
+  address field, the content script picks the fields it may fill: same form, visible by the
+  rules above, and within 600 px of the chosen field. The menu lists them ("Fills: name,
+  e-mail, phone") for each item, the background sends only those values, and the fill writes
+  no other field, even one that appears later. A form cannot collect a phone number, address
+  or card number through fields the user does not see (tested in e2e).
 - **No fill without a gesture.** Nothing is filled on page load; fills follow a click in the
   popup or in the inline menu, or the keyboard shortcut. The in-page icon ignores synthetic
-  (`isTrusted: false`) clicks.
+  (`isTrusted: false`) clicks. A popup or shortcut fill goes to one frame only: the frame
+  whose focused field is a login field, else the top frame, else the first allowed frame
+  with a login form.
+- **No password-guess oracle in the save offer.** Whether "Save login?" appears depends on the
+  submitted password differing from the stored one, so a page script could write guesses and
+  submit them. A submission is reported only from a trusted event during user activation
+  (`navigator.userActivation`, or a click/key press in the last 5 s), and only if the
+  password is still what the user typed or PaoPass filled (trusted `input` events); the
+  background accepts at most 3 reports per tab and minute, checked before comparing. The
+  in-page prompt opens only right after the user's gesture; otherwise the toolbar badge is the
+  offer. The username the page reports is shown as data: control and bidi characters removed,
+  at most 64 characters, quoted and monospaced.
+- **Auto-lock is not page-controllable.** Only actions in extension UI (popup, a choice in the
+  inline menu, the shortcut) restart the auto-lock timer; a menu loading or any message from a
+  content script does not.
 - **Inline menu isolation.** The menu is an extension page (`inline.html`) in an iframe inside
   a closed shadow root; the page cannot read it, style it, or reach it through `window.frames`.
   On Chrome its URL is dynamic per session (`use_dynamic_url`). It receives a 192-bit session
@@ -144,10 +165,16 @@ The extension runs a content script on every page, so every page is treated as a
   id on first use; every other exchange goes through `chrome.runtime`. The menu never asks for
   the master password ("Unlock" opens the real popup), so a spoofed menu has nothing to phish.
 - **Anti-clickjacking.** While the menu is open, the content script checks on every frame that
-  the host element is untouched and fully opaque and that hit tests over the iframe land on
-  it; otherwise the menu closes. Inside the iframe, buttons stay disabled until the frame has
-  been visible for 400 ms; on Chrome, IntersectionObserver v2 (`trackVisibility`) also disables
-  them when the page occludes the frame or applies opacity/transform effects.
+  the host element is untouched, that neither it nor `<html>` (its only ancestor) has any
+  visual effect — opacity below 1, `filter`, `transform`/`scale`/`rotate`/`translate`, `zoom`,
+  `mix-blend-mode`, mask, `clip-path`, hidden visibility — and that hit tests over the iframe
+  land on it; otherwise the menu closes. Inside the iframe, buttons stay disabled until the
+  frame has been visible for 400 ms; on Chrome, IntersectionObserver v2 (`trackVisibility`)
+  also disables them when the page occludes the frame or applies opacity/transform/filter
+  effects, including to an `<iframe>` that contains the login form. Browsers without it
+  (Firefox) cannot see what an embedding page does to a subframe, so there the in-page menu is
+  offered only in the top frame (subframes use the popup), and a card or identity fill needs a
+  second click on a separate confirmation, after another 400 ms.
 - **Keys.** The Account Key lives in `storage.session` (memory only), explicitly restricted to
   `TRUSTED_CONTEXTS`. The clipboard is cleared by the background 30 s after a copy, even if the
   popup closed; with the optional `clipboardRead` permission it first checks (by hash) that the
@@ -158,7 +185,10 @@ The extension runs a content script on every page, so every page is treated as a
 
 Not covered: a compromised renderer of the page process, other extensions with broad
 permissions, and occluding overlays with `pointer-events: none` on browsers without
-IntersectionObserver v2 (Firefox), which hit tests cannot see.
+IntersectionObserver v2 (Firefox), which hit tests cannot see. A page that applies a filter
+to `<html>` (some dark-mode extensions do) gets no in-page menu; the popup still works. A
+visible field next to the one the user picked is filled if its key matches, as in browsers'
+own autofill; the menu says which kinds of fields those are.
 
 ### Online password guessing and abuse
 

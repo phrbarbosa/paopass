@@ -3,6 +3,7 @@
  * every other language must define every key (checked by the type system and a unit test).
  * The language follows `navigator.language` unless the user picked one in Settings.
  */
+import type { FieldKey } from "./fields.ts";
 import type { LangSetting } from "./settings.ts";
 
 const en = {
@@ -149,6 +150,27 @@ const en = {
   "inline.dismiss": "Dismiss",
   "inline.notFilled": "Nothing was filled: no visible field accepted the value.",
   "inline.menu": "PaoPass suggestions",
+  "inline.fills": "Fills: {fields}",
+  "inline.fillsNone": "No visible field nearby for this item",
+  "inline.confirmFill": "Fill {fields} from “{item}” into this page?",
+  "inline.username": "Username, as typed on the page",
+
+  "field.name": "name",
+  "field.company": "company",
+  "field.address": "address",
+  "field.city": "city",
+  "field.state": "state",
+  "field.postal": "postal code",
+  "field.country": "country",
+  "field.phone": "phone",
+  "field.birthday": "birthday",
+  "field.email": "e-mail",
+  "field.cardholder": "cardholder",
+  "field.cardNumber": "card number",
+  "field.expiry": "expiry",
+  "field.csc": "security code",
+  "field.cardType": "card type",
+  "field.login": "login",
 
   "err.locked": "PaoPass is locked.",
   "err.notForSite": "This login is not saved for this site.",
@@ -313,6 +335,27 @@ const ptBR: Record<Key, string> = {
   "inline.dismiss": "Dispensar",
   "inline.notFilled": "Nada foi preenchido: nenhum campo visível aceitou o valor.",
   "inline.menu": "Sugestões do PaoPass",
+  "inline.fills": "Preenche: {fields}",
+  "inline.fillsNone": "Nenhum campo visível por perto para este item",
+  "inline.confirmFill": "Preencher {fields} de “{item}” nesta página?",
+  "inline.username": "Usuário, como digitado na página",
+
+  "field.name": "nome",
+  "field.company": "empresa",
+  "field.address": "endereço",
+  "field.city": "cidade",
+  "field.state": "estado",
+  "field.postal": "CEP",
+  "field.country": "país",
+  "field.phone": "telefone",
+  "field.birthday": "data de nascimento",
+  "field.email": "e-mail",
+  "field.cardholder": "titular",
+  "field.cardNumber": "número do cartão",
+  "field.expiry": "validade",
+  "field.csc": "código de segurança",
+  "field.cardType": "bandeira",
+  "field.login": "login",
 
   "err.locked": "O PaoPass está bloqueado.",
   "err.notForSite": "Este login não está salvo para este site.",
@@ -354,6 +397,36 @@ export function currentLang(): Lang {
 export function t(key: Key, vars: Record<string, string | number> = {}): string {
   return DICTS[lang][key].replace(/\{(\w+)\}/g, (m, k: string) => (Object.hasOwn(vars, k) ? String(vars[k]) : m));
 }
+
+/** How the inline menu names each field kind in "Fills: …". */
+export const FIELD_LABEL: Record<FieldKey, Key> = {
+  name: "field.name",
+  "given-name": "field.name",
+  "additional-name": "field.name",
+  "family-name": "field.name",
+  organization: "field.company",
+  "street-address": "field.address",
+  "address-line1": "field.address",
+  "address-line2": "field.address",
+  "address-level2": "field.city",
+  "address-level1": "field.state",
+  "postal-code": "field.postal",
+  "country-name": "field.country",
+  tel: "field.phone",
+  bday: "field.birthday",
+  email: "field.email",
+  "cc-name": "field.cardholder",
+  "cc-number": "field.cardNumber",
+  "cc-exp": "field.expiry",
+  "cc-exp-month": "field.expiry",
+  "cc-exp-year": "field.expiry",
+  "cc-csc": "field.csc",
+  "cc-type": "field.cardType",
+  username: "field.login",
+  "current-password": "field.login",
+  "new-password": "field.login",
+  "one-time-code": "field.login",
+};
 
 export function isKey(s: string): s is Key {
   return Object.hasOwn(en, s);

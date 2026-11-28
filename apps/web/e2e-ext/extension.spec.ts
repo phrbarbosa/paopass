@@ -46,6 +46,29 @@ const HIDDEN_PAGES: Record<string, string> = {
   "/clip-path": `<!doctype html><p>Hi</p><div style="clip-path:inset(50%)">${FORM}</div>`,
 };
 
+const ROOMY = `<style>input{display:block;width:280px;height:36px;margin:8px 16px;font-size:16px}</style>`;
+/** Other pages on login.test. Identity data below is made up for the test. */
+const PAGES: Record<string, string> = {
+  // A visible name field next to fields the user cannot see or that are far away.
+  "/identity": `<!doctype html><title>Checkout</title>${ROOMY}
+<form onsubmit="event.preventDefault()">
+  <input name="fullname" autocomplete="name">
+  <input name="phone" autocomplete="tel" style="opacity:.3">
+  <input name="mail" autocomplete="email" style="color:transparent">
+  <input name="street" autocomplete="address-line1" style="width:4px;height:4px;padding:0;border:0">
+  <input name="cc" autocomplete="cc-number" style="opacity:.1">
+  <input name="zip" autocomplete="postal-code" style="margin-top:1400px">
+</form>`,
+  "/identity-ok": `<!doctype html><title>Checkout</title>${ROOMY}
+<form onsubmit="event.preventDefault()">
+  <input name="fullname" autocomplete="name">
+  <input name="mail" autocomplete="email">
+  <input name="phone" autocomplete="tel">
+</form>`,
+  // The same login form in the top frame and in a same-site iframe.
+  "/framed": `<!doctype html><title>Framed</title>${FORM}<iframe src="https://login.test/roomy" width="460" height="300"></iframe>`,
+};
+
 let ctx: BrowserContext;
 let extId: string;
 let popup: Page;
@@ -66,7 +89,7 @@ test.beforeAll(async () => {
   extId = new URL(sw.url()).host;
   await ctx.route("https://login.test/**", (r) => {
     const path = new URL(r.request().url()).pathname;
-    const body = HIDDEN_PAGES[path] ?? (path === "/roomy" ? ROOMY_PAGE : path === "/signup" ? SIGNUP_PAGE : LOGIN_PAGE);
+    const body = HIDDEN_PAGES[path] ?? PAGES[path] ?? (path === "/roomy" ? ROOMY_PAGE : path === "/signup" ? SIGNUP_PAGE : LOGIN_PAGE);
     return r.fulfill({ contentType: "text/html", body });
   });
   await ctx.route("https://login.test.evil.example/**", (r) => r.fulfill({ contentType: "text/html", body: LOGIN_PAGE }));
@@ -133,6 +156,17 @@ test("extension logs in, fills only matching sites, and offers to save new login
   await web.getByRole("button", { name: "Save" }).first().click();
   await expect(web.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
   await expect(web.getByRole("heading", { level: 2, name: "Login Test" })).toBeVisible();
+  // An identity (made-up data) for the card / identity fill tests.
+  await web.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "New item" }).click();
+  await web.getByRole("radio", { name: "Identity" }).click();
+  await web.getByLabel("Title", { exact: true }).fill("Test Identity");
+  await web.getByLabel("Full name", { exact: true }).fill("Ada Example");
+  await web.getByLabel("E-mail", { exact: true }).fill("ada@example.com");
+  await web.getByLabel("Phone", { exact: true }).fill("+1 555 0100");
+  await web.getByLabel("Address line 1", { exact: true }).fill("1 Test Street");
+  await web.getByLabel("Postal code", { exact: true }).fill("00000");
+  await web.getByRole("button", { name: "Save" }).first().click();
+  await expect(web.getByRole("heading", { level: 2, name: "Test Identity" })).toBeVisible();
 
   // ---- configure and log in through the popup UI
   popup = await ctx.newPage();
@@ -246,6 +280,99 @@ test("the inline menu closes when the page covers it or changes its opacity", as
   await inlineMenu(page);
   await page.evaluate(() => (document.documentElement.style.opacity = "0.3"));
   await expect.poll(() => menuOpen(page)).toBe(false);
+
+  // Darkening, blurring, shrinking, zooming or blending the page (and our UI with it).
+  for (const effect of ["filter:brightness(0)", "filter:blur(6px)", "transform:scale(0.97)", "zoom:0.5", "mix-blend-mode:multiply"]) {
+    await page.goto("https://login.test/roomy");
+    await clickIcon(page, page.locator("input[name=email]"));
+    await inlineMenu(page);
+    await page.evaluate((css) => document.documentElement.setAttribute("style", css), effect);
+    await expect.poll(() => menuOpen(page), { message: effect }).toBe(false);
+  }
+  await page.close();
+});
+
+test("card / identity fills reach only visible fields near the chosen one, as listed in the menu", async () => {
+  const page = await ctx.newPage();
+  await page.goto("https://login.test/identity");
+  await clickIcon(page, page.locator("input[name=fullname]"));
+  const menu = await inlineMenu(page);
+  const option = menu.getByRole("menuitem", { name: /Test Identity/ });
+  // The faded phone, the transparent-text e-mail, the 4 px street and the far-away postal code
+  // are not offered; the menu says what will be filled.
+  await expect(option.locator("[data-fills]")).toHaveText("Fills: name");
+  await option.click();
+  await expect(page.locator("input[name=fullname]")).toHaveValue("Ada Example");
+  for (const name of ["phone", "mail", "street", "cc", "zip"]) await expect(page.locator(`input[name=${name}]`), name).toHaveValue("");
+  await page.close();
+
+  const ok = await ctx.newPage();
+  await ok.goto("https://login.test/identity-ok");
+  await clickIcon(ok, ok.locator("input[name=fullname]"));
+  const option2 = (await inlineMenu(ok)).getByRole("menuitem", { name: /Test Identity/ });
+  await expect(option2.locator("[data-fills]")).toHaveText("Fills: name, e-mail, phone");
+  await option2.click();
+  await expect(ok.locator("input[name=fullname]")).toHaveValue("Ada Example");
+  await expect(ok.locator("input[name=mail]")).toHaveValue("ada@example.com");
+  await expect(ok.locator("input[name=phone]")).toHaveValue("+1 555 0100");
+  await ok.close();
+});
+
+test("popup fills go to one frame: the one with the focused login field, else the top frame", async () => {
+  const page = await ctx.newPage();
+  await page.goto("https://login.test/framed");
+  const frame = page.frameLocator("iframe");
+  await expect(frame.locator("input[name=pw]")).toBeVisible();
+  const tab = await tabFor("https://login.test/framed");
+
+  expect(await rpc(popup, { t: "fill", id: itemId, tabId: tab.id })).toEqual({ ok: true, data: true });
+  await expect(page.locator("input[name=pw]")).toHaveValue("a-brand-new-password");
+  await expect(frame.locator("input[name=pw]")).toHaveValue("");
+
+  await page.locator("input[name=pw]").fill("");
+  await frame.locator("input[name=email]").focus();
+  expect(await rpc(popup, { t: "fill", id: itemId, tabId: tab.id })).toEqual({ ok: true, data: true });
+  await expect(frame.locator("input[name=pw]")).toHaveValue("a-brand-new-password");
+  await expect(page.locator("input[name=pw]")).toHaveValue("");
+  await page.close();
+});
+
+test("a page script cannot make the save prompt appear (no password-guess oracle)", async () => {
+  const page = await ctx.newPage();
+  await page.goto("https://login.test/roomy");
+  const tab = await tabFor("https://login.test/roomy");
+  const menuOpen = () => page.frames().some((f) => f.url().includes("/inline.html"));
+  const pending = async () => (await rpc(popup, { t: "pendingSave", tabId: tab.id })).data;
+
+  // Guesses written and submitted by script, in every way a page can.
+  await page.evaluate(() => {
+    const form = document.querySelector("form")!;
+    const field = (name: string) => document.querySelector<HTMLInputElement>(`input[name=${name}]`)!;
+    const put = (name: string, v: string) => (field(name).value = v);
+    put("email", "alice@example.com");
+    put("pw", "guess-1");
+    form.requestSubmit();
+    put("pw", "guess-2");
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    put("pw", "guess-3");
+    document.querySelector("button")!.click();
+    put("pw", "guess-4");
+    field("pw").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  // The user types and submits, but the page swaps the password just before.
+  await page.locator("input[name=pw]").fill("typed-by-the-user");
+  await page.evaluate(() => (document.querySelector<HTMLInputElement>("input[name=pw]")!.value = "guess-5"));
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForTimeout(1_500);
+  expect(await pending()).toBeNull();
+  expect(menuOpen()).toBe(false);
+
+  // What the user really typed and submitted is offered.
+  await page.locator("input[name=pw]").fill("typed-by-the-user");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect.poll(pending, { timeout: 10_000 }).toMatchObject({ password: "typed-by-the-user" });
+  await inlineMenu(page);
+  expect((await rpc(popup, { t: "dismissPending", tabId: tab.id })).ok).toBe(true);
   await page.close();
 });
 

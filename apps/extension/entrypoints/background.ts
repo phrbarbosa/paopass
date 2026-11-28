@@ -26,7 +26,7 @@ import {
   type LoginItem,
   type Session,
 } from "@paopass/core";
-import { cardExpiry, type MenuKind } from "../lib/fields.ts";
+import { cardExpiry, type FieldKey, type MenuKind } from "../lib/fields.ts";
 import { CLIP_CLEAR_MS, copySecret, onClipAlarm } from "../lib/clipboard-bg.ts";
 import {
   isContentRequest,
@@ -47,12 +47,13 @@ import {
   type LoginResult,
   type PendingSave,
   type PopupRequest,
+  type ProbeResult,
   type Reply,
   type Status,
 } from "../lib/messages.ts";
-import { sanitizeInstanceName } from "../lib/instance.ts";
+import { displayUsername, sanitizeInstanceName } from "../lib/instance.ts";
 import { makePlatform, normalizeServer } from "../lib/platform.ts";
-import { allowedWith, fillDecision, fillDecisionNoSite, type FillDecision } from "../lib/policy.ts";
+import { admitSubmit, allowedWith, fillDecision, fillDecisionNoSite, pickFillFrame, type FillDecision } from "../lib/policy.ts";
 import { DEFAULT_SETTINGS, loadSettings, parseSettings, type Settings } from "../lib/settings.ts";
 
 /** Errors shown to the user travel as i18n keys (lib/i18n.ts). */
@@ -75,6 +76,8 @@ interface InlineSession {
   email: boolean;
   /** Frame id of our inline.html iframe, bound on its first `inline.hello`. */
   iframeId?: number;
+  /** Card / identity: keys of the visible fields near the focused one; nothing else is sent. */
+  fields?: FieldKey[];
   createdAt: number;
 }
 
@@ -145,7 +148,8 @@ export default defineBackground({
     // Loaded once per worker lifetime and mutated in memory (synchronously after the load), then
     // written through, so concurrent handlers never lose each other's updates.
     const maps = new Map<string, Promise<Record<string, unknown>>>();
-    function getMap<T>(key: "pending" | "inline"): Promise<Record<string, T>> {
+    type MapKey = "pending" | "inline" | "submits";
+    function getMap<T>(key: MapKey): Promise<Record<string, T>> {
       let m = maps.get(key);
       if (!m) {
         m = chrome.storage.session.get(key).then((r) => (r[key] as Record<string, unknown> | undefined) ?? {});
@@ -153,7 +157,7 @@ export default defineBackground({
       }
       return m as Promise<Record<string, T>>;
     }
-    async function setMap(key: "pending" | "inline", v: Record<string, unknown>) {
+    async function setMap(key: MapKey, v: Record<string, unknown>) {
       await chrome.storage.session.set({ [key]: v });
     }
 
@@ -232,7 +236,7 @@ export default defineBackground({
       session = null;
       const tabs = Object.keys(await getMap("pending")).map(Number);
       maps.clear();
-      await chrome.storage.session.remove(["ak", "pending", "inline"]);
+      await chrome.storage.session.remove(["ak", "pending", "inline", "submits"]);
       for (const tabId of tabs) await chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
       await chrome.alarms.clear("autolock");
       await chrome.action.setBadgeText({ text: "" }).catch(() => {});
@@ -266,6 +270,12 @@ export default defineBackground({
       return locked ? { state: "locked", baseUrl: url, email: locked.email, ...extra } : { state: "login", baseUrl: url, ...extra };
     }
 
+    /**
+     * The unlocked session, for a user action in extension UI (popup, inline menu choice,
+     * shortcut): it restarts the auto-lock timer. Anything a web page can trigger on its own
+     * (content-script messages, the inline menu loading) must use `session` directly, so a
+     * page cannot keep the vault unlocked.
+     */
     function need(): Session {
       if (!session) fail("err.locked");
       touch();
@@ -335,7 +345,17 @@ export default defineBackground({
       return compact({ username: p.username ?? p.email, "current-password": p.password, "one-time-code": code });
     }
 
-    /** Popup / shortcut: fill every frame of the tab that the policy allows (top frame first). */
+    async function probe(tabId: number, frameId: number): Promise<ProbeResult> {
+      const r = (await chrome.tabs.sendMessage(tabId, { t: "probe" } satisfies ContentCommand, { frameId }).catch(() => null)) as
+        Partial<ProbeResult> | null | undefined;
+      return { hasLogin: r?.hasLogin === true, focused: r?.focused === true };
+    }
+
+    /**
+     * Popup / shortcut: fill ONE frame of the tab that the policy allows — the one whose focused
+     * field is a login field, else the top frame, else the first frame with a login form —
+     * never every allowed frame at once.
+     */
     async function fillTab(id: string, tabId: number, confirm: boolean): Promise<FillResult> {
       const s = need();
       const it = s.item(id);
@@ -351,9 +371,10 @@ export default defineBackground({
       if (!allowed.length && !confirmable.length) return fail("err.notForSite");
       if (!allowed.length && !confirm) return { confirm: confirmInfo(confirmable[0]!.d, confirmable[0]!.f.url, top) };
       const targets = allowed.length ? allowed : confirmable.filter((x) => allowedWith(x.d, confirm));
-      const values = await loginValues(p);
-      let filled = false;
-      for (const { f } of targets) filled = (await sendFill(tabId, f, "login", values)) || filled;
+      const probed = await Promise.all(targets.map(async ({ f }) => ({ f, frameId: f.frameId, ...(await probe(tabId, f.frameId)) })));
+      const target = pickFillFrame(probed);
+      if (!target) return fail("err.noForm");
+      const filled = await sendFill(tabId, target.f, "login", await loginValues(p));
       return filled ? true : fail("err.noForm");
     }
 
@@ -436,12 +457,21 @@ export default defineBackground({
       return { frame: { frameId: s.frameId, parentFrameId: -1, url }, top };
     }
 
-    function inlineItems(sess: Session, kind: InlineKind, url: string): InlineItem[] {
+    /** Card / identity values restricted to the fields the menu listed (nothing else leaves). */
+    function planned(p: CardItem | IdentityItem, fields: readonly FieldKey[] | undefined): FillValues {
+      const all = p.type === "card" ? cardValues(p) : identityValues(p);
+      return Object.fromEntries(Object.entries(all).filter(([k]) => fields?.includes(k as FieldKey))) as FillValues;
+    }
+
+    function inlineItems(sess: Session, kind: InlineKind, url: string, fields?: readonly FieldKey[]): InlineItem[] {
       const pick = (i: DecryptedItem): InlineItem => ({
         id: i.id,
         type: i.payload.type,
         title: i.payload.title,
         subtitle: subtitle(i.payload),
+        ...(i.payload.type === "card" || i.payload.type === "identity"
+          ? { fills: fields?.filter((k) => k in planned(i.payload as CardItem | IdentityItem, fields)) ?? [] }
+          : {}),
       });
       const items = live(sess);
       const byTitle = (a: DecryptedItem, b: DecryptedItem) =>
@@ -488,14 +518,17 @@ export default defineBackground({
       const s = await inlineSession(m.token, sender, m.t === "inline.hello");
       switch (m.t) {
         case "inline.hello": {
+          // The page decides when a menu loads, so this must not restart the auto-lock timer.
           const { frame } = await sessionFrame(s);
           const host = hostOf(frame.url);
           await ensureResumed();
           if (!session) return { kind: s.kind, host, locked: true } satisfies InlineState;
-          const state: InlineState = { kind: s.kind, host, locked: false, items: inlineItems(need(), s.kind, frame.url), email: s.email };
+          const items = inlineItems(session, s.kind, frame.url, s.fields);
+          const state: InlineState = { kind: s.kind, host, locked: false, items, email: s.email };
           if (s.kind === "save") {
             const p = await getPending(s.tabId);
-            if (p) state.save = { host: hostOf(p.url), username: p.username, update: !!p.existingId };
+            // The username comes from the page: shown as plain, short data.
+            if (p) state.save = { host: hostOf(p.url), username: displayUsername(p.username), update: !!p.existingId };
           }
           return state;
         }
@@ -521,7 +554,8 @@ export default defineBackground({
           } else if (p.type === "card" || p.type === "identity") {
             d = fillDecisionNoSite({ frameUrl: frame.url, topUrl: top, isTop: s.frameId === 0 });
             mode = p.type;
-            values = p.type === "card" ? cardValues(p) : identityValues(p);
+            values = planned(p, s.fields);
+            if (!Object.keys(values).length) return fail("err.noForm");
           } else return fail("err.notLogin");
           if (!allowedWith(d, !!m.confirm)) {
             if ("confirm" in d) return { filled: false, confirm: confirmInfo(d, frame.url, top) } satisfies InlineFillResult;
@@ -813,6 +847,13 @@ export default defineBackground({
           await ensureResumed();
           if (!session) return false; // locked: we cannot compare, so don't prompt
           if ((await neverList()).includes(new URL(url).origin)) return false;
+          // Each report is compared with the vault; limit them per tab so a page cannot turn
+          // the "save?" offer into a fast password-guess oracle. Checked before comparing.
+          const submits = await getMap<number[]>("submits");
+          const admitted = admitSubmit(submits[tabId] ?? [], Date.now());
+          submits[tabId] = admitted.times;
+          await setMap("submits", submits);
+          if (!admitted.ok) return false;
           const logins = live(session).filter((i) => i.payload.type === "login" && loginMatches(i.payload, url));
           const same = logins.find((i) => {
             const p = i.payload as LoginItem;
@@ -839,7 +880,8 @@ export default defineBackground({
           // One menu per frame; opening a new one invalidates the previous token.
           for (const [k, v] of Object.entries(all)) if (v.tabId === tabId && v.frameId === frameId) delete all[k];
           const token = b64u(randomBytes(24));
-          all[token] = { tabId, frameId, origin: new URL(url).origin, kind: m.kind, email: m.email, createdAt: Date.now() };
+          const fields = m.kind === "card" || m.kind === "identity" ? { fields: m.fields ?? [] } : {};
+          all[token] = { tabId, frameId, origin: new URL(url).origin, kind: m.kind, email: m.email, createdAt: Date.now(), ...fields };
           await setMap("inline", all);
           return { token };
         }
@@ -882,7 +924,17 @@ export default defineBackground({
         })(),
     );
 
-    chrome.tabs.onRemoved.addListener((tabId) => void setPending(tabId, undefined).catch(() => {}));
+    chrome.tabs.onRemoved.addListener(
+      (tabId) =>
+        void (async () => {
+          await setPending(tabId, undefined);
+          const submits = await getMap<number[]>("submits");
+          if (submits[tabId]) {
+            delete submits[tabId];
+            await setMap("submits", submits);
+          }
+        })().catch(() => {}),
+    );
     // A navigation ends every inline session of that frame.
     chrome.webNavigation.onCommitted.addListener(
       (d) =>

@@ -12,23 +12,30 @@
  * through chrome.runtime messaging via the background.
  *
  * Anti-clickjacking: while the iframe is open we re-check, on every animation-frame tick and
- * on DOM mutations, that the host is still attached, unstyled, fully opaque, and that hit
- * tests over the iframe rectangle land on our host (nothing drawn on top). Otherwise the
- * iframe is closed at once.
+ * on DOM mutations, that the host is still attached and unstyled, that neither it nor <html>
+ * has any visual effect (opacity, filter, transform, zoom, blend mode, mask, clip), and that
+ * hit tests over the iframe rectangle land on our host (nothing drawn on top). Otherwise the
+ * iframe is closed at once. What an embedding page does to the <iframe> this document lives
+ * in is invisible from here; only IntersectionObserver v2 inside the menu sees it (see
+ * lib/visibility.ts).
  */
-import { clipRect, effectiveOpacity, rect, samplePoints, usable } from "./geometry.ts";
+import { EFFECT_PROPS, clipRect, effectsIdentity, rect, samplePoints, usable, type EffectStyle } from "./geometry.ts";
 import { svgIcon } from "./icons.ts";
 import type { InlineKind } from "./messages.ts";
 
 const Z = "2147483647";
+
+function effectStyle(s: CSSStyleDeclaration): EffectStyle {
+  return Object.fromEntries(Object.entries(EFFECT_PROPS).map(([k, prop]) => [k, s.getPropertyValue(prop)])) as unknown as EffectStyle;
+}
 
 function css(el: HTMLElement | SVGElement, props: Record<string, string>) {
   for (const [k, v] of Object.entries(props)) el.style.setProperty(k, v, "important");
 }
 
 export interface InlineHostOptions {
-  /** Ask the background for a session token. */
-  open(kind: InlineKind, email: boolean): Promise<string | undefined>;
+  /** Ask the background for a session token (for the menu of `field`, if any). */
+  open(kind: InlineKind, email: boolean, field: HTMLElement | undefined): Promise<string | undefined>;
   /** Tell the background the session ended. */
   closed(token: string): void;
   iconLabel: string;
@@ -169,7 +176,7 @@ export class InlineHost {
 
   async openMenu(field: HTMLElement | undefined, kind: InlineKind, email: boolean, focus = false): Promise<boolean> {
     this.close();
-    const token = await this.o.open(kind, email);
+    const token = await this.o.open(kind, email, field);
     if (!token) return false;
     const root = this.ensureHost();
     const frame = document.createElement("iframe");
@@ -302,10 +309,10 @@ export class InlineHost {
     if (!m || !host?.isConnected || !m.frame.isConnected) return false;
     if ((host.getAttribute("style") ?? "") !== this.hostStyle) return false;
     if (host.parentElement !== document.documentElement) return false;
-    const chain = [host, document.documentElement].map((n) => getComputedStyle(n));
-    if (chain.some((s) => s.visibility !== "visible" || s.display === "none")) return false;
-    if (effectiveOpacity(chain) < 1) return false;
-    if (chain.some((s) => s.clipPath !== "none" && s.clipPath !== "")) return false;
+    // The host and every ancestor (only <html>: the host is its direct child) must draw us
+    // unchanged: no opacity, filter, transform, zoom, blend mode, mask or clip.
+    const chain = [host, document.documentElement].map((n) => effectStyle(getComputedStyle(n)));
+    if (!chain.every(effectsIdentity)) return false;
     const fr = m.frame.getBoundingClientRect();
     const visible = clipRect(rect(fr.left, fr.top, fr.width, fr.height), [rect(0, 0, window.innerWidth, window.innerHeight)]);
     if (!usable(visible)) return false;

@@ -72,6 +72,19 @@ body {
   margin: 0;
   font-size: 0.85rem;
 }
+/* Page-supplied text (e.g. the username in the save prompt): visibly data, not UI. */
+.data {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  padding: 0 0.2rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  unicode-bidi: isolate;
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
