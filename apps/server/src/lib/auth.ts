@@ -25,7 +25,8 @@ export const requireAuth: MiddlewareHandler<HonoEnv> = async (c, next) => {
   // Revocation (device revoked, logout, recovery, account disabled) and the absolute session
   // lifetime take effect immediately, not when the 5-minute access token expires.
   const live = await c.env.DB.prepare(
-    `SELECT u.role, EXISTS (SELECT 1 FROM twofa t WHERE t.user_id = u.id) AS second_factor
+    `SELECT u.role, (EXISTS (SELECT 1 FROM twofa t WHERE t.user_id = u.id)
+                     OR EXISTS (SELECT 1 FROM webauthn_credentials w WHERE w.user_id = u.id)) AS second_factor
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled_at IS NULL`,
   )

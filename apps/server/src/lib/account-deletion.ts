@@ -66,6 +66,7 @@ export function deleteAccountStatements(env: AppEnv, userId: string): D1Prepared
     s("DELETE FROM sessions WHERE user_id = ?1"),
     s("DELETE FROM devices WHERE user_id = ?1"),
     s("DELETE FROM twofa WHERE user_id = ?1"),
+    s("DELETE FROM webauthn_credentials WHERE user_id = ?1"),
     s("DELETE FROM aliases WHERE user_id = ?1"),
     s("DELETE FROM sends WHERE user_id = ?1"),
     s("DELETE FROM invites WHERE created_by = ?1 OR used_by = ?1 OR (used_at IS NULL AND email = (SELECT email FROM users WHERE id = ?1))"),

@@ -57,6 +57,13 @@ import { TRASHED_TAG } from "../import/protonpass.ts";
 import { type ItemPayload, searchableText } from "../items/model.ts";
 import { Api, ApiError, type Tokens } from "./api.ts";
 import { type DeviceKey, generateDeviceKey, jwkThumbprint, signDeviceLogin } from "./device.ts";
+import type {
+  AuthenticationResponseJSON,
+  PublicKeyCredentialCreationOptionsJSON,
+  PublicKeyCredentialRequestOptionsJSON,
+  RegistrationResponseJSON,
+  WebauthnCredentialInfo,
+} from "./webauthn-types.ts";
 
 // ---------- injected platform pieces ----------
 
@@ -369,6 +376,11 @@ export async function login(
     deviceName: string;
     /** Asked when the account has two-factor enabled and this is a new device. */
     twoFactorCode?: () => Promise<string>;
+    /**
+     * Preferred over the code when the account has a security key: run the WebAuthn ceremony
+     * (e.g. `(o) => startAuthentication({ optionsJSON: o })` from @simplewebauthn/browser).
+     */
+    webauthn?: (options: PublicKeyCredentialRequestOptionsJSON) => Promise<AuthenticationResponseJSON>;
   },
 ): Promise<{ session: Session; newDevice: boolean; twofaRequired: boolean }> {
   await p.opaque.ready;
@@ -410,21 +422,14 @@ export async function login(
     account: AccountBundle;
     session: { accessToken: string; refreshToken: string; expiresIn: number };
   };
-  let res = await api.public<LoginOk | { twoFactorRequired: true; ticket: string }>("POST", "/auth/login/finish", {
+  const first = await api.public<LoginOk | SecondFactorChallenge>("POST", "/auth/login/finish", {
     ticket: start.ticket,
     finishLoginRequest: fin.finishLoginRequest,
     device: { name: o.deviceName, jwk: device.jwk },
     deviceMac,
     deviceSig: await signDeviceLogin(device, start.ticket, start.userId),
   });
-  for (let attempt = 0; "twoFactorRequired" in res; attempt++) {
-    if (!o.twoFactorCode) throw new ApiError(401, "two_factor_required", "two-factor code required");
-    try {
-      res = await api.public<LoginOk>("POST", "/auth/login/2fa", { ticket: res.ticket, code: await o.twoFactorCode() });
-    } catch (e) {
-      if (!(e instanceof ApiError) || e.code !== "unauthorized" || attempt >= 4) throw e;
-    }
-  }
+  const res = "twoFactorRequired" in first ? await passSecondFactor<LoginOk>(api, first, o) : first;
   const kek = await deriveKek(fin.exportKey, res.userId);
   const account = await unlockAccount(kek, res.userId, res.account);
   const ak = await rawAk(kek, res.userId, res.account);
@@ -451,6 +456,38 @@ export async function login(
   const session = new Session(p, state, account, tokensFrom(res.session));
   await session.sync();
   return { session, newDevice: res.newDevice, twofaRequired: !!res.twofa_required };
+}
+
+interface SecondFactorChallenge {
+  twoFactorRequired: true;
+  ticket: string;
+  methods?: ("totp" | "webauthn")[];
+  webauthn?: PublicKeyCredentialRequestOptionsJSON;
+}
+
+/** A security key when the account has one and the host can run the ceremony; otherwise a code (5 tries). */
+async function passSecondFactor<T>(
+  api: Api,
+  ch: SecondFactorChallenge,
+  o: {
+    twoFactorCode?: () => Promise<string>;
+    webauthn?: (options: PublicKeyCredentialRequestOptionsJSON) => Promise<AuthenticationResponseJSON>;
+  },
+): Promise<T> {
+  const methods = ch.methods ?? ["totp"];
+  if (o.webauthn && ch.webauthn && methods.includes("webauthn")) {
+    return api.public<T>("POST", "/auth/login/webauthn", { ticket: ch.ticket, response: await o.webauthn(ch.webauthn) });
+  }
+  if (!o.twoFactorCode || !methods.includes("totp")) {
+    throw new ApiError(401, "two_factor_required", "two-factor verification required", { methods });
+  }
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await api.public<T>("POST", "/auth/login/2fa", { ticket: ch.ticket, code: await o.twoFactorCode() });
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.code !== "unauthorized" || attempt >= 4) throw e;
+    }
+  }
 }
 
 /**
@@ -1640,6 +1677,35 @@ export class Session {
   async disableTwoFactor(code: string, masterPassword: string): Promise<void> {
     await this.reauthenticate(masterPassword);
     return this.api.request("POST", "/account/2fa/disable", { code });
+  }
+
+  // ----- security keys (WebAuthn second factor) -----
+
+  async webauthnCredentials(): Promise<WebauthnCredentialInfo[]> {
+    return (await this.api.request<{ credentials: WebauthnCredentialInfo[] }>("GET", "/account/webauthn")).credentials;
+  }
+
+  /**
+   * Register a security key or passkey as second factor. `create` runs the browser ceremony,
+   * e.g. `(o) => startRegistration({ optionsJSON: o })` from @simplewebauthn/browser.
+   */
+  async addWebauthnCredential(
+    masterPassword: string,
+    name: string,
+    create: (options: PublicKeyCredentialCreationOptionsJSON) => Promise<RegistrationResponseJSON>,
+  ): Promise<{ id: string; name: string }> {
+    await this.reauthenticate(masterPassword);
+    const start = await this.api.request<{ options: PublicKeyCredentialCreationOptionsJSON; ticket: string }>(
+      "POST",
+      "/account/webauthn/register/start",
+    );
+    const response = await create(start.options);
+    return this.api.request("POST", "/account/webauthn/register/finish", { ticket: start.ticket, name, response });
+  }
+
+  async removeWebauthnCredential(id: string, masterPassword: string): Promise<void> {
+    await this.reauthenticate(masterPassword);
+    await this.api.request("DELETE", `/account/webauthn/${encodeURIComponent(id)}`);
   }
 
   // ----- e-mail aliases -----

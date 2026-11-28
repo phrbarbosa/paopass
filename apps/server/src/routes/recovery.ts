@@ -117,6 +117,7 @@ recovery.post("/finish", async (c) => {
     // Everything that was logged in before is signed out; the old Secret Key no longer works.
     db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(ts, user.id),
     db.prepare("DELETE FROM twofa WHERE user_id = ?").bind(user.id),
+    db.prepare("DELETE FROM webauthn_credentials WHERE user_id = ?").bind(user.id),
     db
       .prepare("INSERT OR IGNORE INTO devices (id, user_id, name, jkt, jwk, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
       .bind(deviceId, user.id, body.device.name, jkt, JSON.stringify(body.device.jwk), ts, ts),

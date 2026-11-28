@@ -12,7 +12,8 @@ import { LIMITS, enforce, enforceBackoff, ipKey, resetLimit } from "../lib/ratel
 import { SEALED_KEY_MAX, b64u, deviceName, email, json, p256Jwk, publicKeys, uuid } from "../lib/schema.ts";
 import { newSession } from "../lib/sessions.ts";
 import { alertUser } from "../lib/alerts.ts";
-import { hasTwoFactor, verifySecondFactor } from "./twofa.ts";
+import { hasSecondFactor, hasTotp, verifySecondFactor } from "./twofa.ts";
+import { verifyWebauthnLogin, webauthnLoginOptions } from "./webauthn.ts";
 import { ACCESS_TTL_S, REFRESH_TTL_MS, decoyKey, issueAccessToken, openTicket, sealTicket } from "../lib/tokens.ts";
 import { fromB64u, hmac, hmacKey, jwkThumbprint, now, randomToken, sha256b64u, timingSafeEqual, uuidFromBytes } from "../lib/util.ts";
 
@@ -296,14 +297,17 @@ auth.post("/login/finish", async (c) => {
   if (existing?.revoked_at) throw new ApiError("forbidden", "this device was revoked");
 
   // A new device must pass the second factor (if enabled) before it gets a session.
-  if (!existing && (await hasTwoFactor(c.env, user.id))) {
+  if (!existing && (await hasSecondFactor(c.env, user.id))) {
+    const totp = await hasTotp(c.env, user.id);
+    const webauthn = await webauthnLoginOptions(c.env, user.id);
     const ticket = await sealTicket(
       c.env,
       "login-2fa",
-      { uid: user.id, name: body.device.name, jwk: body.device.jwk } satisfies TwoFactorTicket,
+      { uid: user.id, name: body.device.name, jwk: body.device.jwk, ch: webauthn?.challenge } satisfies TwoFactorTicket,
       5 * 60_000,
     );
-    return c.json({ twoFactorRequired: true, ticket });
+    const methods = [...(totp ? ["totp"] : []), ...(webauthn ? ["webauthn"] : [])];
+    return c.json({ twoFactorRequired: true, ticket, methods, ...(webauthn ? { webauthn } : {}) });
   }
   return c.json(await completeLogin(c, user, { name: body.device.name, jwk: body.device.jwk, jkt }, existing?.id));
 });
@@ -312,6 +316,8 @@ interface TwoFactorTicket {
   uid: string;
   name: string;
   jwk: { kty: "EC"; crv: "P-256"; x: string; y: string };
+  /** WebAuthn challenge, when the user has a security key. */
+  ch?: string;
 }
 
 const LoginTwoFactor = v.strictObject({ ticket: b64u(2000), code: v.pipe(v.string(), v.trim(), v.maxLength(32)) });
@@ -320,10 +326,29 @@ auth.post("/login/2fa", async (c) => {
   const body = await json(c.req.raw, LoginTwoFactor);
   const t = await openTicket<TwoFactorTicket>(c.env, "login-2fa", body.ticket);
   await enforce(c.env, "login:2fa", t.uid, LIMITS.secondFactor, { req: c.req.raw, userId: t.uid });
-  if (!(await verifySecondFactor(c.env, t.uid, body.code))) {
+  const kind = await verifySecondFactor(c.env, t.uid, body.code);
+  if (!kind) {
     await writeAudit(c.env, c.req.raw, { userId: t.uid, event: "login.2fa_failure" });
     throw new ApiError("unauthorized", "invalid code");
   }
+  if (kind === "recovery") await writeAudit(c.env, c.req.raw, { userId: t.uid, event: "twofa.recovery_code_used" });
+  return c.json(await finishSecondFactor(c, t));
+});
+
+const LoginWebauthn = v.strictObject({ ticket: b64u(2000), response: v.unknown() });
+
+auth.post("/login/webauthn", async (c) => {
+  const body = await json(c.req.raw, LoginWebauthn);
+  const t = await openTicket<TwoFactorTicket>(c.env, "login-2fa", body.ticket);
+  await enforce(c.env, "login:2fa", t.uid, LIMITS.secondFactor, { req: c.req.raw, userId: t.uid });
+  if (!t.ch || !(await verifyWebauthnLogin(c.env, t.uid, t.ch, body.response))) {
+    await writeAudit(c.env, c.req.raw, { userId: t.uid, event: "login.2fa_failure", detail: { method: "webauthn" } });
+    throw new ApiError("unauthorized", "security key not accepted");
+  }
+  return c.json(await finishSecondFactor(c, t));
+});
+
+async function finishSecondFactor(c: Context<HonoEnv>, t: TwoFactorTicket) {
   const user = await c.env.DB.prepare(
     "SELECT id, email, role, wrapped_ak, wrapped_private_keys, enc_pk, sign_pk, self_sig FROM users WHERE id = ? AND disabled_at IS NULL",
   )
@@ -335,8 +360,8 @@ auth.post("/login/2fa", async (c) => {
     .bind(user.id, jkt)
     .first<{ id: string; revoked_at: number | null }>();
   if (existing?.revoked_at) throw new ApiError("forbidden", "this device was revoked");
-  return c.json(await completeLogin(c, user, { name: t.name, jwk: t.jwk, jkt }, existing?.id));
-});
+  return completeLogin(c, user, { name: t.name, jwk: t.jwk, jkt }, existing?.id);
+}
 
 interface UserRow {
   id: string;
@@ -380,7 +405,7 @@ async function completeLogin(
     const where = [cf?.city, cf?.country].filter(Boolean).join(", ") || "unknown location";
     alertUser(c, { email: user.email }, "new_device", { Device: device.name, Where: where });
   }
-  const mustEnrol = requireTwoFactor(c.env) && !(await hasTwoFactor(c.env, user.id));
+  const mustEnrol = requireTwoFactor(c.env) && !(await hasSecondFactor(c.env, user.id));
   return {
     userId: user.id,
     email: user.email,

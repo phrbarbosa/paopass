@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import * as v from "valibot";
 import { base32Decode, hotp } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
+import { alertUser } from "../lib/alerts.ts";
 import { auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { LIMITS, enforce } from "../lib/ratelimit.ts";
@@ -27,8 +28,18 @@ function recoveryCode() {
   return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8, 12)}`;
 }
 
-export async function hasTwoFactor(env: AppEnv, userId: string): Promise<boolean> {
+export async function hasTotp(env: AppEnv, userId: string): Promise<boolean> {
   return !!(await env.DB.prepare("SELECT 1 AS x FROM twofa WHERE user_id = ?").bind(userId).first());
+}
+
+/** TOTP or at least one WebAuthn credential. */
+export async function hasSecondFactor(env: AppEnv, userId: string): Promise<boolean> {
+  const r = await env.DB.prepare(
+    "SELECT EXISTS (SELECT 1 FROM twofa WHERE user_id = ?1) OR EXISTS (SELECT 1 FROM webauthn_credentials WHERE user_id = ?1) AS x",
+  )
+    .bind(userId)
+    .first<number>("x");
+  return r === 1;
 }
 
 async function totpMatches(secretB32: string, code: string, notBeforeStep: number): Promise<number | null> {
@@ -84,7 +95,7 @@ twofa.get("/", async (c) => {
 twofa.post("/totp/start", async (c) => {
   const { userId } = c.get("auth");
   await requireFreshAuth(c);
-  if (await hasTwoFactor(c.env, userId)) throw new ApiError("conflict", "two-factor is already enabled");
+  if (await hasTotp(c.env, userId)) throw new ApiError("conflict", "two-factor is already enabled");
   const email = await c.env.DB.prepare("SELECT email FROM users WHERE id = ?").bind(userId).first<string>("email");
   const secret = randomBase32(32); // 160 bits
   const issuer = new URL(c.env.INSTANCE_ORIGIN).hostname;
@@ -134,5 +145,6 @@ twofa.post("/disable", async (c) => {
     c.env.DB.prepare("DELETE FROM twofa WHERE user_id = ?").bind(userId),
     await auditStmt(c.env, c.req.raw, { userId, event: "2fa.disabled", deviceId }),
   ]);
+  alertUser(c, { userId }, "twofa_disabled");
   return c.body(null, 204);
 });

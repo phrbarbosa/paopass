@@ -57,7 +57,7 @@ sync.post("/", async (c) => {
   const [acct, memberships] = await db.batch([
     db
       .prepare(
-        "SELECT account_rev, email, role, EXISTS (SELECT 1 FROM twofa t WHERE t.user_id = users.id) AS second_factor FROM users WHERE id = ?",
+        "SELECT account_rev, email, role, (EXISTS (SELECT 1 FROM twofa t WHERE t.user_id = users.id) OR EXISTS (SELECT 1 FROM webauthn_credentials w WHERE w.user_id = users.id)) AS second_factor FROM users WHERE id = ?",
       )
       .bind(userId),
     db
