@@ -14,7 +14,8 @@ export default defineConfig({
   use: { baseURL: `http://localhost:${PORT}`, trace: "retain-on-failure" },
   webServer: {
     command:
-      `pnpm build && pnpm --filter @paopass/extension exec wxt build && cd ../server && node scripts/vendor-opaque.mjs && ` +
+      // Test build of the extension: 3 s clipboard timer, output in .output/e2e (see wxt.config.ts).
+      `pnpm build && WXT_CLIP_CLEAR_MS=3000 pnpm --filter @paopass/extension exec wxt build && cd ../server && node scripts/vendor-opaque.mjs && ` +
       `npx wrangler d1 migrations apply paopass --local --persist-to ${persist} && ` +
       `npx wrangler dev --port ${PORT} --persist-to ${persist} --var BOOTSTRAP_TOKEN:e2e-bootstrap --var INSTANCE_ORIGIN:http://localhost:${PORT}`,
     url: `http://localhost:${PORT}/api/v1/health`,
