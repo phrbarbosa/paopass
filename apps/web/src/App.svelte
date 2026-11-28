@@ -1,30 +1,48 @@
 <script lang="ts">
+  import ConfirmHost from "@paopass/ui/components/ConfirmHost.svelte";
+  import Spinner from "@paopass/ui/components/Spinner.svelte";
+  import Toaster from "@paopass/ui/components/Toaster.svelte";
   import { app, boot } from "./lib/app.svelte.ts";
-  import { t } from "./lib/i18n.ts";
-  import Welcome from "./screens/Welcome.svelte";
-  import Unlock from "./screens/Unlock.svelte";
-  import EmergencyKit from "./screens/EmergencyKit.svelte";
-  import Vault from "./screens/Vault.svelte";
+  import { t } from "./lib/i18n.svelte.ts";
+  import { navigate, route } from "./lib/router.svelte.ts";
+  import Shell from "./layout/Shell.svelte";
+  import Welcome from "./screens/auth/Welcome.svelte";
+  import Unlock from "./screens/auth/Unlock.svelte";
+  import Kit from "./screens/auth/Kit.svelte";
   import SendView from "./screens/SendView.svelte";
+  import Routes from "./Routes.svelte";
 
-  const isSend = location.pathname === "/send";
-  if (!isSend) void boot();
+  const isPublicSend = route.path === "/send";
+  if (!isPublicSend) void boot();
+
+  // "/" is not a page of its own: send people to their items.
+  $effect(() => {
+    if (app.phase === "vault" && (route.path === "/" || route.path === "/index.html")) void navigate("/items", { replace: true });
+  });
 </script>
 
-{#if isSend}
+{#if isPublicSend}
   <SendView />
 {:else if app.phase === "loading"}
-  <div class="center-screen muted">{t("Working…")}</div>
+  <div class="center" role="status"><Spinner size={28} label={t("Loading…")} /></div>
 {:else if app.phase === "welcome"}
   <Welcome />
 {:else if app.phase === "locked"}
   <Unlock />
 {:else if app.phase === "kit"}
-  <EmergencyKit />
+  <Kit />
 {:else}
-  <Vault />
+  <Shell><Routes /></Shell>
 {/if}
 
-{#if app.toast}
-  <div class="toast" role="status">{app.toast}</div>
-{/if}
+<Toaster />
+<ConfirmHost />
+
+<style>
+  .center {
+    display: grid;
+    place-items: center;
+    min-height: 100dvh;
+    color: var(--muted);
+  }
+</style>

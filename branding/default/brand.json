@@ -1,0 +1,11 @@
+{
+  "$schema": "../brand.schema.json",
+  "name": "PaoPass",
+  "shortName": "PaoPass",
+  "tagline": { "en": "Your passwords, on your own server.", "pt": "Suas senhas, no seu próprio servidor." },
+  "defaultTheme": "amber",
+  "themes": "all",
+  "iconBackground": "#1f1a14",
+  "supportUrl": "",
+  "emailFromName": "PaoPass"
+}

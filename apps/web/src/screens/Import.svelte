@@ -1,11 +1,29 @@
 <script lang="ts">
-  import { ImportError, importFile, type ImportResult } from "@paopass/core";
-  import { app, toast } from "../lib/app.svelte.ts";
-  import { t } from "../lib/i18n.ts";
+  import { ImportError, importFile, type ImportResult, type ItemType } from "@paopass/core";
+  import { type IconName } from "@paopass/ui";
+  import Badge from "@paopass/ui/components/Badge.svelte";
+  import Button from "@paopass/ui/components/Button.svelte";
+  import Icon from "@paopass/ui/components/Icon.svelte";
+  import SecretField from "@paopass/ui/components/SecretField.svelte";
+  import Section from "@paopass/ui/components/Section.svelte";
+  import Segmented from "@paopass/ui/components/Segmented.svelte";
+  import Select from "@paopass/ui/components/Select.svelte";
+  import { app } from "../lib/app.svelte.ts";
+  import { friendlyError } from "../lib/errors.ts";
+  import { t, tn } from "../lib/i18n.svelte.ts";
+  import { typeLabel } from "../lib/items.ts";
   import { decryptPgp } from "../lib/platform.ts";
+  import { navigate, route } from "../lib/router.svelte.ts";
 
-  let { ondone }: { ondone: () => void } = $props();
-
+  type Source = "protonpass" | "bitwarden" | "browser" | "paopass";
+  const sources = $derived<{ id: Source; name: string; icon: IconName; steps: string }[]>([
+    { id: "protonpass", name: "Proton Pass", icon: "shield", steps: t("import.howProton") },
+    { id: "bitwarden", name: "Bitwarden / Vaultwarden", icon: "shield", steps: t("import.howBitwarden") },
+    { id: "browser", name: t("Chrome, Edge or Firefox"), icon: "globe", steps: t("import.howBrowser") },
+    { id: "paopass", name: t("Another PaoPass server"), icon: "vault", steps: t("import.howPaoPass") },
+  ]);
+  const welcome = route.query.get("welcome") === "1";
+  let source = $state<Source>("protonpass");
   let bytes = $state<Uint8Array | null>(null);
   let fileName = $state("");
   let passphrase = $state("");
@@ -16,22 +34,22 @@
   let mode = $state<"separate" | "merge">("separate");
   let target = $state(app.session?.personalVaultId ?? "");
   let progress = $state(0);
+  let done = $state<{ created: number; trashed: number } | null>(null);
+  let dragging = $state(false);
   const total = $derived(result?.report.items ?? 0);
   const vaults = $derived.by(() => {
     void app.rev;
     return app.session?.vaults().filter((v) => v.role !== "read") ?? [];
   });
+  const current = $derived(sources.find((s) => s.id === source)!);
 
-  async function pick(e: Event) {
-    const f = (e.currentTarget as HTMLInputElement).files?.[0];
-    if (!f) return;
+  async function load(f: File) {
     fileName = f.name;
     bytes = new Uint8Array(await f.arrayBuffer());
     passphrase = "";
     needsPass = false;
     await parse();
   }
-
   async function parse() {
     if (!bytes) return;
     error = "";
@@ -42,91 +60,225 @@
     } catch (e) {
       if (e instanceof ImportError && (e.code === "encrypted" || e.code === "bad_password")) {
         needsPass = true;
-        error = e.code === "bad_password" ? e.message : "";
-      } else error = String((e as Error).message ?? e);
+        error = e.code === "bad_password" ? t("That passphrase didn't open the file.") : "";
+      } else if (e instanceof ImportError)
+        error =
+          e.code === "unsupported"
+            ? t("This file format isn't supported. Check the export steps above.")
+            : t("The file looks damaged. Export it again.");
+      else error = friendlyError(e);
     } finally {
       busy = false;
     }
   }
-
-  async function run() {
+  async function runImport() {
     if (!result || !app.session) return;
     busy = true;
+    error = "";
     try {
-      const r = await app.session.importResult(result, { mode, targetVaultId: target, onProgress: (d) => (progress = d) });
-      toast(t("Imported {n} items", { n: r.created }));
+      done = await app.session.importResult(result, { mode, targetVaultId: target, onProgress: (d) => (progress = d) });
       bytes = null;
       result = null;
-      ondone();
     } catch (e) {
-      error = String((e as Error).message ?? e);
+      error = friendlyError(e);
     } finally {
       busy = false;
     }
+  }
+  function drop(e: DragEvent) {
+    e.preventDefault();
+    dragging = false;
+    const f = e.dataTransfer?.files[0];
+    if (f) void load(f);
   }
 </script>
 
-<h1>{t("import.title")}</h1>
-<p class="muted">{t("import.explain")}</p>
+<div class="page">
+  <div class="page-head">
+    <h1 tabindex="-1">{welcome ? t("Welcome! Bring your passwords") : t("import.title")}</h1>
+    <p>{t("import.explain")}</p>
+  </div>
 
-<div class="card stack">
-  <label class="field">
-    <span>{t("Choose file")}</span>
-    <input type="file" accept=".zip,.json,.csv,.pgp,application/zip,application/json,text/csv" onchange={pick} />
-  </label>
-
-  {#if needsPass}
-    <form
-      class="stack"
-      onsubmit={(e) => {
-        e.preventDefault();
-        void parse();
-      }}
-    >
-      <p class="small">{t("This export is encrypted. Enter the passphrase you chose when exporting.")}</p>
-      <label class="field"><span>{t("Export passphrase")}</span><input type="password" autocomplete="off" bind:value={passphrase} /></label>
-      <button class="primary" disabled={busy || !passphrase}>{busy ? t("Working…") : t("Continue")}</button>
-    </form>
-  {/if}
-
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
-
-  {#if result}
-    <div class="stack">
-      <h2>{fileName}</h2>
+  {#if done}
+    <Section title={t("Import finished")} icon="check-circle">
       <p>
-        <b>{result.report.items}</b>
-        {t("items")} · <b>{result.report.vaults}</b>
-        {t("vaults")}
-        {#if result.report.trashed}
-          · {result.report.trashed} {t("in trash")}{/if}
+        {tn(done.created, "{n} item imported.", "{n} items imported.")}{#if done.trashed}
+          {tn(done.trashed, "{n} went to Trash, as in the original.", "{n} went to Trash, as in the original.")}{/if}
       </p>
-      <div class="row wrap">
-        {#each Object.entries(result.report.byType) as [ty, n] (ty)}<span class="badge">{ty}: {n}</span>{/each}
+      <p class="tip"><Icon name="warning" size={16} />{t("import.deleteFile")}</p>
+      <div class="row">
+        <Button variant="primary" onclick={() => navigate("/items")}>{t("See my items")}</Button><Button
+          variant="ghost"
+          onclick={() => (done = null)}
+        >
+          {t("Import another file")}
+        </Button>
       </div>
-      {#if result.report.warnings.length}
-        <div>
-          <h3>{t("Warnings")}</h3>
-          <ul class="small">
-            {#each result.report.warnings as w (w)}<li>{w}</li>{/each}
-          </ul>
-        </div>
+    </Section>
+  {:else}
+    <Section title={t("1. Where are your passwords now?")}>
+      <div class="sources" role="radiogroup" aria-label={t("Source")}>
+        {#each sources as s (s.id)}
+          <button type="button" role="radio" aria-checked={source === s.id} class="src" onclick={() => (source = s.id)}>
+            <Icon name={s.icon} /><span>{s.name}</span>
+          </button>
+        {/each}
+      </div>
+      <div class="how">
+        <h3>{t("How to export from {app}", { app: current.name })}</h3>
+        <p class="small">{current.steps}</p>
+      </div>
+    </Section>
+
+    <Section title={t("2. Choose the exported file")}>
+      <label
+        class="drop"
+        class:dragging
+        ondragover={(e) => (e.preventDefault(), (dragging = true))}
+        ondragleave={() => (dragging = false)}
+        ondrop={drop}
+      >
+        <Icon name="upload" size={28} />
+        <span><strong>{fileName || t("Choose a file")}</strong> {t("or drop it here")}</span>
+        <span class="muted xsmall">ZIP, JSON, CSV, PGP, PPX</span>
+        <input
+          type="file"
+          class="sr-only"
+          accept=".zip,.json,.csv,.pgp,.ppx,application/zip,application/json,text/csv"
+          onchange={(e) => e.currentTarget.files?.[0] && load(e.currentTarget.files[0])}
+        />
+      </label>
+      {#if needsPass}
+        <form class="stack" onsubmit={(e) => (e.preventDefault(), void parse())}>
+          <SecretField
+            label={t("Export passphrase")}
+            bind:value={passphrase}
+            autocomplete="off"
+            required
+            hint={t("This export is encrypted. Enter the passphrase you chose when exporting.")}
+          />
+          <div><Button variant="primary" type="submit" loading={busy} disabled={!passphrase}>{t("Open file")}</Button></div>
+        </form>
       {/if}
-      <label class="check">
-        <input type="radio" bind:group={mode} value="separate" />
-        {t("Keep the original vaults")} ({result.vaults.map((v) => v.name).join(", ")})
-      </label>
-      <label class="check">
-        <input type="radio" bind:group={mode} value="merge" />
-        {t("Put everything in")}
-        <select bind:value={target} style="width:auto" disabled={mode !== "merge"}>
-          {#each vaults as v (v.id)}<option value={v.id}>{v.name}</option>{/each}
-        </select>
-      </label>
-      {#if busy && total}<progress max={total} value={progress} style="width:100%"></progress>{/if}
-      <button class="primary" disabled={busy} onclick={run}>
-        {busy ? t("Working…") : t("Import {n} items", { n: result.report.items })}
-      </button>
-    </div>
+      {#if error}<p class="error-text" role="alert">{error}</p>{/if}
+    </Section>
+
+    {#if result}
+      <Section title={t("3. Check and import")} icon="check-circle">
+        <p>
+          <strong>{tn(result.report.items, "{n} item", "{n} items")}</strong>
+          {t("in")} <strong>{tn(result.report.vaults, "{n} vault", "{n} vaults")}</strong>
+          {#if result.report.trashed}· {tn(result.report.trashed, "{n} in trash", "{n} in trash")}{/if}
+        </p>
+        <div class="row">
+          {#each Object.entries(result.report.byType) as [ty, n] (ty)}<Badge>{typeLabel(ty as ItemType)}: {n}</Badge>{/each}
+        </div>
+        {#if result.report.warnings.length}
+          <details class="warns">
+            <summary>{tn(result.report.warnings.length, "{n} note about this import", "{n} notes about this import")}</summary>
+            <ul class="small">
+              {#each result.report.warnings as w (w)}<li>{w}</li>{/each}
+            </ul>
+          </details>
+        {/if}
+        <Segmented
+          label={t("Where to put them")}
+          bind:value={mode}
+          options={[
+            { value: "separate", label: t("Keep the original vaults") },
+            { value: "merge", label: t("Everything in one vault") },
+          ]}
+        />
+        {#if mode === "separate"}
+          <p class="muted small">{result.vaults.map((v) => v.name).join(", ")}</p>
+        {:else}
+          <Select label={t("Vault")} bind:value={target} options={vaults.map((v) => ({ value: v.id, label: v.name }))} />
+        {/if}
+        {#if busy && total}
+          <div class="stack-sm" role="status">
+            <progress max={total} value={progress}></progress>
+            <span class="muted small">{t("Encrypting and saving {n} of {total}…", { n: progress, total })}</span>
+          </div>
+        {/if}
+        <div>
+          <Button variant="primary" size="lg" icon="upload" loading={busy} onclick={runImport}>
+            {tn(result.report.items, "Import {n} item", "Import {n} items")}
+          </Button>
+        </div>
+      </Section>
+    {/if}
   {/if}
 </div>
+
+<style>
+  .sources {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: var(--sp-2);
+  }
+  .src {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-3);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    cursor: pointer;
+    text-align: left;
+    font-weight: 560;
+    min-height: 3rem;
+  }
+  .src[aria-checked="true"] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .how {
+    padding: var(--sp-3) var(--sp-4);
+    background: var(--surface-2);
+    border-radius: var(--radius);
+    white-space: pre-line;
+  }
+  .how h3 {
+    font-size: var(--fs-sm);
+    margin-bottom: var(--sp-1);
+  }
+  .drop {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-6) var(--sp-4);
+    border: 2px dashed var(--border-strong);
+    border-radius: var(--radius-lg);
+    cursor: pointer;
+    text-align: center;
+    color: var(--muted);
+  }
+  .drop strong {
+    color: var(--accent-text);
+  }
+  .drop.dragging,
+  .drop:focus-within {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .warns summary {
+    cursor: pointer;
+    font-size: var(--fs-sm);
+    font-weight: 560;
+  }
+  progress {
+    width: 100%;
+    accent-color: var(--accent);
+  }
+  .tip {
+    display: flex;
+    gap: var(--sp-2);
+    padding: var(--sp-3);
+    background: var(--warn-soft);
+    border-radius: var(--radius);
+    font-size: var(--fs-sm);
+  }
+</style>

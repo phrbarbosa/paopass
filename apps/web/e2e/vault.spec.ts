@@ -1,47 +1,93 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
+import { readFile } from "node:fs/promises";
 import { protonExport } from "../../../packages/core/test/fixtures/protonpass-export.ts";
 import { parseTotp, totp } from "../../../packages/core/src/items/totp.ts";
-import { audit } from "./axe.ts";
+import { audit, watchCsp, watchErrors } from "./axe.ts";
 
 const EMAIL = "e2e-owner@example.com";
-// Throwaway account on a fresh local instance created by the test run.
+// Throwaway accounts on a fresh local instance created by the test run.
 // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_password
 const PASSWORD = "e2e master password 123";
+// nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_password
+const KID_PASSWORD = "kid master password 456";
 
-async function waitVault(page: Page) {
-  await expect(page.getByRole("navigation", { name: "PaoPass" })).toBeVisible({ timeout: 60_000 });
+/** Answer HIBP range queries locally (no external network in tests; nothing "breached"). */
+async function prepare(ctx: BrowserContext) {
+  await ctx.route("https://api.pwnedpasswords.com/**", (r) => r.fulfill({ status: 200, contentType: "text/plain", body: "" }));
+  await ctx.addInitScript(() => {
+    if (!localStorage.getItem("paopass:lang")) localStorage.setItem("paopass:lang", "en");
+  });
 }
 
-test("create account, import Proton Pass, use items, lock/unlock, second device sync", async ({ page, browser }) => {
-  await page.addInitScript(() => localStorage.setItem("paopass:lang", "en"));
+async function newPage(ctx: BrowserContext): Promise<Page> {
+  await prepare(ctx);
+  return ctx.newPage();
+}
+
+const sidebar = (p: Page) => p.getByRole("navigation", { name: "Main" });
+async function waitVault(p: Page) {
+  await expect(sidebar(p)).toBeVisible({ timeout: 60_000 });
+}
+const section = (p: Page, title: string) => p.locator("section", { has: p.getByRole("heading", { name: title, exact: true }) });
+
+async function signup(p: Page, o: { email?: string; password: string; bootstrap?: string }) {
+  if (o.email) await p.getByLabel("E-mail", { exact: true }).fill(o.email);
+  if (o.bootstrap) {
+    await p.getByText("This is the first account on this server").click();
+    await p.getByLabel("Setup token", { exact: true }).fill(o.bootstrap);
+  }
+  await p.getByRole("button", { name: "Continue" }).click();
+  await p.getByLabel("Master password", { exact: true }).fill(o.password);
+  await p.getByLabel("Confirm master password", { exact: true }).fill(o.password);
+  await p.getByRole("button", { name: "Continue" }).click();
+  await expect(p.getByRole("heading", { name: "One more key, made for you" })).toBeVisible();
+  await p.getByRole("button", { name: "Create account" }).click();
+  await expect(p.getByRole("heading", { name: "Save your Emergency Kit" })).toBeVisible({ timeout: 60_000 });
+}
+
+async function signIn(p: Page, secretKey: string) {
+  await p.goto("/");
+  await p.getByLabel("E-mail", { exact: true }).fill(EMAIL);
+  await p.getByLabel("Master password", { exact: true }).fill(PASSWORD);
+  await p.getByLabel("Secret Key", { exact: true }).fill(secretKey);
+  await p.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+async function openItem(p: Page, query: string, name: RegExp) {
+  await p.getByLabel("Search", { exact: true }).fill(query);
+  await p.getByRole("link", { name }).first().click();
+  await expect(p.getByRole("heading", { level: 2, name })).toBeVisible();
+}
+
+test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, recovery, appearance", async ({ page, browser, context }) => {
+  await prepare(context);
+  const csp = watchCsp(page);
+  const errors = watchErrors(page);
   await page.goto("/");
-  await audit(page, "welcome-login");
+  await audit(page, "welcome-sign-in");
 
-  // ---- create the owner account with the bootstrap token
+  // ---- create the owner account (3-step sign-up) with the setup token
   await page.getByRole("tab", { name: "Create account" }).click();
-  await page.getByLabel("E-mail").fill(EMAIL);
-  await page.getByText("First account on this server?").click();
-  await page.getByRole("textbox", { name: "Bootstrap token" }).fill("e2e-bootstrap");
-  await audit(page, "welcome-create-account");
-  await page.getByLabel("Master password", { exact: true }).fill(PASSWORD);
-  await page.getByLabel("Confirm master password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Create account" }).click();
+  await audit(page, "sign-up-account");
+  await signup(page, { email: EMAIL, password: PASSWORD, bootstrap: "e2e-bootstrap" });
 
-  // ---- Emergency Kit
-  await expect(page.getByRole("heading", { name: "Your Emergency Kit" })).toBeVisible({ timeout: 60_000 });
-  const secretKey = (await page.locator(".secret-key").innerText()).trim();
+  // ---- Emergency Kit with Secret Key and Recovery Key (created at sign-up)
+  const secretKey = (await page.getByTestId("secret-key").innerText()).trim();
   expect(secretKey).toMatch(/^PP1-[0-9A-Z]{5}(-[0-9A-Z]{4,5}){5}$/);
+  const recoveryKey = (await page.getByTestId("recovery-key").innerText()).trim();
+  expect(recoveryKey).toMatch(/^PPR1(-[0-9A-Z]{5}){11}$/);
   await audit(page, "emergency-kit");
-  const download = page.waitForEvent("download");
+  const kit = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download Emergency Kit" }).click();
-  expect((await download).suggestedFilename()).toBe("PaoPass-Emergency-Kit.html");
+  expect((await kit).suggestedFilename()).toBe("PaoPass-Emergency-Kit.html");
   await page.getByLabel("I saved my Secret Key somewhere safe").check();
   await page.getByRole("button", { name: "Continue" }).click();
-  await waitVault(page);
 
-  // ---- import a (synthetic) Proton Pass ZIP
-  await page.getByRole("button", { name: "Import" }).click();
+  // ---- empty vault → guided import of a (synthetic) Proton Pass ZIP
+  await expect(page.getByRole("heading", { name: "Welcome! Bring your passwords" })).toBeVisible({ timeout: 60_000 });
+  await waitVault(page);
+  await audit(page, "import");
   const zip = zipSync({ "Proton Pass/data.json": strToU8(JSON.stringify(protonExport)) });
   await page
     .locator('input[type="file"]')
@@ -49,260 +95,262 @@ test("create account, import Proton Pass, use items, lock/unlock, second device 
   await expect(page.getByText("2 vaults")).toBeVisible();
   await audit(page, "import-preview");
   await page.getByRole("button", { name: "Import 8 items" }).click();
-  await expect(page.getByRole("button", { name: /^Família/ })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("heading", { name: "Import finished" })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "See my items" }).click();
+  await expect(sidebar(page).getByRole("link", { name: /^Família/ })).toBeVisible();
+  await audit(page, "items-list");
 
-  // ---- search and open an item; reveal password; TOTP
-  await page.getByPlaceholder(/Search/).fill("forum");
-  await page.getByRole("button", { name: /Example Forum/ }).click();
-  await expect(page.getByRole("heading", { name: /Example Forum/ })).toBeVisible();
-  await page.getByRole("button", { name: "Show" }).first().click();
+  // ---- search, open, reveal, TOTP, copy
+  await openItem(page, "forum", /Example Forum/);
+  await page.getByRole("button", { name: "Show Password" }).click();
   await expect(page.getByText("correct-horse-battery-staple")).toBeVisible();
-  await audit(page, "item-view");
   await expect(
     page
-      .locator(".kv")
-      .getByText(/^\d{3} \d{3}$/)
+      .locator(".code")
+      .filter({ hasText: /^\d{3} \d{3}$/ })
       .first(),
   ).toBeVisible();
-  if (process.env.SHOTS) {
-    await page.getByPlaceholder(/Search/).fill("");
-    await page.getByRole("button", { name: /Example Forum/ }).click();
-    await page.screenshot({ path: `${process.env.SHOTS}/desktop-item.png` });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.waitForTimeout(400);
-    await page.screenshot({ path: `${process.env.SHOTS}/mobile-item.png` });
-    await page.getByRole("button", { name: /Back/ }).first().click();
-    await page.waitForTimeout(400);
-    await page.screenshot({ path: `${process.env.SHOTS}/mobile-list.png` });
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await page.getByPlaceholder(/Search/).fill("forum");
-    await page.getByRole("button", { name: /Example Forum/ }).click();
-  }
-  await page.getByRole("button", { name: "Copy" }).first().click();
-  await expect(page.getByRole("status")).toContainText("Copied");
+  await audit(page, "item-detail");
+  await page.getByRole("button", { name: "Copy Password" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Password copied. The clipboard clears in 30 s." })).toBeVisible();
 
-  // ---- attach a file to the item and download it back
+  // ---- attach a file and download it back
   await page
     .locator('input[type="file"]')
     .setInputFiles({ name: "recovery-codes.txt", mimeType: "text/plain", buffer: Buffer.from("code-1\ncode-2\n") });
-  await expect(page.getByText("recovery-codes.txt")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("recovery-codes.txt", { exact: true })).toBeVisible({ timeout: 15_000 });
   const att = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download", exact: true }).click();
   const attFile = await att;
   expect(attFile.suggestedFilename()).toBe("recovery-codes.txt");
-  expect((await (await import("node:fs/promises")).readFile(await attFile.path())).toString()).toBe("code-1\ncode-2\n");
+  expect((await readFile(await attFile.path())).toString()).toBe("code-1\ncode-2\n");
 
-  // ---- create a new login with a generated password
-  await page.getByRole("button", { name: "+ New item" }).click();
-  await page.getByLabel("Title").fill("My Bank");
-  await page.getByLabel("Username").fill("pedro");
-  await page.getByRole("button", { name: "Generate" }).click();
-  await audit(page, "item-edit-generator");
+  // ---- create a login with a generated password
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await audit(page, "item-new");
+  await page.getByLabel("Title", { exact: true }).fill("My Bank");
+  await page.getByLabel("Username", { exact: true }).fill("pedro");
+  await page.getByRole("button", { name: "Generate Password" }).click();
+  await expect(page.getByRole("dialog", { name: "Password generator" })).toBeVisible();
+  await audit(page, "generator-dialog");
   await page.getByRole("button", { name: "Use this password" }).click();
-  await page.getByPlaceholder("https://").first().fill("https://bank.example");
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("heading", { name: "My Bank" })).toBeVisible();
+  await page.getByLabel("Website 1", { exact: true }).fill("https://bank.example");
+  await page.getByRole("button", { name: "Save" }).first().click();
+  await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "My Bank" })).toBeVisible();
 
-  // ---- lock and unlock (offline-capable local unlock)
-  await page.getByRole("button", { name: "🔒 Lock" }).click();
-  await expect(page.getByRole("heading", { name: "Locked" })).toBeVisible();
+  // ---- Trash with Undo
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Move to Trash" }).click();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await openItem(page, "bank", /My Bank/);
+
+  // ---- deep link survives a reload (and the lock that comes with it)
+  const itemUrl = page.url();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Unlock" })).toBeVisible();
   await audit(page, "unlock");
-  await page.getByLabel("Master password").fill("wrong password!!");
+  await page.getByLabel("Master password", { exact: true }).fill("wrong password!!");
   await page.getByRole("button", { name: "Unlock" }).click();
-  await expect(page.getByText("Wrong master password")).toBeVisible();
-  await page.getByLabel("Master password").fill(PASSWORD);
+  await expect(page.getByText("Wrong master password.")).toBeVisible();
+  await page.getByLabel("Master password", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "My Bank" })).toBeVisible({ timeout: 60_000 });
+  expect(page.url()).toBe(itemUrl);
+
+  // ---- lock button
+  await sidebar(page).getByRole("button", { name: "Lock" }).click();
+  await expect(page.getByText("Your vault is locked.")).toBeVisible();
+  await page.getByLabel("Master password", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Unlock" }).click();
   await waitVault(page);
-  await page.getByPlaceholder(/Search/).fill("bank");
-  await expect(page.getByRole("button", { name: /My Bank/ })).toBeVisible();
 
-  // ---- second device: log in with password + Secret Key and edit
+  // ---- second device: sign in with password + Secret Key, edit; device 1 gets it in real time
   const ctx2 = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] });
-  const p2 = await ctx2.newPage();
-  await p2.addInitScript(() => localStorage.setItem("paopass:lang", "en"));
-  await p2.goto("/");
-  await p2.getByLabel("E-mail").fill(EMAIL);
-  await p2.getByLabel("Master password").fill(PASSWORD);
-  await p2.getByLabel("Secret Key").fill(secretKey.toLowerCase());
-  await p2.getByRole("button", { name: "Log in" }).last().click();
+  const p2 = await newPage(ctx2);
+  await signIn(p2, secretKey.toLowerCase());
   await waitVault(p2);
-  await p2.getByPlaceholder(/Search/).fill("bank");
-  await p2.getByRole("button", { name: /My Bank/ }).click();
-  await p2.getByRole("button", { name: "Edit" }).click();
-  await p2.getByLabel("Title").fill("My Bank (edited on phone)");
-  await p2.getByRole("button", { name: "Save" }).click();
-  await expect(p2.getByRole("heading", { name: "My Bank (edited on phone)" })).toBeVisible();
-
-  // device 1 receives the change by realtime push (no reload, no focus event)
-  await expect(page.getByRole("button", { name: /My Bank \(edited on phone\)/ })).toBeVisible({ timeout: 10_000 });
+  await openItem(p2, "bank", /My Bank/);
+  await p2.getByRole("button", { name: "Edit", exact: true }).click();
+  await p2.getByLabel("Title", { exact: true }).fill("My Bank (edited on phone)");
+  await p2.getByRole("button", { name: "Save" }).first().click();
+  await expect(p2.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+  await expect(p2.getByRole("heading", { level: 2, name: "My Bank (edited on phone)" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /My Bank \(edited on phone\)/ })).toBeVisible({ timeout: 10_000 });
 
   // ---- e-mail aliases
-  await page.getByRole("button", { name: "E-mail aliases" }).click();
-  await page.getByPlaceholder("prefix, e.g. netflix").fill("shop");
-  await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(page.locator("table").getByText(/^shop\.[a-z2-9]{5}@alias\.localhost$/)).toBeVisible();
-  await page.getByRole("button", { name: "Disable" }).click();
-  await expect(page.getByRole("button", { name: "Enable" })).toBeVisible();
+  await sidebar(page).getByRole("link", { name: "E-mail aliases" }).click();
+  await page.getByLabel("Prefix (optional)", { exact: true }).fill("shop");
+  await page.getByRole("button", { name: "Create and copy" }).click();
+  await expect(page.getByText(/^shop\.[a-z2-9]{5}@alias\.localhost$/)).toBeVisible();
+  await page.getByRole("switch", { name: "Active" }).click();
+  await expect(page.getByText("Paused", { exact: true })).toBeVisible();
   await audit(page, "aliases");
 
-  // ---- settings lists both devices; revoke the phone
-  await page.getByRole("button", { name: "Settings" }).click();
-  await expect(page.getByText("This device", { exact: true })).toBeVisible();
+  // ---- Settings → Security: devices, sign out the phone
+  await sidebar(page).getByRole("link", { name: "Settings" }).click();
   await audit(page, "settings");
-  page.once("dialog", (d) => d.accept());
-  await page.getByRole("button", { name: "Revoke" }).click();
-  await expect(page.getByRole("button", { name: "Revoke" })).toHaveCount(0);
+  await page.getByRole("link", { name: /^Security/ }).click();
+  await expect(page.getByText("This device", { exact: true })).toBeVisible();
+  await audit(page, "settings-security");
+  await section(page, "Signed-in devices").getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.getByRole("button", { name: "Sign out device" }).click();
+  await expect(section(page, "Signed-in devices").getByRole("button", { name: "Sign out", exact: true })).toHaveCount(0);
 
-  // ---- encrypted export downloads a PPX1 file
-  await page.getByPlaceholder("Export password (min. 8)").fill("export-password-1");
+  // ---- encrypted export
+  await page.getByRole("link", { name: /^Import & export/ }).click();
+  await page.getByLabel("Password for the export file", { exact: true }).fill("export-password-1");
   const dl = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download encrypted export" }).click();
   const file = await dl;
   expect(file.suggestedFilename()).toMatch(/^paopass-export-\d{4}-\d{2}-\d{2}\.ppx$/);
-  const fs = await import("node:fs/promises");
-  const head = (await fs.readFile(await file.path())).subarray(0, 4).toString();
-  expect(head).toBe("PPX1");
+  expect((await readFile(await file.path())).subarray(0, 4).toString()).toBe("PPX1");
 
-  // ---- invite flow produces a link
-  await page.getByPlaceholder("E-mail").fill("kid@example.com");
+  // ---- invite flow
+  await page.getByRole("link", { name: /^Family & invites/ }).click();
+  await page.getByLabel("Their e-mail", { exact: true }).fill("kid@example.com");
   await page.getByRole("button", { name: "Create invite" }).click();
-  const inviteLink = await page.getByText(/#invite=/).innerText();
+  const inviteLink = (await page.getByTestId("invite-link").innerText()).trim();
   expect(inviteLink).toContain("#invite=");
+  await audit(page, "settings-family");
 
-  // ---- the invited kid creates an account from the link
+  // ---- the invited kid signs up from the link
   const kidCtx = await browser.newContext();
-  const kid = await kidCtx.newPage();
-  await kid.addInitScript(() => localStorage.setItem("paopass:lang", "en"));
+  const kid = await newPage(kidCtx);
   await kid.goto(inviteLink.replace(/^https?:\/\/[^/]+/, ""));
-  await expect(kid.getByLabel("Invite code")).not.toHaveValue("");
-  await kid.getByLabel("Master password", { exact: true }).fill("kid master password");
-  await kid.getByLabel("Confirm master password").fill("kid master password");
-  await kid.getByRole("button", { name: "Create account" }).click();
-  await kid.getByLabel("I saved my Secret Key somewhere safe").check({ timeout: 60_000 });
+  await expect(kid.getByLabel("Invite code", { exact: true })).not.toHaveValue("");
+  await signup(kid, { password: KID_PASSWORD });
+  await kid.getByLabel("I saved my Secret Key somewhere safe").check();
   await kid.getByRole("button", { name: "Continue" }).click();
   await waitVault(kid);
-  await kid.getByRole("button", { name: "Settings" }).click();
-  const kidSafety = (
-    await kid
-      .locator("dd")
-      .filter({ hasText: /^\d{5}( \d{5}){7}$/ })
-      .first()
-      .innerText()
-  ).trim();
+  await sidebar(kid).getByRole("link", { name: "Settings" }).click();
+  await kid.getByRole("link", { name: /^Account/ }).click();
+  const kidSafety = (await kid.getByTestId("my-safety-number").innerText()).trim();
+  expect(kidSafety).toMatch(/^\d{5}( \d{5}){7}$/);
 
-  // ---- owner moves an item into "Família" and shares it, checking the safety number
-  await page.getByRole("button", { name: "All items" }).click();
-  await page.getByPlaceholder(/Search/).fill("bank");
-  await page.getByRole("button", { name: /My Bank/ }).click();
+  // ---- owner moves the item into "Família" and shares the vault, checking the safety number
+  await sidebar(page).getByRole("link", { name: "All items" }).click();
+  await openItem(page, "bank", /My Bank/);
   await page.getByRole("button", { name: "Edit", exact: true }).click();
-  await page.getByLabel("Vaults").selectOption({ label: "Família" });
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("heading", { name: /My Bank/ })).toBeVisible();
-  await page.getByRole("button", { name: "Share Família" }).click();
-  await expect(page.locator(".secret-key")).toHaveText(kidSafety);
+  await page.getByLabel("Vault", { exact: true }).selectOption({ label: "Família" });
+  await page.getByRole("button", { name: "Save" }).first().click();
+  await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+  await expect(page.getByText("Família", { exact: true }).first()).toBeVisible();
+  await sidebar(page).getByRole("link", { name: "Share Família" }).click();
+  await expect(page.getByTestId("safety-number")).toHaveText(kidSafety);
   await audit(page, "share-vault");
   await page.getByLabel("The numbers match").check();
   await page.getByRole("button", { name: "Share", exact: true }).click();
-  await expect(page.locator("td", { hasText: "kid@example.com" })).toBeVisible();
+  await expect(section(page, "People with access").getByText("kid@example.com", { exact: true })).toBeVisible({ timeout: 15_000 });
 
-  // ---- the kid sees the shared vault and the moved item (via realtime push)
-  await kid.getByRole("button", { name: "All items" }).click();
-  await expect(kid.getByRole("button", { name: /^Família/ })).toBeVisible({ timeout: 15_000 });
-  await kid.getByPlaceholder(/Search/).fill("bank");
-  await expect(kid.getByRole("button", { name: /My Bank/ })).toBeVisible();
+  // ---- the kid sees the shared vault and the item (real-time push)
+  await expect(sidebar(kid).getByRole("link", { name: /^Família/ })).toBeVisible({ timeout: 15_000 });
+  await sidebar(kid).getByRole("link", { name: "All items" }).click();
+  await kid.getByLabel("Search", { exact: true }).fill("bank");
+  await expect(kid.getByRole("link", { name: /My Bank/ })).toBeVisible();
   await kidCtx.close();
   await ctx2.close();
 
-  // ---- enable two-factor in Settings, then a new device must provide a code
-  await page.getByRole("button", { name: "Settings" }).click();
-  const tfaSection = page.locator("section.card", { has: page.getByRole("heading", { name: /Two-factor/ }) });
-  await tfaSection.getByPlaceholder("Master password").fill(PASSWORD);
-  await tfaSection.getByRole("button", { name: "Enable", exact: true }).click();
-  const secret = (
-    await page
-      .locator(".kv, section")
-      .getByText(/^[A-Z2-7]{32}$/)
-      .first()
-      .innerText()
-  ).trim();
-  const { code } = await totp(parseTotp(secret));
-  await page.getByPlaceholder("123456").fill(code);
-  await page.getByRole("button", { name: "Confirm" }).click();
-  await expect(page.getByRole("button", { name: "Download codes" })).toBeVisible();
-  const recoveryCode = (await page.locator("pre.secret-key").innerText()).split("\n")[0].trim();
-  await page.getByRole("button", { name: "Done" }).click();
+  // ---- two-factor: enable, then a new device must provide a code
+  await sidebar(page).getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("link", { name: /^Security/ }).click();
+  const tfa = section(page, "Two-factor sign-in");
+  await tfa.getByLabel("Confirm with your master password", { exact: true }).fill(PASSWORD);
+  await tfa.getByRole("button", { name: "Turn on" }).click();
+  const secret = (await page.getByTestId("totp-secret").innerText()).trim();
+  await audit(page, "two-factor-enrol");
+  await page.getByLabel("6-digit code from the app", { exact: true }).fill((await totp(parseTotp(secret))).code);
+  await page.getByRole("button", { name: "Confirm", exact: true }).click();
+  const recoveryCode = (await page.getByTestId("recovery-codes").innerText()).split("\n")[0]!.trim();
+  await page.getByRole("button", { name: "I saved them" }).click();
   await expect(page.getByText("10 recovery codes left")).toBeVisible();
 
   const ctx3 = await browser.newContext();
-  const p3 = await ctx3.newPage();
-  await p3.addInitScript(() => localStorage.setItem("paopass:lang", "en"));
-  await p3.goto("/");
-  await p3.getByLabel("E-mail").fill(EMAIL);
-  await p3.getByLabel("Master password").fill(PASSWORD);
-  await p3.getByLabel("Secret Key").fill(secretKey);
-  await p3.getByRole("button", { name: "Log in" }).last().click();
+  const p3 = await newPage(ctx3);
+  await signIn(p3, secretKey);
   await expect(p3.getByRole("heading", { name: "Two-factor code" })).toBeVisible({ timeout: 60_000 });
-  await audit(p3, "login-two-factor");
-  await p3.getByLabel("Two-factor code").fill("000000");
+  await audit(p3, "sign-in-two-factor");
+  await p3.getByLabel("Two-factor code", { exact: true }).fill("000000");
   await p3.getByRole("button", { name: "Continue" }).click();
-  await expect(p3.getByText("Invalid code")).toBeVisible();
-  await p3.getByLabel("Two-factor code").fill(recoveryCode);
+  await expect(p3.getByText("That code didn't work. Try the newest code from your app.")).toBeVisible();
+  await p3.getByLabel("Two-factor code", { exact: true }).fill(recoveryCode);
   await p3.getByRole("button", { name: "Continue" }).click();
   await waitVault(p3);
   await ctx3.close();
 
-  // ---- Send: one-view link opened by someone without an account
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await page.getByLabel("Text", { exact: true }).fill("guest wifi: pao-de-queijo");
+  // ---- Send: a one-view link opened by someone without an account
+  await sidebar(page).getByRole("link", { name: "Secure send" }).click();
+  await page.getByLabel("What do you want to share?", { exact: true }).fill("guest wifi: pao-de-queijo");
   await audit(page, "send-create");
   await page.getByRole("button", { name: "Create link" }).click();
-  const sendLink = (await page.locator(".val.mono").filter({ hasText: "/send#" }).innerText()).trim();
+  const sendLink = (await page.getByTestId("send-link").innerText()).trim();
   const guestCtx = await browser.newContext();
-  const guest = await guestCtx.newPage();
-  await guest.addInitScript(() => localStorage.setItem("paopass:lang", "en"));
+  const guest = await newPage(guestCtx);
+  const guestCsp = watchCsp(guest);
   await guest.goto(sendLink.replace(/^https?:\/\/[^/]+/, ""));
-  await audit(guest, "send-public-view");
+  await audit(guest, "send-public");
   await guest.getByRole("button", { name: "Reveal" }).click();
   await expect(guest.getByText("guest wifi: pao-de-queijo").first()).toBeVisible();
   await expect(guest.getByText("This was the last view.")).toBeVisible();
   const again = await guestCtx.newPage();
   await again.goto(sendLink.replace(/^https?:\/\/[^/]+/, ""));
-  await expect(again.getByText(/expired or was already used/)).toBeVisible();
+  await expect(again.getByText("This link expired or was already used")).toBeVisible();
   await guestCtx.close();
-  await page.getByRole("button", { name: "Settings" }).click();
+  expect(guestCsp, "CSP violations on the public Send page").toEqual([]);
 
-  // ---- Recovery Kit: create it, then reset a "forgotten" master password from a new browser
-  await page
-    .locator("section.card", { has: page.getByRole("heading", { name: /Recovery Kit/ }) })
-    .getByPlaceholder("Master password")
-    .fill(PASSWORD);
-  await page.getByRole("button", { name: "Create recovery key" }).click();
-  const rk = (
-    await page
-      .locator(".secret-key")
-      .filter({ hasText: /^PPR1-/ })
-      .innerText()
-  ).trim();
-  expect(rk).toMatch(/^PPR1(-[0-9A-Z]{5}){11}$/);
-  await page.getByRole("button", { name: "Done" }).click();
+  // ---- health page
+  await sidebar(page).getByRole("link", { name: "Password health" }).click();
+  await page.getByRole("button", { name: "Check now" }).click();
+  await expect(page.getByText("None of your passwords appear in known breaches.")).toBeVisible({ timeout: 30_000 });
+  await audit(page, "health");
 
+  // ---- appearance: theme + dark mode persist across reloads; language switches without locking
+  await sidebar(page).getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("link", { name: /^Appearance/ }).click();
+  await page.getByRole("radio", { name: "Ocean" }).click();
+  await page.getByRole("radio", { name: "Dark" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "ocean");
+  await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
+  await audit(page, "settings-appearance-dark");
+  await page.getByRole("combobox", { name: "Language" }).selectOption("pt");
+  await expect(page.getByRole("heading", { level: 1, name: "Aparência" })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "pt-BR");
+  await audit(page, "settings-appearance-pt");
+  await page.getByRole("combobox", { name: "Idioma" }).selectOption("en");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "ocean");
+  await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
+
+  // ---- Recovery Kit: reset a "forgotten" master password from a new browser
   const ctx4 = await browser.newContext();
-  const p4 = await ctx4.newPage();
-  await p4.addInitScript(() => localStorage.setItem("paopass:lang", "en"));
+  const p4 = await newPage(ctx4);
   await p4.goto("/");
   await p4.getByRole("button", { name: "Forgot your master password?" }).click();
-  await audit(p4, "recover-account");
-  await p4.getByLabel("E-mail").fill(EMAIL);
-  await p4.getByLabel("Recovery key").fill(rk);
-  await p4.getByLabel("New master password").fill("a brand new master password");
-  await p4.getByLabel("Confirm master password").fill("a brand new master password");
-  await p4.getByRole("button", { name: "Recover", exact: true }).click();
-  await expect(p4.getByRole("heading", { name: "Your Emergency Kit" })).toBeVisible({ timeout: 60_000 });
-  await expect(p4.getByText("New recovery key")).toBeVisible();
+  await audit(p4, "recover");
+  await p4.getByLabel("E-mail", { exact: true }).fill(EMAIL);
+  await p4.getByLabel("Recovery key", { exact: true }).fill(recoveryKey);
+  await p4.getByLabel("New master password", { exact: true }).fill("a brand new master password");
+  await p4.getByLabel("Confirm the new master password", { exact: true }).fill("a brand new master password");
+  await p4.getByRole("button", { name: "Reset and sign in" }).click();
+  await expect(p4.getByRole("heading", { name: "Save your Emergency Kit" })).toBeVisible({ timeout: 60_000 });
+  await expect(p4.getByTestId("recovery-key")).toHaveText(/^PPR1-/);
   await p4.getByLabel("I saved my Secret Key somewhere safe").check();
   await p4.getByRole("button", { name: "Continue" }).click();
   await waitVault(p4);
-  await p4.getByPlaceholder(/Search/).fill("forum");
-  await expect(p4.getByRole("button", { name: /Example Forum/ })).toBeVisible();
+  await p4.getByLabel("Search", { exact: true }).fill("forum");
+  await expect(p4.getByRole("link", { name: /Example Forum/ })).toBeVisible();
   await ctx4.close();
+
+  expect(csp, "CSP / Trusted Types violations in the vault").toEqual([]);
+  expect(errors, "uncaught errors in the vault").toEqual([]);
+});
+
+test("phone layout: sign-in screen fits without horizontal scrolling", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true });
+  const p = await newPage(ctx);
+  await p.goto("/");
+  await expect(p.getByRole("tab", { name: "Sign in" })).toBeVisible();
+  await audit(p, "phone-welcome");
+  expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await ctx.close();
 });

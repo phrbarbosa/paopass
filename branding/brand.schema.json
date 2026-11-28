@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PaoPass instance branding",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "shortName", "defaultTheme", "themes"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 40, "description": "Product name shown in the UI, page title and e-mails." },
+    "shortName": { "type": "string", "minLength": 1, "maxLength": 15, "description": "Name under the installed app icon." },
+    "tagline": {
+      "type": "object",
+      "properties": { "en": { "type": "string", "maxLength": 80 }, "pt": { "type": "string", "maxLength": 80 } },
+      "additionalProperties": false
+    },
+    "accent": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "description": "Brand color. Generates the accessible \"brand\" theme." },
+    "defaultTheme": { "type": "string", "description": "brand | amber | ocean | forest | graphite | violet | contrast" },
+    "themes": {
+      "description": "Themes users may choose: \"all\" or a list of ids.",
+      "oneOf": [{ "const": "all" }, { "type": "array", "items": { "type": "string" }, "minItems": 1 }]
+    },
+    "iconBackground": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "description": "Background of the maskable app icon." },
+    "supportUrl": { "type": "string", "description": "https:// link shown under Help (empty = none)." },
+    "emailFromName": { "type": "string", "maxLength": 40 },
+    "sourceUrl": {
+      "type": "string",
+      "description": "Source of the code you run (AGPL-3.0 §13). Defaults to the upstream repository; set it to your fork if you modified PaoPass."
+    }
+  }
+}

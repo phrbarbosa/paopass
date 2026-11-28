@@ -1,0 +1,12 @@
+{
+  "$schema": "../brand.schema.json",
+  "name": "Cofre Exemplo",
+  "shortName": "Cofre",
+  "tagline": { "en": "The example family vault.", "pt": "O cofre de exemplo da família." },
+  "accent": "#0a7d6f",
+  "defaultTheme": "brand",
+  "themes": ["brand", "graphite", "contrast"],
+  "iconBackground": "#0a7d6f",
+  "supportUrl": "https://example.com/help",
+  "emailFromName": "Cofre Exemplo"
+}

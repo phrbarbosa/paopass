@@ -1,8 +1,12 @@
-// PaoPass service worker: offline app shell. Never touches /api (always network, never cached).
-const CACHE = "paopass-shell-v1";
+// Service worker: offline app shell only. It never touches /api (always network, never cached)
+// and only stores same-origin, non-redirected responses (type "basic").
+const CACHE = "paopass-shell-v2";
+const SHELL = ["/", "/theme-boot.js", "/manifest.webmanifest", "/favicon.svg", "/brand/logo.svg"];
+
+const cacheable = (res) => res && res.ok && res.type === "basic" && !res.redirected;
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/manifest.webmanifest", "/icon.svg"])));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));
   self.skipWaiting();
 });
 
@@ -19,13 +23,16 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
   if (url.pathname.startsWith("/assets/")) {
-    // Hashed, immutable files: cache first.
+    // Content-hashed, immutable files: cache first.
     e.respondWith(
       caches.match(e.request).then(
         (hit) =>
           hit ||
           fetch(e.request).then((res) => {
-            if (res.ok) caches.open(CACHE).then((c) => c.put(e.request, res.clone()));
+            if (cacheable(res)) {
+              const copy = res.clone();
+              void caches.open(CACHE).then((c) => c.put(e.request, copy));
+            }
             return res;
           }),
       ),
@@ -33,14 +40,35 @@ self.addEventListener("fetch", (e) => {
     return;
   }
   if (e.request.mode === "navigate") {
-    // Network first so updates arrive; fall back to the cached shell offline.
+    // Network first so updates arrive at once; the cached shell is the offline fallback.
     e.respondWith(
       fetch(e.request)
         .then((res) => {
-          if (res.ok) caches.open(CACHE).then((c) => c.put("/", res.clone()));
+          if (cacheable(res) && (res.headers.get("content-type") ?? "").startsWith("text/html")) {
+            const copy = res.clone();
+            void caches.open(CACHE).then((c) => c.put("/", copy));
+          }
           return res;
         })
         .catch(() => caches.match("/")),
+    );
+    return;
+  }
+  if (SHELL.includes(url.pathname)) {
+    // Stale-while-revalidate for the small shell files.
+    e.respondWith(
+      caches.match(e.request).then((hit) => {
+        const net = fetch(e.request)
+          .then((res) => {
+            if (cacheable(res)) {
+              const copy = res.clone();
+              void caches.open(CACHE).then((c) => c.put(e.request, copy));
+            }
+            return res;
+          })
+          .catch(() => hit);
+        return hit || net;
+      }),
     );
   }
 });

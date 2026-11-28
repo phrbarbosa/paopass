@@ -1,0 +1,64 @@
+// English text for id-style keys. Every other English string is its own key.
+export const en: Record<string, string> = {
+  "2fa.explain": "Ask for a code from your authenticator app whenever a new device signs in to your account.",
+  "2fa.prompt": "This is a new device. Enter the code from your authenticator app or a recovery code.",
+  "2fa.recovery": "Keep these recovery codes somewhere safe. Each one works once if you lose your phone.",
+  "2fa.scan": "Open your authenticator app (Google Authenticator, Aegis, 2FAS, Authy…), scan the code and type the 6 digits it shows.",
+  "about.license": "Free software under the AGPL-3.0 license.",
+  "about.verify": "Every release publishes the hash of each file; compare them with this instance's",
+  "alias.deleteWarn": "Mail to this address will be rejected from now on. Change it first on the sites that use it.",
+  "aliases.disabled": "The administrator needs to set the alias domain and Cloudflare Email Routing (see the self-hosting guide).",
+  "aliases.explain":
+    "Give every site its own address. Mail still arrives in your inbox; when an address starts getting spam, pause it and senders get a bounce.",
+  "export.explain":
+    "Download a copy of everything you can read. The encrypted file can be imported into any PaoPass server with the password you choose.",
+  "export.plainWarn": "The JSON file will contain all your passwords in plain text. Anyone who gets the file can read them.",
+  "fingerprint.explain":
+    "When someone shares a vault with you, they compare this number with you (in person or on a call) to be sure it's really you.",
+  "generator.explain": "Random passwords and passphrases are created on this device. Nothing is sent anywhere.",
+  "health.breachExplain":
+    "Compares your passwords with Have I Been Pwned using k-anonymity: only the first 5 characters of each password's SHA-1 hash leave this device.",
+  "health.explain": "Start with the passwords at the top of the list: they protect accounts that are easiest to break into.",
+  "health.whyBreached": "Attackers try leaked passwords on every site. Change it now.",
+  "health.whyReused": "If one of these sites leaks, the others are exposed too.",
+  "health.whyWeak": "Short or common passwords can be guessed in minutes.",
+  "import.deleteFile": "Delete the exported file from your computer (and its trash): it may contain your passwords in plain text.",
+  "import.explain": "The file is read and encrypted in this browser. Nothing is uploaded until it's encrypted.",
+  "import.howBitwarden": "Web vault → Tools → Export vault → format .json (unencrypted).",
+  "import.howBrowser": "Chrome/Edge: Settings → Passwords → Export passwords (CSV).\nFirefox: Passwords → ⋯ → Export passwords (CSV).",
+  "import.howPaoPass": "In the other server: Settings → Import & export → Download encrypted export (.ppx).",
+  "import.howProton":
+    "In the Proton Pass web app or extension: Settings → Export. Choose ZIP; with PGP encryption is best (you'll type the passphrase here). Mobile apps can't export.",
+  "import.title": "Import passwords",
+  "integrity.explain":
+    "Some items from the server failed the cryptographic check and were hidden. If this keeps happening, tell the administrator: the server may be compromised.",
+  "invite.explain": "Invites are single-use and expire in 7 days. Each person creates their own master password; you never see it.",
+  "invite.share": "Send this link to the person (it works once, for 7 days). It's only shown now.",
+  "kit.explain":
+    "Your Secret Key was created on this device and never goes to the server. You need it, with your master password, to sign in on a new device. Nobody, not even the administrator, can recover it for you.",
+  "kit.printExplain":
+    "Keep this page somewhere safe: printed, or in a place only you can open. With your master password it is the only way to sign in on a new device.",
+  "kit.recoveryNote": "Resets a forgotten master password. Works once; keep it apart from this kit if you can.",
+  "kit.whereToKeep": "Printed in a drawer, in a safe, or in a file only you can open. Not in an e-mail to yourself.",
+  "passkey.reference": "Reference only: create a new passkey on this site",
+  "recover.explain":
+    "Use the recovery key (PPR1-…) from your Recovery Kit. You'll choose a new master password and get a new Secret Key; your other devices will be signed out. Your data stays intact.",
+  "recovery.explain":
+    "A printed key that resets your master password without losing data. The server never sees it. It works once and is replaced when used.",
+  "send.explain":
+    "Share a piece of text (Wi-Fi password, code, document number) through a link that expires. The key lives only in the link; the server stores only encrypted data.",
+  "send.linkNote": "Copy it now: the full link isn't stored anywhere. If you set a password, send it through another channel.",
+  "send.reveal": "It will be decrypted in this browser. Opening it counts as one view.",
+  "share.compare": "Confirm with {email} (in person or on a call) that the number below is the same one they see in Settings → Account.",
+  "share.compared": "The numbers match",
+  "share.explain": "Each person gets the vault key encrypted just for them. Removing someone replaces the vault key automatically.",
+  "share.nobody": "Everyone on this server already has access. Invite more people first.",
+  "share.personal": "Create a vault (e.g. Family) and move items into it to share them.",
+  "share.removeWarn": "The vault key will be replaced. Also change any passwords {email} has already seen.",
+  "signup.passwordExplain":
+    "It's the only password you'll need to remember. It never leaves this device and nobody can reset it for you, so pick something long that only you know.",
+  "signup.recoveryHint": "A printed key that lets you reset the master password if you ever forget it.",
+  "signup.secretKeyExplain":
+    "We'll create a Secret Key on this device and mix it into your encryption. Even if someone stole the server's database and guessed your master password, they couldn't open your vault without it. You'll save it in an Emergency Kit on the next screen.",
+  "vault.newExplain": "Use separate vaults to share with different people (e.g. Family, Work).",
+};

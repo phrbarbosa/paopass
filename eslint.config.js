@@ -28,6 +28,7 @@ export default tseslint.config(
       "**/.svelte-check/**",
       "security/semgrep/**",
       "**/.svelte-kit/**",
+      "packages/ui/types/**",
     ],
   },
   js.configs.recommended,
@@ -54,6 +55,8 @@ export default tseslint.config(
             "apps/web/playwright.config.ts",
             "apps/web/playwright.ext.config.ts",
             "packages/core/vitest.config.ts",
+            "packages/ui/vitest.config.ts",
+            "apps/web/vitest.config.ts",
           ],
         },
         tsconfigRootDir: import.meta.dirname,
@@ -103,6 +106,11 @@ export default tseslint.config(
     },
   },
   {
+    // Rune modules hold explicit $state; plain Map/URL/Date values inside them are snapshots by design.
+    files: ["**/*.svelte.ts"],
+    rules: { "svelte/prefer-svelte-reactivity": "off" },
+  },
+  {
     files: ["**/*.svelte", "**/*.svelte.ts"],
     languageOptions: { parserOptions: { parser: tseslint.parser } },
   },
@@ -124,11 +132,12 @@ export default tseslint.config(
   },
   {
     // Build/ops scripts read and write paths they compute themselves (never from network input).
-    files: ["scripts/**", "apps/*/scripts/**", "**/*.config.ts", "**/*.config.js"],
+    files: ["scripts/**", "apps/*/scripts/**", "apps/web/vite/**", "**/*.config.ts", "**/*.config.js"],
     rules: {
       "security/detect-non-literal-fs-filename": "off",
       "security/detect-child-process": "off",
       "security/detect-unsafe-regex": "off",
+      "security/detect-non-literal-regexp": "off",
     },
   },
   {
@@ -138,6 +147,8 @@ export default tseslint.config(
       "security/detect-non-literal-fs-filename": "off",
       "security/detect-unsafe-regex": "off",
       "@typescript-eslint/no-explicit-any": "off",
+      // Tests assert that script URLs are rejected.
+      "no-script-url": "off",
     },
   },
 );

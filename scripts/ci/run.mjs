@@ -120,6 +120,19 @@ const steps = [
     },
   },
   {
+    id: "i18n",
+    title: "Every UI string translated (pt-BR / en)",
+    category: "Code quality",
+    tool: "i18n-check",
+    stage: "quick",
+    run: () => {
+      const r = sh("node", ["scripts/i18n-check.mjs"], { id: "i18n" });
+      return exitResult(r, {
+        metric: r.stdout.match(/\((\d+) strings\)/)?.[1] ? `${r.stdout.match(/\((\d+) strings\)/)[1]} strings` : "missing translations",
+      });
+    },
+  },
+  {
     id: "typecheck",
     title: "Type check (tsc / tsgo / svelte-check)",
     category: "Code quality",
@@ -136,6 +149,9 @@ const steps = [
     run: () => {
       const core = sh("pnpm", ["--filter", "@paopass/core", "run", "coverage"], { id: "unit" });
       const server = sh("pnpm", ["--filter", "@paopass/server", "run", "test"], { id: "unit" });
+      const ui = sh("pnpm", ["--filter", "@paopass/ui", "run", "test"], { id: "unit" });
+      const web = sh("pnpm", ["--filter", "@paopass/web", "run", "test"], { id: "unit" });
+      const ext = sh("pnpm", ["--filter", "@paopass/extension", "run", "test"], { id: "unit" });
       const count = (s) => Number(s.match(/Tests\s+(\d+) passed/)?.[1] ?? 0);
       const cov = readJson(join(root, "packages/core/coverage/coverage-summary.json"));
       const crypto = Object.entries(cov ?? {}).filter(([k]) => k.includes("/src/crypto/"));
@@ -143,9 +159,9 @@ const steps = [
         const t = crypto.reduce((a, [, v]) => [a[0] + v[key].covered, a[1] + v[key].total], [0, 0]);
         return t[1] ? (100 * t[0]) / t[1] : 0;
       };
-      const tests = count(core.stdout) + count(server.stdout);
+      const tests = [core, server, ui, web, ext].reduce((n, r) => n + count(r.stdout), 0);
       return {
-        status: core.code === 0 && server.code === 0 ? "pass" : "fail",
+        status: [core, server, ui, web, ext].every((r) => r.code === 0) ? "pass" : "fail",
         findings: zero(),
         metric: `${tests} tests; crypto coverage ${sum("lines").toFixed(1)}% lines / ${sum("branches").toFixed(1)}% branches`,
         data: { tests, cryptoLines: sum("lines"), cryptoBranches: sum("branches"), coreLines: cov?.total?.lines?.pct },
@@ -337,6 +353,38 @@ const steps = [
       const a = sh("pnpm", ["--filter", "@paopass/web", "run", "build"], { id: "build" });
       const b = sh("pnpm", ["--filter", "@paopass/extension", "run", "build"], { id: "build" });
       return { status: a.code === 0 && b.code === 0 ? "pass" : "fail", findings: zero() };
+    },
+  },
+  {
+    id: "brand",
+    title: "White-label build with a sample brand (validation, sanitized SVG, manifest, theme)",
+    category: "Build",
+    tool: "Vite",
+    stage: "full",
+    run: () => {
+      const outDir = join(out, "brand-build");
+      rmSync(outDir, { recursive: true, force: true });
+      const r = sh("pnpm", ["--filter", "@paopass/web", "exec", "vite", "build", "--outDir", outDir, "--emptyOutDir"], {
+        id: "brand",
+        env: { PAOPASS_BRAND_DIR: join(root, "branding/example") },
+      });
+      const problems = [];
+      const manifest = readJson(join(outDir, "manifest.webmanifest"), {});
+      if (manifest.name !== "Cofre Exemplo") problems.push("manifest name");
+      const html = existsSync(join(outDir, "index.html")) ? readFileSync(join(outDir, "index.html"), "utf8") : "";
+      if (!html.includes("<title>Cofre Exemplo</title>")) problems.push("page title");
+      const boot = existsSync(join(outDir, "theme-boot.js")) ? readFileSync(join(outDir, "theme-boot.js"), "utf8") : "";
+      if (!boot.includes('"def":"brand"')) problems.push("default brand theme");
+      const js = sh("grep", ["-rl", "Powered by PaoPass", join(outDir, "assets")]).stdout.trim();
+      if (!js) problems.push("'Powered by PaoPass' attribution");
+      writeFileSync(join(logs, "brand.log"), `\nchecks: ${problems.length ? problems.join(", ") + " FAILED" : "all passed"}\n`, {
+        flag: "a",
+      });
+      return {
+        status: r.code === 0 && !problems.length ? "pass" : "fail",
+        findings: zero(),
+        metric: problems.length ? `failed: ${problems.join(", ")}` : "name, title, theme, attribution ok",
+      };
     },
   },
   {

@@ -18,3 +18,5 @@ reports/
 coverage/
 .stryker-tmp/
 .claude/
+branding/custom/
+packages/ui/types/

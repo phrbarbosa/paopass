@@ -11,3 +11,4 @@ apps/server/src/vendor/
 security/semgrep/paopass.ts
 pnpm-lock.yaml
 .claude/
+packages/ui/types

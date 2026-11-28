@@ -1,0 +1,37 @@
+{
+  "name": "@paopass/ui",
+  "version": "0.0.1",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./components/*": {
+      "types": "./types/components/*.d.ts",
+      "svelte": "./src/components/*",
+      "default": "./src/components/*"
+    },
+    "./*.css": "./src/*.css",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "types": "svelte-package -i src -o types --types",
+    "prepare": "svelte-package -i src -o types --types",
+    "typecheck": "svelte-package -i src -o types --types && node -e \"require('fs').rmSync('.svelte-check',{recursive:true,force:true})\" && svelte-check --tsgo --tsconfig ./tsconfig.json",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "svelte": "^5.59.1"
+  },
+  "dependencies": {
+    "lucide": "1.76.0"
+  },
+  "devDependencies": {
+    "@sveltejs/package": "^3.0.3",
+    "@tsconfig/svelte": "^5.0.9",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "svelte": "^5.59.1",
+    "svelte-check": "^4.7.8",
+    "vitest": "^5.1.1"
+  }
+}
