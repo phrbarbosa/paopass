@@ -15,6 +15,7 @@ import { opaqueServer } from "../lib/opaque.ts";
 import { requireFreshAuth } from "./reauth.ts";
 import { LIMITS, enforce, enforceFailures, ipKey, isTrustedPair } from "../lib/ratelimit.ts";
 import { b64u, deviceName, email, json, p256Jwk } from "../lib/schema.ts";
+import { disconnectSockets } from "../lib/notify.ts";
 import { newSession } from "../lib/sessions.ts";
 import { credentialsTag, openTicket, sealTicket } from "../lib/tokens.ts";
 import { fromB64u, jwkThumbprint, now, sha256b64u, utf8 } from "../lib/util.ts";
@@ -166,6 +167,7 @@ recovery.post("/finish", async (c) => {
     throw e;
   }
   alertUser(c, { email: user.email }, "recovered");
+  disconnectSockets(c, user.id, { all: true, exceptSession: issued.sessionId });
   return c.json({
     userId: user.id,
     email: user.email,

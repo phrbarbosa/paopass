@@ -13,7 +13,7 @@ import { assertDeletable, deleteAccountStatements, isGuardAbort, sharedVaultOwne
 import { alertUser } from "../lib/alerts.ts";
 import { auditBatch, AuditLog } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
-import { notifyUsers } from "../lib/notify.ts";
+import { disconnectSockets, notifyUsers } from "../lib/notify.ts";
 import { opaqueServer } from "../lib/opaque.ts";
 import { b64u, json } from "../lib/schema.ts";
 import { openTicket, sealTicket } from "../lib/tokens.ts";
@@ -75,6 +75,7 @@ accountLifecycle.post("/password/finish", async (c) => {
     throw e;
   }
   alertUser(c, { userId }, "password_changed");
+  disconnectSockets(c, userId, { all: true, exceptSession: sessionId });
   return c.body(null, 204);
 });
 
@@ -84,7 +85,8 @@ accountLifecycle.delete("/", async (c) => {
   await requireFreshAuth(c);
   if (role === "owner") throw new ApiError("forbidden", "the instance owner's account can't be deleted");
   const owners = await deleteAccount(c.env, c.req.raw, userId);
-  notifyUsers(c, [userId, ...owners], "account-deleted");
+  notifyUsers(c, owners, "account-deleted");
+  disconnectSockets(c, userId, { all: true }, "account-deleted");
   return c.body(null, 204);
 });
 

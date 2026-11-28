@@ -76,7 +76,10 @@ other than the instance (or that the browser marks `Sec-Fetch-Site: cross-site`)
 bodies must be JSON (raw bytes only for attachment uploads), so a form or `text/plain` request
 from another site never reaches a handler. Extensions and Origin-less clients are allowed. The
 realtime WebSocket checks the same Origin rules and takes its single-use ticket from the
-subprotocol header, not the URL.
+subprotocol header, not the URL. Each socket is tagged with its session and device: logout,
+device revocation, "sign out other sessions", a password change, a recovery, disabling or
+deleting the account close the affected sockets at once (code 4001), and a ticket whose session
+ended before it was used is refused.
 
 ### Misconfigured instance
 

@@ -1,6 +1,17 @@
 import { DurableObject } from "cloudflare:workers";
 
 const PROTOCOL = "paopass.v1";
+/** Close code for a socket whose session ended (revoked, logged out, password changed, account gone). */
+export const SESSION_ENDED = 4001;
+
+/** Which of a user's sockets to close. */
+export interface SocketFilter {
+  sessions?: string[];
+  devices?: string[];
+  /** Every socket of the user, except those of `exceptSession`. */
+  all?: boolean;
+  exceptSession?: string;
+}
 
 /**
  * One hub per user. Devices hold a hibernatable WebSocket; when anything they can read
@@ -32,11 +43,13 @@ export class SyncHub extends DurableObject {
       return Response.json({ error: "unauthorized", message: "ticket already used" }, { status: 401 });
     }
     const deviceId = req.headers.get("X-Device-Id") ?? "";
+    const sessionId = req.headers.get("X-Session-Id") ?? "";
     // Bound the number of sockets per user (a runaway client must not grow this forever).
     const open = this.ctx.getWebSockets();
     if (open.length >= 20) open[0]!.close(1013, "too many connections");
     const pair = new WebSocketPair();
-    this.ctx.acceptWebSocket(pair[1], [deviceId]);
+    // Tags let a revocation find the sockets of a session or a device (disconnect()).
+    this.ctx.acceptWebSocket(pair[1], [`d:${deviceId}`, `s:${sessionId}`]);
     return new Response(null, { status: 101, webSocket: pair[0], headers: { "Sec-WebSocket-Protocol": PROTOCOL } });
   }
 
@@ -50,6 +63,29 @@ export class SyncHub extends DurableObject {
         n++;
       } catch {
         /* closed */
+      }
+    }
+    return n;
+  }
+
+  /**
+   * RPC from the Worker when sessions end: closes the matching sockets (after an optional final
+   * hint, e.g. "account-deleted"), so a revoked device stops hearing about changes at once.
+   */
+  async disconnect(filter: SocketFilter, reason?: string): Promise<number> {
+    const tags = new Set([...(filter.sessions ?? []).map((s) => `s:${s}`), ...(filter.devices ?? []).map((d) => `d:${d}`)]);
+    const keep = filter.exceptSession === undefined ? undefined : `s:${filter.exceptSession}`;
+    let n = 0;
+    for (const ws of this.ctx.getWebSockets()) {
+      const mine = this.ctx.getTags(ws);
+      const hit = filter.all ? !(keep && mine.includes(keep)) : mine.some((t) => tags.has(t));
+      if (!hit) continue;
+      try {
+        if (reason) ws.send(JSON.stringify({ t: "changed", reason }));
+        ws.close(SESSION_ENDED, "session ended");
+        n++;
+      } catch {
+        /* already closed */
       }
     }
     return n;

@@ -4,6 +4,7 @@ import type { HonoEnv } from "../env.ts";
 import { alertUser } from "../lib/alerts.ts";
 import { auditBatch, auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
+import { disconnectSockets } from "../lib/notify.ts";
 import { uuid } from "../lib/schema.ts";
 import { now } from "../lib/util.ts";
 import { requireFreshAuth } from "./reauth.ts";
@@ -35,6 +36,7 @@ account.delete("/devices/:id", async (c) => {
   if (r!.meta.changes !== 1) throw new ApiError("not_found", "device not found");
   const name = await c.env.DB.prepare("SELECT name FROM devices WHERE id = ?").bind(id).first<string>("name");
   alertUser(c, { userId }, "device_revoked", { Device: name ?? id });
+  disconnectSockets(c, userId, { devices: [id] });
   return c.body(null, 204);
 });
 
@@ -52,6 +54,7 @@ account.post("/sessions/revoke-others", async (c) => {
     db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL").bind(now(), userId, sessionId),
     await auditStmt(c.env, c.req.raw, { userId, event: "session.revoked_others", deviceId }),
   ]);
+  disconnectSockets(c, userId, { all: true, exceptSession: sessionId });
   return c.json({ revoked: r!.meta.changes });
 });
 

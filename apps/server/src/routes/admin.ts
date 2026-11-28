@@ -4,7 +4,7 @@ import type { HonoEnv } from "../env.ts";
 import { requireAdmin } from "../lib/auth.ts";
 import { alertUser } from "../lib/alerts.ts";
 import { auditBatch, AuditLog, auditStmt, writeAudit } from "../lib/audit.ts";
-import { notifyUsers } from "../lib/notify.ts";
+import { disconnectSockets, notifyUsers } from "../lib/notify.ts";
 import { ApiError } from "../lib/errors.ts";
 import { LIMITS, enforce } from "../lib/ratelimit.ts";
 import { email, json, sha256Id, uuid } from "../lib/schema.ts";
@@ -98,7 +98,10 @@ admin.put("/users/:id", async (c) => {
   ];
   if (body.disabled) stmts.push(db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(ts, target));
   await auditBatch(c.env, stmts);
-  if (body.disabled) alertUser(c, { userId: target }, "account_disabled");
+  if (body.disabled) {
+    alertUser(c, { userId: target }, "account_disabled");
+    disconnectSockets(c, target, { all: true });
+  }
   return c.body(null, 204);
 });
 
@@ -130,6 +133,7 @@ admin.delete("/users/:id", async (c) => {
   await requireFreshAuth(c);
   await manageable(c, target, "delete");
   const owners = await deleteAccount(c.env, c.req.raw, target, userId);
-  notifyUsers(c, [target, ...owners], "account-deleted");
+  notifyUsers(c, owners, "account-deleted");
+  disconnectSockets(c, target, { all: true }, "account-deleted");
   return c.body(null, 204);
 });

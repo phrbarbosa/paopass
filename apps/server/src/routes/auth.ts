@@ -10,6 +10,7 @@ import { identifiers, opaqueServer } from "../lib/opaque.ts";
 import { requestBodyHash, verifyProof } from "../lib/proof.ts";
 import { LIMITS, beginLogin, consumeOnceAt, enforce, enforceBackoff, ipKey, loginFailed, trustPair } from "../lib/ratelimit.ts";
 import { SEALED_KEY_MAX, b64u, deviceName, email, json, p256Jwk, publicKeys, uuid } from "../lib/schema.ts";
+import { disconnectSockets } from "../lib/notify.ts";
 import { newSession } from "../lib/sessions.ts";
 import { alertUser } from "../lib/alerts.ts";
 import { hasSecondFactor, hasTotp, verifySecondFactor } from "./twofa.ts";
@@ -490,6 +491,7 @@ auth.post("/refresh", async (c) => {
     if (stolen) {
       await writeAudit(c.env, c.req.raw, { userId: stolen.user_id, event: "session.refresh_reuse", deviceId: stolen.device_id });
       alertUser(c, { userId: stolen.user_id }, "refresh_reuse");
+      disconnectSockets(c, stolen.user_id, { sessions: [stolen.id] });
     }
     throw new ApiError("unauthorized", "invalid refresh token");
   }
@@ -525,5 +527,6 @@ auth.post("/logout", requireAuth, async (c) => {
     c.env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), a.sessionId),
     await auditStmt(c.env, c.req.raw, { userId: a.userId, event: "session.logout", deviceId: a.deviceId }),
   ]);
+  disconnectSockets(c, a.userId, { sessions: [a.sessionId] });
   return c.body(null, 204);
 });
