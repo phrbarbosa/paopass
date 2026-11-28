@@ -7,7 +7,7 @@ import { Hono } from "hono";
 import * as v from "valibot";
 import { equalBytes, verifyPublicKeys } from "@paopass/core";
 import type { HonoEnv } from "../env.ts";
-import { auditStmt } from "../lib/audit.ts";
+import { auditBatch, auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { alertUser } from "../lib/alerts.ts";
 import { opaqueServer } from "../lib/opaque.ts";
@@ -40,7 +40,7 @@ recoverySettings.put("/", async (c) => {
   const { userId, deviceId } = c.get("auth");
   await requireFreshAuth(c);
   const body = await json(c.req.raw, SetRecovery);
-  await c.env.DB.batch([
+  await auditBatch(c.env, [
     c.env.DB.prepare("UPDATE users SET wrapped_ak_recovery = ?, recovery_verifier = ?, updated_at = ? WHERE id = ?").bind(
       body.wrappedAkRecovery,
       body.verifier,
@@ -109,7 +109,7 @@ recovery.post("/finish", async (c) => {
   const deviceId = crypto.randomUUID();
   const jkt = await jwkThumbprint(body.device.jwk);
   const { stmt, issued } = await newSession(c.env, { userId: user.id, deviceId, role: user.role, jwk: body.device.jwk });
-  await db.batch([
+  await auditBatch(c.env, [
     db
       .prepare(
         "UPDATE users SET opaque_record = ?, wrapped_ak = ?, wrapped_ak_recovery = ?, recovery_verifier = ?, updated_at = ? WHERE id = ?",

@@ -3,7 +3,7 @@ import * as v from "valibot";
 import { concat, equalBytes, lp, verifyPublicKeys } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
 import { requireAuth } from "../lib/auth.ts";
-import { AuditLog, auditStmt, writeAudit } from "../lib/audit.ts";
+import { auditBatch, AuditLog, auditStmt, writeAudit } from "../lib/audit.ts";
 import { requireTwoFactor, sessionMaxMs } from "../lib/config.ts";
 import { ApiError } from "../lib/errors.ts";
 import { identifiers, opaqueServer } from "../lib/opaque.ts";
@@ -207,7 +207,7 @@ auth.post("/register/finish", async (c) => {
   if (t.inviteHash) stmts.push(db.prepare("UPDATE invites SET used_by = ? WHERE code_hash = ?").bind(t.uid, t.inviteHash));
 
   try {
-    await db.batch(stmts);
+    await auditBatch(c.env, stmts);
   } catch (e) {
     if (t.inviteHash) await db.prepare("UPDATE invites SET used_at = NULL WHERE code_hash = ?").bind(t.inviteHash).run();
     const msg = String(e);
@@ -397,7 +397,7 @@ async function completeLogin(
   }
   const { stmt, issued } = await newSession(c.env, { userId: user.id, deviceId, role: user.role, jwk: device.jwk });
   stmts.push(stmt, await log.stmt({ userId: user.id, event: "login.success", deviceId }));
-  await db.batch(stmts);
+  await auditBatch(c.env, stmts);
   const ip = ipKey(c.req.raw);
   await resetLimit(c.env, "login:backoff", ip && `${user.email}|${ip}`);
   if (!existingId) {
@@ -489,7 +489,7 @@ auth.post("/refresh", async (c) => {
 
 auth.post("/logout", requireAuth, async (c) => {
   const a = c.get("auth");
-  await c.env.DB.batch([
+  await auditBatch(c.env, [
     c.env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), a.sessionId),
     await auditStmt(c.env, c.req.raw, { userId: a.userId, event: "session.logout", deviceId: a.deviceId }),
   ]);

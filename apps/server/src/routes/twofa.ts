@@ -4,7 +4,7 @@ import * as v from "valibot";
 import { base32Decode, hotp } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
 import { alertUser } from "../lib/alerts.ts";
-import { AuditLog, auditStmt } from "../lib/audit.ts";
+import { auditBatch, AuditLog, auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { LIMITS, enforce } from "../lib/ratelimit.ts";
 import { b64u, json } from "../lib/schema.ts";
@@ -117,7 +117,7 @@ twofa.post("/totp/confirm", async (c) => {
   const codes = Array.from({ length: 10 }, recoveryCode);
   const hashes = await Promise.all(codes.map((x) => sha256b64u(x)));
   try {
-    await c.env.DB.batch([
+    await auditBatch(c.env, [
       c.env.DB.prepare("INSERT INTO twofa (user_id, totp_secret, last_step, recovery_codes, enabled_at) VALUES (?, ?, ?, ?, ?)").bind(
         userId,
         await sealAtRest(c.env, "totp", utf8(t.secret)),
@@ -143,7 +143,7 @@ twofa.post("/disable", async (c) => {
   const kind = await verifySecondFactor(c.env, userId, body.code);
   if (!kind) throw new ApiError("unauthorized", "invalid code");
   const log = new AuditLog(c.env, c.req.raw);
-  await c.env.DB.batch([
+  await auditBatch(c.env, [
     ...(kind === "recovery" ? [await log.stmt({ userId, event: "twofa.recovery_code_used", deviceId })] : []),
     c.env.DB.prepare("DELETE FROM twofa WHERE user_id = ?").bind(userId),
     await log.stmt({ userId, event: "2fa.disabled", deviceId }),

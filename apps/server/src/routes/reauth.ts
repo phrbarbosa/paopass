@@ -5,7 +5,7 @@
 import { Hono, type Context } from "hono";
 import * as v from "valibot";
 import type { HonoEnv } from "../env.ts";
-import { auditStmt } from "../lib/audit.ts";
+import { auditBatch, auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { identifiers, opaqueServer } from "../lib/opaque.ts";
 import { LIMITS, enforce } from "../lib/ratelimit.ts";
@@ -53,7 +53,7 @@ reauth.post("/finish", async (c) => {
   } catch {
     throw new ApiError("unauthorized", "invalid credentials");
   }
-  await c.env.DB.batch([
+  await auditBatch(c.env, [
     c.env.DB.prepare("UPDATE sessions SET reauth_at = ? WHERE id = ?").bind(now(), sessionId),
     await auditStmt(c.env, c.req.raw, { userId, event: "reauth", deviceId }),
   ]);

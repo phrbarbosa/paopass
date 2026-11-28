@@ -17,7 +17,7 @@ import {
 } from "@simplewebauthn/server";
 import type { AppEnv, HonoEnv } from "../env.ts";
 import { alertUser } from "../lib/alerts.ts";
-import { auditStmt, writeAudit } from "../lib/audit.ts";
+import { auditBatch, auditStmt, writeAudit } from "../lib/audit.ts";
 import { instanceName } from "../lib/config.ts";
 import { ApiError } from "../lib/errors.ts";
 import { consumeOnce } from "../lib/proof.ts";
@@ -189,7 +189,7 @@ webauthn.post("/register/finish", async (c) => {
   }
   const cred = info.credential;
   try {
-    await c.env.DB.batch([
+    await auditBatch(c.env, [
       c.env.DB.prepare(
         `INSERT INTO webauthn_credentials (id, user_id, name, public_key, counter, transports, backed_up, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,

@@ -308,11 +308,16 @@ Each audit row of a user stores `prev_hash` and
 hash = b64u(SHA-256(lp("paopass/v1/audit") ‖ lp(prev_hash) ‖ lp(json[user_id, at, event, device_id, ip, country, ua, detail])))
 ```
 
-with `prev_hash = ""` for the first row. Inserts are conditional on the current chain head, so
-concurrent writers can't fork a chain. Clients check every hash and link they fetch and pin the
-newest verified row on the device, so editing, deleting or truncating history is visible. The
-server holds no key here: an operator who rewrites the whole chain can only be caught against
-a device's pin.
+with `prev_hash = ""` for the first row. A database trigger aborts any insert whose `prev_hash`
+is not the current chain head (the writer re-reads the head and retries), so concurrent writers
+can neither fork a chain nor silently drop an event. Clients check every hash and link they
+fetch and pin the newest verified row on the device. Rows without a hash (written before
+chaining existed) are accepted only before the first hashed row, which must then have
+`prev_hash = ""`. A device with a pin pages back until the pinned row is included and requires
+it unchanged with an unbroken chain from it to the head; a missing pinned row is a break unless
+it is older than the 365-day retention. So editing, deleting or truncating history the device
+has seen is visible. The server holds no key here: rows written after a device's last check can
+be rewritten until some device verifies them.
 
 ### 5.3 Local unlock
 
