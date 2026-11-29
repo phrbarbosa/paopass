@@ -5,18 +5,25 @@
 import { describe, expect, it } from "vitest";
 import { env, exports } from "cloudflare:workers";
 import {
+  LockedDevice,
   MemoryKV,
   b64u,
   aad,
+  createAccount,
   createVaultKey,
   encrypt,
   hkdf,
+  importKey,
   login,
+  publicKeyFingerprint,
+  randomBytes,
   register,
   sealVaultKey,
   signManifest,
   generateSignKeyPair,
+  vaultKeyCommitment,
   type Platform,
+  type Session,
   type SignedManifest,
 } from "@paopass/core";
 import * as opaque from "../src/vendor/opaque/index.js";
@@ -238,6 +245,7 @@ describe("malicious server vs vault keys", () => {
     await a.shareVault(v2, b.userId, "write", fp);
     const itemId = await a.createItem(v2, { type: "note", title: "v1", createdAt: 0, updatedAt: 0 });
     await b.sync();
+    await b.confirmOwner(v2, publicKeyFingerprint(a.userId, a.publicKeys)); // compared in person
     const worker = (exports as unknown as { default: Fetcher }).default;
     let raced = false;
     const racing: Platform = {
@@ -260,5 +268,211 @@ describe("malicious server vs vault keys", () => {
     await a2.rotateVaultKey(v2); // and a clean retry succeeds
     await b.sync();
     expect(b.item(itemId)!.payload.title).toBe("edited by bob mid-rotation");
+  });
+});
+
+/**
+ * A server that plants a NEW shared vault, with a key it chose, on a member's existing device:
+ * the member may read it, but nothing is written into it until they confirm the owner's safety
+ * number on this device; and a manifest must carry the fingerprint of the keys that verified it.
+ */
+describe("malicious server vs new shared vaults", () => {
+  const login1 = (title: string, password: string) =>
+    ({ type: "login", title, username: "me", password, createdAt: 0, updatedAt: 0 }) as const;
+  const refused = { code: "vault_unverified" };
+  const itemCount = async (vaultId: string) =>
+    (await DB().prepare("SELECT COUNT(*) AS n FROM items WHERE vault_id = ?").bind(vaultId).first<{ n: number }>())!.n;
+  async function member(email: string, p: Platform = platform()) {
+    const inv = await victim!.createInvite(email, "member", "victim password");
+    const reg = await register(p, { email, password: "member password", invite: inv.code, deviceName: "m" });
+    await reg.session.sync();
+    return reg;
+  }
+  /** Insert a shared vault directly in D1, as the server could, sealed to `to` and signed by `signSk`. */
+  async function plantVault(o: { ownerId: string; signSk: Uint8Array; ownerFingerprint: string; to: Session }) {
+    const vid = crypto.randomUUID();
+    const vk = await createVaultKey(vid, 1);
+    const manifest = {
+      vaultId: vid,
+      version: 1,
+      ownerId: o.ownerId,
+      prevHash: "",
+      keyVersion: 1,
+      keyCommit: await vaultKeyCommitment(vk),
+      members: [
+        { userId: o.ownerId, role: "owner" as const, fingerprint: o.ownerFingerprint },
+        { userId: o.to.userId, role: "write" as const, fingerprint: publicKeyFingerprint(o.to.userId, o.to.publicKeys) },
+      ],
+    };
+    await DB().batch([
+      DB()
+        .prepare(
+          "INSERT INTO vaults (id, owner_id, kind, meta, manifest, manifest_version, created_at, updated_at) VALUES (?, ?, 'shared', ?, ?, 1, 0, 0)",
+        )
+        .bind(vid, o.ownerId, await meta(vk, "Family"), JSON.stringify(signManifest(manifest, o.signSk))),
+      DB()
+        .prepare(
+          "INSERT INTO vault_members (vault_id, user_id, role, key_version, sealed_key, added_by, created_at) VALUES (?, ?, 'write', 1, ?, ?, 0)",
+        )
+        .bind(vid, o.to.userId, await sealVaultKey(vk, o.to.userId, o.to.publicKeys.encPk), o.ownerId),
+      DB().prepare("UPDATE users SET account_rev = account_rev + 1 WHERE id = ?").bind(o.to.userId),
+    ]);
+    return { vid, vk };
+  }
+  const ownerFp = () => publicKeyFingerprint(victim!.userId, victim!.publicKeys);
+  const fpOf = async (s: Session, userId: string) => (await s.directory(true)).find((u) => u.id === userId)!.fingerprint;
+
+  it("a vault owned by a server-made account is read-only on an existing device: nothing is written under the server's key", async () => {
+    const { session: m } = await member("planted-a@example.com");
+    // the server fabricates an account whose keys it knows
+    const zId = crypto.randomUUID();
+    const z = await createAccount(await importKey(randomBytes(32)), zId);
+    const zk = z.bundle.publicKeys;
+    await DB()
+      .prepare(
+        `INSERT INTO users (id, email, role, opaque_record, wrapped_ak, wrapped_private_keys, enc_pk, sign_pk, self_sig, created_at, updated_at)
+         VALUES (?, ?, 'admin', 'x', ?, ?, ?, ?, ?, 0, 0)`,
+      )
+      .bind(zId, "family-admin@example.com", z.bundle.wrappedAk, z.bundle.wrappedPrivateKeys, zk.encPk, zk.signPk, zk.selfSig)
+      .run();
+    const zFp = publicKeyFingerprint(zId, zk);
+    const { vid } = await plantVault({ ownerId: zId, signSk: z.account.signSk, ownerFingerprint: zFp, to: m });
+
+    await m.sync();
+    await expect(m.createItem(vid, login1("Bank", "hunter2-secret"))).rejects.toMatchObject(refused);
+    expect(await itemCount(vid)).toBe(0);
+    const seen = m.vaults().find((v) => v.id === vid)!;
+    expect(seen.name).toBe("Family"); // readable...
+    expect(seen.verified).toBe(false); // ...and marked unverified
+    expect((await m.vaultOwner(vid)).fingerprint).toBe(zFp);
+    await expect(m.createItems(vid, [login1("Bank", "hunter2-secret")])).rejects.toMatchObject(refused);
+    const mine = await m.createItem(m.personalVaultId!, login1("Mine", "personal-secret"));
+    await expect(m.moveItem(mine, vid)).rejects.toMatchObject(refused);
+    expect(m.item(mine)?.vaultId).toBe(m.personalVaultId); // the move didn't delete the original
+    expect(await itemCount(vid)).toBe(0);
+    // the member compares with the person they believe is the owner: the numbers differ
+    await expect(m.confirmOwner(vid, ownerFp())).rejects.toThrow(/safety number/);
+    expect(m.vaults().find((v) => v.id === vid)!.verified).toBe(false);
+  });
+
+  it("a vault 'owned' by the real owner but signed with server keys is rejected, and never shows the real owner's safety number", async () => {
+    const worker = (exports as unknown as { default: Fetcher }).default;
+    const owner = victim!;
+    const z = await createAccount(await importKey(randomBytes(32)), owner.userId);
+    // to THIS member only, the directory shows the real owner with server keys (no pin yet)
+    const mp: Platform = {
+      ...platform(),
+      fetch: async (i: RequestInfo | URL, init?: RequestInit) => {
+        const r = await worker.fetch(i, init);
+        const url = i instanceof Request ? i.url : i.toString();
+        if (!url.endsWith("/account/directory")) return r;
+        const j = (await r.json()) as { users: { id: string; publicKeys: unknown }[] };
+        for (const u of j.users) if (u.id === owner.userId) u.publicKeys = z.bundle.publicKeys;
+        return new Response(JSON.stringify(j), { status: 200, headers: { "content-type": "application/json" } });
+      },
+    };
+    const { session: m } = await member("planted-b@example.com", mp);
+    const serverFp = publicKeyFingerprint(owner.userId, z.bundle.publicKeys);
+
+    // (a) the manifest claims the real owner's fingerprint, but server keys verified it
+    const a = await plantVault({ ownerId: owner.userId, signSk: z.account.signSk, ownerFingerprint: ownerFp(), to: m });
+    await m.sync();
+    expect(m.warnings.some((w) => w.vaultId === a.vid && w.reason === "manifest_invalid")).toBe(true);
+    await expect(m.members(a.vid)).rejects.toThrow(/failed verification/);
+    await expect(m.createItem(a.vid, login1("Bank", "s3cret"))).rejects.toThrow(/verification|unknown vault/);
+
+    // (b) the manifest carries the server key's fingerprint: that is the number the member sees
+    const b = await plantVault({ ownerId: owner.userId, signSk: z.account.signSk, ownerFingerprint: serverFp, to: m });
+    await m.sync();
+    const ownerRow = (await m.members(b.vid)).find((x) => x.role === "owner")!;
+    expect(ownerRow.email).toBe(owner.email);
+    expect(ownerRow.fingerprint).toBe(serverFp);
+    expect(ownerRow.fingerprint).not.toBe(ownerFp());
+    expect((await m.vaultOwner(b.vid)).fingerprint).toBe(serverFp);
+    expect(m.vaults().find((v) => v.id === b.vid)!.verified).toBe(false);
+    await expect(m.createItem(b.vid, login1("Bank", "s3cret"))).rejects.toMatchObject(refused);
+    // comparing with the real owner (in person) shows a different number: confirmation is refused
+    await expect(m.confirmOwner(b.vid, ownerFp())).rejects.toThrow(/safety number/);
+    await expect(m.createItem(b.vid, login1("Bank", "s3cret"))).rejects.toMatchObject(refused);
+    expect(await itemCount(b.vid)).toBe(0);
+  });
+
+  it("a real shared vault becomes writable once the member confirms the owner, on this device, and stays so", async () => {
+    const owner = victim!;
+    const kv = new MemoryKV();
+    const { session: m, secretKey } = await member("planted-c@example.com", { ...platform(), kv });
+    const v = await owner.createVault("Família");
+    const shared = await owner.createItem(v, login1("Wi-Fi", "pao-de-queijo"));
+    await owner.shareVault(v, m.userId, "write", await fpOf(owner, m.userId));
+    await m.sync();
+    expect(m.item(shared)?.payload.title).toBe("Wi-Fi"); // reading works before confirming
+    await expect(m.updateItem(shared, { ...m.item(shared)!.payload, title: "changed" })).rejects.toMatchObject(refused);
+    expect(m.vaults().find((x) => x.id === v)!.verified).toBe(false);
+    await expect(m.addAttachment(shared, { name: "a.txt", mime: "text/plain", bytes: new Uint8Array([1]) })).rejects.toMatchObject(refused);
+    expect((await m.members(v)).find((x) => x.role === "owner")!.fingerprint).toBe(ownerFp());
+
+    await m.confirmOwner(v, ownerFp().replace(/ /g, ""));
+    expect(m.vaults().find((x) => x.id === v)!.verified).toBe(true);
+    const id = await m.createItem(v, login1("Streaming", "s3cret"));
+    expect(m.item(id)?.vaultId).toBe(v);
+
+    // persisted like the pins: survives lock/unlock and a re-login on the same device
+    m.lock();
+    const unlocked = await (await LockedDevice.restore({ ...platform(), kv }))!.unlock("member password");
+    expect(unlocked.vaults().find((x) => x.id === v)!.verified).toBe(true);
+    const again = (
+      await login({ ...platform(), kv }, { email: "planted-c@example.com", password: "member password", secretKey, deviceName: "m" })
+    ).session;
+    expect(again.vaults().find((x) => x.id === v)!.verified).toBe(true);
+    // another device of the same member has confirmed nothing yet
+    const other = (await login(platform(), { email: "planted-c@example.com", password: "member password", secretKey, deviceName: "n" }))
+      .session;
+    expect(other.vaults().find((x) => x.id === v)!.verified).toBe(false);
+
+    // state saved before this check existed (no full key pins, no confirmations) still loads and reads
+    const st = (await kv.get<Record<string, unknown>>("paopass:state"))!;
+    delete st.keyPins;
+    delete st.confirmed;
+    await kv.set("paopass:state", st);
+    const legacy = await (await LockedDevice.restore({ ...platform(), kv }))!.unlock("member password");
+    expect(legacy.item(shared)?.payload.title).toBe("Wi-Fi");
+    expect(legacy.personalVaultId).toBeDefined();
+    expect(legacy.vaults().find((x) => x.id === v)!.verified).toBe(false);
+    await legacy.confirmOwner(v, ownerFp());
+    expect(legacy.vaults().find((x) => x.id === v)!.verified).toBe(true);
+
+    // the owner's keys change later: the key-change warning still fires and the pinned keys stay in use
+    const fake = await createAccount(await importKey(randomBytes(32)), owner.userId);
+    const real = owner.publicKeys;
+    const setKeys = (k: { encPk: string; signPk: string; selfSig: string }) =>
+      DB()
+        .prepare("UPDATE users SET enc_pk = ?, sign_pk = ?, self_sig = ? WHERE id = ?")
+        .bind(k.encPk, k.signPk, k.selfSig, owner.userId)
+        .run();
+    await setKeys(fake.bundle.publicKeys);
+    try {
+      await legacy.directory(true);
+      await legacy.sync();
+      expect(legacy.warnings.some((w) => w.reason === "key_changed")).toBe(true);
+      expect((await legacy.vaultOwner(v)).fingerprint).toBe(ownerFp());
+    } finally {
+      await setKeys(real);
+    }
+  });
+
+  it("an invite link's safety number confirms the inviter at sign-up, only when it matches", async () => {
+    const owner = victim!;
+    const { session: ok } = await member("invited-ok@example.com");
+    expect(await ok.confirmInviter(ownerFp().replace(/ /g, ""))).toBe(true);
+    const { session: bad } = await member("invited-bad@example.com");
+    expect(await bad.confirmInviter("11111 11111 11111 11111 11111 11111 11111 11111")).toBe(false);
+    const v = await owner.createVault("Invited");
+    for (const s of [ok, bad]) await owner.shareVault(v, s.userId, "write", await fpOf(owner, s.userId));
+    await ok.sync();
+    await bad.sync();
+    expect(ok.vaults().find((x) => x.id === v)!.verified).toBe(true);
+    expect(bad.vaults().find((x) => x.id === v)!.verified).toBe(false);
+    await ok.createItem(v, login1("Ok", "fine"));
+    await expect(bad.createItem(v, login1("Bad", "nope"))).rejects.toMatchObject(refused);
   });
 });

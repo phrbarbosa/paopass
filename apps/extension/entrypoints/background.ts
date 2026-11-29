@@ -95,6 +95,15 @@ const CHALLENGE_ERRORS: Record<string, string> = {
   challenge_required: "err.challengeFailed",
 };
 
+/**
+ * Saving into a shared vault whose owner isn't verified on this device (the core refuses it) gets
+ * its own message: the person compares safety numbers in the web vault first.
+ */
+function replyError(e: unknown): string {
+  if (e instanceof ApiError) return e.code === "vault_unverified" ? "err.vaultUnverified" : e.message;
+  return String((e as Error)?.message ?? e);
+}
+
 interface InlineSession {
   tabId: number;
   /** Frame whose content script opened the menu (the frame that will be filled). */
@@ -1012,7 +1021,7 @@ export default defineBackground({
       }
       p.then(
         (data) => reply({ ok: true, data }),
-        (e) => reply({ ok: false, error: e instanceof ApiError ? e.message : String((e as Error)?.message ?? e) }),
+        (e) => reply({ ok: false, error: replyError(e) }),
       );
       return true;
     });

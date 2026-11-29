@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { AdminInvite, AdminUser } from "@paopass/core";
+  import { publicKeyFingerprint, type AdminInvite, type AdminUser } from "@paopass/core";
   import { withMasterPassword } from "../../lib/reauth.ts";
   import { confirmAction } from "@paopass/ui";
   import Avatar from "@paopass/ui/components/Avatar.svelte";
@@ -50,7 +50,10 @@
     const r = await withMasterPassword({ title: t("Create invite for {email}?", { email }) }, (pw) => s.createInvite(email, role, pw));
     busy = false;
     if (!r) return;
-    inviteLink = `${location.origin}/#invite=${encodeURIComponent(r.code)}&email=${encodeURIComponent(r.email)}`;
+    // The link also carries my safety number: it travels outside the server (chat, e-mail), so the
+    // new member's device can confirm me at sign-up without the server choosing what they compare.
+    const fp = publicKeyFingerprint(s.userId, s.publicKeys).replace(/\s/g, "");
+    inviteLink = `${location.origin}/#invite=${encodeURIComponent(r.code)}&email=${encodeURIComponent(r.email)}&fp=${fp}`;
     invitedEmail = r.email;
     email = "";
     await load();

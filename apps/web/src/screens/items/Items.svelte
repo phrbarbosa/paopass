@@ -14,6 +14,7 @@
   import { CREATABLE, blank, typeLabel } from "../../lib/items.ts";
   import { href, navigate, route } from "../../lib/router.svelte.ts";
   import { getPref, setPref } from "../../lib/storage.ts";
+  import VerifyOwner from "../../components/VerifyOwner.svelte";
   import ItemDetail from "./ItemDetail.svelte";
   import ItemEditor from "./ItemEditor.svelte";
   import ItemList from "./ItemList.svelte";
@@ -72,12 +73,15 @@
     void app.rev;
     return selectedId ? (s.item(selectedId) ?? null) : null;
   });
-  const writable = $derived(vaults.filter((v) => v.role !== "read").map((v) => ({ id: v.id, name: vaultName(v) })));
   const roleOf = (vaultId: string) => vaults.find((v) => v.id === vaultId)?.role;
+  // A shared vault whose owner isn't verified on this device is read-only until they compare numbers.
+  const unverified = (vaultId: string) => vaults.find((v) => v.id === vaultId)?.verified === false;
+  const canWrite = (vaultId: string) => roleOf(vaultId) !== "read" && !unverified(vaultId);
+  const writable = $derived(vaults.filter((v) => v.role !== "read" && v.verified).map((v) => ({ id: v.id, name: vaultName(v) })));
   const showDetail = $derived(!!(selected || newType));
 
   // New items go to the vault being viewed, else Personal. Never guess another vault.
-  const targetVault = $derived(filter.kind === "vault" && roleOf(filter.id) !== "read" ? filter.id : s.personalVaultId);
+  const targetVault = $derived(filter.kind === "vault" && canWrite(filter.id) ? filter.id : s.personalVaultId);
 
   async function save(p: ItemPayload, vaultId: string): Promise<void> {
     const at = base;
@@ -243,6 +247,9 @@
         <IconButton icon="keyboard" label={t("Keyboard shortcuts")} onclick={() => (shortcuts = true)} />
         <span class="phone-only"><IconButton icon="lock" label={t("Lock")} onclick={() => lockNow("manual")} /></span>
       </div>
+      {#if filter.kind === "vault" && vault && !vault.verified}
+        <div class="vault-unverified"><VerifyOwner vaultId={vault.id} /></div>
+      {/if}
     </header>
 
     {#if list.length}
@@ -287,7 +294,7 @@
       {:else}
         <EmptyState icon="folder" title={t("Choose a vault first")} body={t("Pick a vault you can edit in the sidebar.")} />
       {/if}
-    {:else if selected && editing && roleOf(selected.vaultId) !== "read"}
+    {:else if selected && editing && canWrite(selected.vaultId)}
       <ItemEditor
         initial={selected.payload}
         isNew={false}
@@ -299,7 +306,8 @@
     {:else if selected}
       <ItemDetail
         item={selected}
-        readonly={roleOf(selected.vaultId) === "read"}
+        readonly={!canWrite(selected.vaultId)}
+        unverified={unverified(selected.vaultId)}
         {base}
         vaults={writable}
         ontrash={() => trash(selected)}
@@ -416,6 +424,12 @@
   }
   .phone-only {
     display: none;
+  }
+  /* On a wide screen with an item open, the item's own banner says it. */
+  @media (min-width: 900px) {
+    .detail-open .vault-unverified {
+      display: none;
+    }
   }
   .detail-pane {
     min-width: 0;

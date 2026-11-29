@@ -36,10 +36,18 @@ cryptographic constructions are specified in [crypto-spec.md](crypto-spec.md).
 ### Malicious or compromised server
 
 - Cannot learn the password: OPAQUE never transmits a password-equivalent.
-- Cannot make a client use a vault key of its choosing: keys of vaults you own are wrapped with
-  your Account Key; keys of vaults shared with you must match a commitment in the owner-signed
-  manifest; the personal vault id is inside your encrypted account bundle; vault owner/kind are
-  pinned (tested in `apps/server/test/malicious-server.test.ts`).
+- Cannot make a client use a vault key of its choosing for your personal vault and for shared
+  vaults whose owner's safety number you confirmed on this device; a shared vault from an owner
+  you have not confirmed is read-only until you do. Keys of vaults you own are wrapped with your
+  Account Key; keys of vaults shared with you must match a commitment in the owner-signed
+  manifest, whose owner entry must carry the safety number of the keys that verified it; the
+  personal vault id is inside your encrypted account bundle; vault owner/kind and owners' keys
+  are pinned. A server can still show you a vault "shared" by an account it controls (or by a
+  real person, with keys it substituted); you can read it, but nothing is saved into it until
+  you compare the owner's safety number with them, and that comparison is what exposes the
+  substitution. An invite link carries the inviter's safety number in its `#fragment`, so
+  someone who joins from it starts with the inviter confirmed (tested in
+  `apps/server/test/malicious-server.test.ts`).
 - Cannot swap ciphertexts between items/vaults/fields or replay an older version undetected:
   AEAD associated data binds vault id, item id and item version; clients keep the highest
   version seen and refuse rollbacks (shown as an "integrity warning").
@@ -380,13 +388,17 @@ context. They are not independent in the audit sense and do not replace an exter
 
 ## Known limitations
 
-- Trust on first use: on a _brand-new_ device (no local state), the client learns each shared
-  vault's owner, the other users' signing keys, and the latest manifest/key versions from the
-  server. A malicious server could, at that moment only, present one of your shared vaults as
-  owned by an account it controls, or an older (but genuinely signed) state of a vault. Your
-  existing items there would fail to decrypt (visible warnings). Your personal vault is not
-  affected (its id is inside your encrypted account bundle), and once seen, owners, keys and
-  versions are pinned on that device across re-logins.
+- Trust on first use: a device learns each shared vault's owner, an owner's keys the first time
+  it sees a vault from them (on any device, new or not, for an owner not seen before), and the
+  latest manifest/key versions from the server. A malicious server could, at that moment,
+  present a vault as owned by an account it controls (or by a real person, with substituted
+  keys), or an older (but genuinely signed) state of a vault. Such a vault is read-only until you
+  confirm its owner's safety number on that device, so nothing you save goes under a key the
+  server chose; what you read there may be the server's. Existing items in a vault presented
+  under another owner fail to decrypt (visible warnings). Your personal vault is not affected
+  (its id is inside your encrypted account bundle), and once seen, owners, keys, confirmations
+  and versions are pinned on that device across re-logins. Confirmations are per device: each
+  new device of a member compares the owner's number again.
 
 - Offline guessing against a stolen device's local unlock copy (see above).
 - A member who leaves keeps whatever they already decrypted. Removing a member rotates the vault

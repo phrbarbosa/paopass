@@ -17,7 +17,8 @@
   import { canScanQr, deviceName } from "../../lib/platform.ts";
   import AuthLayout from "./AuthLayout.svelte";
 
-  // Invite links: /#invite=<code>&email=<addr> (the fragment never reaches the server logs).
+  // Invite links: /#invite=<code>&email=<addr>&fp=<inviter's safety number> (the fragment never
+  // reaches the server).
   const q = new URLSearchParams(location.hash.slice(1) || location.search);
   let tab = $state<"login" | "signup">(q.get("invite") ? "signup" : "login");
   let recovering = $state(app.startRecovery);
@@ -159,6 +160,9 @@
         deviceName: deviceName(),
         ...(useBootstrap ? { bootstrap } : { invite }),
       });
+      // The inviter's safety number came with the link, outside the server: confirm them if it matches.
+      const inviter = !useBootstrap ? q.get("fp") : null;
+      if (inviter) await session.confirmInviter(inviter).catch(() => false);
       if (withRecovery) app.pendingRecoveryKey = await session.setupRecovery(newPassword).catch(() => "");
       newPassword = confirmPw = "";
       history.replaceState(null, "", "/");

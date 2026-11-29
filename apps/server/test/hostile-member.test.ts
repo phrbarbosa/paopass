@@ -6,7 +6,16 @@
  */
 import { describe, expect, it } from "vitest";
 import { exports } from "cloudflare:workers";
-import { MemoryKV, hkdf, loginMatches, register, searchableText, type ItemPayload, type Platform } from "@paopass/core";
+import {
+  MemoryKV,
+  hkdf,
+  loginMatches,
+  publicKeyFingerprint,
+  register,
+  searchableText,
+  type ItemPayload,
+  type Platform,
+} from "@paopass/core";
 import * as opaque from "../src/vendor/opaque/index.js";
 
 const fastKdf = async (pw: string, salt: Uint8Array) => hkdf(new TextEncoder().encode(pw), salt, "test-local-kdf");
@@ -41,6 +50,8 @@ async function setup() {
   const fp = (await victim.directory()).find((u) => u.id === mallory.userId)!.fingerprint;
   await victim.shareVault(vaultId, mallory.userId, "write", fp);
   await mallory.sync();
+  // a family member who compared safety numbers in person (the attack is from inside the family)
+  await mallory.confirmOwner(vaultId, publicKeyFingerprint(victim.userId, victim.publicKeys));
   return { victim, mallory, vaultId };
 }
 

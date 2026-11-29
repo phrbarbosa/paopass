@@ -181,6 +181,16 @@ interface DeviceState {
   vaultIds: string[];
   /** Trust-on-first-use pins of other users' signing keys, and highest manifest version seen. */
   pins?: Record<string, string>;
+  /**
+   * The full public keys behind each pin (absent in state saved before they were kept): the safety
+   * number shown for a vault owner is recomputed from these, never read from a manifest.
+   */
+  keyPins?: Record<string, PublicKeys>;
+  /**
+   * Safety numbers (digits only) of vault owners that this person compared and confirmed on this
+   * device. A shared vault whose owner isn't here is read-only (crypto-spec §4.4).
+   */
+  confirmed?: Record<string, string>;
   manifestSeen?: Record<string, number>;
   /** Trust-on-first-use pins of each vault's owner and kind: a later change makes the vault untrusted. */
   vaultPins?: Record<string, { ownerId: string; kind: "personal" | "shared" }>;
@@ -218,6 +228,35 @@ export interface VaultInfo {
   itemCount: number;
   ownerId: string;
   memberCount: number;
+  /**
+   * False for a shared vault whose owner is someone else and whose safety number hasn't been
+   * confirmed on this device: it can be read, but nothing is written into it (`vault_unverified`).
+   */
+  verified: boolean;
+}
+
+/** One person in a vault's verified manifest. */
+export interface VaultMember extends ManifestMember {
+  email: string;
+  /**
+   * Safety number recomputed on this device from the keys behind it (the owner's: the keys that
+   * verified the manifest; others': the directory's), never the string stored in the manifest.
+   * Empty when no keys are known for that person.
+   */
+  fingerprint: string;
+  /** The recomputed number differs from the one recorded when the person was added. */
+  keysChanged: boolean;
+}
+
+/**
+ * Writing into a shared vault whose owner this person hasn't confirmed (safety number compared
+ * on this device): the vault key may be one the server chose. Code `vault_unverified`.
+ */
+export class VaultUnverifiedError extends ApiError {
+  constructor(vaultId: string, ownerId: string) {
+    super(403, "vault_unverified", "compare the owner's safety number before saving into this vault", { vaultId, ownerId });
+    this.name = "VaultUnverifiedError";
+  }
 }
 
 export interface DirectoryUser {
@@ -301,9 +340,22 @@ async function persistLocalUnlock(kdf: LocalKdf, pw: string, ak: Uint8Array, use
 }
 
 /** Trust-on-first-use state that survives re-logins of the same user (a server can force a re-login). */
-function trustState(st: DeviceState): Pick<DeviceState, "pins" | "vaultPins" | "manifestSeen" | "keySeen" | "auditPin"> {
-  return { pins: st.pins, vaultPins: st.vaultPins, manifestSeen: st.manifestSeen, keySeen: st.keySeen, auditPin: st.auditPin };
+function trustState(
+  st: DeviceState,
+): Pick<DeviceState, "pins" | "keyPins" | "confirmed" | "vaultPins" | "manifestSeen" | "keySeen" | "auditPin"> {
+  return {
+    pins: st.pins,
+    keyPins: st.keyPins,
+    confirmed: st.confirmed,
+    vaultPins: st.vaultPins,
+    manifestSeen: st.manifestSeen,
+    keySeen: st.keySeen,
+    auditPin: st.auditPin,
+  };
 }
+
+/** Safety numbers are compared as digits: spacing doesn't matter. */
+const digits = (fp: string) => fp.replace(/\s/g, "");
 
 function tokensFrom(s: { accessToken: string; refreshToken: string; expiresIn: number }): Tokens {
   return { accessToken: s.accessToken, refreshToken: s.refreshToken, accessExpiresAt: Date.now() + s.expiresIn * 1000 };
@@ -763,6 +815,7 @@ export class Session {
         itemCount: [...this.index.values()].filter((i) => i.vaultId === c.id && !i.trashed).length,
         ownerId: c.ownerId,
         memberCount: this.untrusted.has(c.id) ? 0 : (parseManifest(c.manifest)?.m.members.length ?? 1),
+        verified: this.isVerified(c),
       }))
       .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "personal" ? -1 : 1));
   }
@@ -982,41 +1035,83 @@ export class Session {
     return this.dir;
   }
 
-  /** Signing key for a user, pinned on first use; a change raises a warning instead of being trusted. */
-  private async signingKeyOf(userId: string): Promise<string | undefined> {
-    if (userId === this.userId) return this.account.publicKeys.signPk;
+  /**
+   * A vault owner's keys, pinned on first use; a change raises a warning instead of being trusted.
+   * `fingerprint` is recomputed from the pinned keys (missing only for a pin saved before full keys
+   * were kept, while offline). The pin alone is trust on first use: what protects a member from a
+   * server that shows them its own keys is comparing this number with the owner (`confirmOwner`).
+   */
+  private async ownerKeys(userId: string): Promise<{ signPk: string; fingerprint?: string } | undefined> {
+    if (userId === this.userId) return this.pinnedOwner(userId);
     this.st.pins ??= {};
+    this.st.keyPins ??= {};
     const pinned = this.st.pins[userId];
     let u: DirectoryUser | undefined;
     try {
       u = (await this.directory()).find((x) => x.id === userId);
     } catch {
-      if (pinned) return pinned; // offline: the pin is what we trust anyway
+      if (pinned) return this.pinnedOwner(userId); // offline: the pin is what we trust anyway
       throw new Error("directory unavailable");
     }
     if (!pinned) {
       if (!u) return undefined;
       this.st.pins[userId] = u.publicKeys.signPk;
+      this.st.keyPins[userId] = u.publicKeys;
       await this.p.kv.set(STATE_KEY, this.st);
-      return u.publicKeys.signPk;
+      return { signPk: u.publicKeys.signPk, fingerprint: u.fingerprint };
     }
-    if (u && u.publicKeys.signPk !== pinned) this.warnings.push({ vaultId: "", reason: "key_changed" });
-    return pinned;
+    const full = this.st.keyPins[userId];
+    if (u && (u.publicKeys.signPk !== pinned || (full?.signPk === pinned && full.encPk !== u.publicKeys.encPk))) {
+      this.warnings.push({ vaultId: "", reason: "key_changed" });
+    } else if (u && full?.signPk !== pinned) {
+      // A pin saved before full keys were kept: complete it from the same (self-signed) key set.
+      this.st.keyPins[userId] = u.publicKeys;
+      await this.p.kv.set(STATE_KEY, this.st);
+    }
+    return this.pinnedOwner(userId);
+  }
+
+  /** The pinned keys of a vault owner (mine for my vaults), with their recomputed safety number. */
+  private pinnedOwner(userId: string): { signPk: string; fingerprint?: string } | undefined {
+    if (userId === this.userId) {
+      return { signPk: this.account.publicKeys.signPk, fingerprint: publicKeyFingerprint(this.userId, this.account.publicKeys) };
+    }
+    const signPk = this.st.pins?.[userId];
+    if (!signPk) return undefined;
+    const full = this.st.keyPins?.[userId];
+    return { signPk, fingerprint: full?.signPk === signPk ? publicKeyFingerprint(userId, full) : undefined };
+  }
+
+  /**
+   * Personal vaults and vaults I own; and shared vaults whose owner's safety number, recomputed
+   * from the keys pinned on this device, is the one I confirmed here.
+   */
+  private isVerified(c: VaultCache): boolean {
+    if (this.untrusted.has(c.id)) return false;
+    if (c.kind === "personal" || c.ownerId === this.userId) return true;
+    const fp = this.pinnedOwner(c.ownerId)?.fingerprint;
+    const confirmed = this.st.confirmed?.[c.ownerId];
+    return !!fp && !!confirmed && digits(fp) === confirmed;
   }
 
   /** Signature, ids, membership and version checks for a vault's current manifest. */
   private async manifestValid(c: VaultCache): Promise<SignedManifest | null> {
     const sm = parseManifest(c.manifest);
     if (!sm) return null;
-    const ownerPk = await this.signingKeyOf(c.ownerId).catch(() => undefined);
+    const owner = await this.ownerKeys(c.ownerId).catch(() => undefined);
+    const ownerEntry = sm.m.members.find((x) => x.userId === c.ownerId && x.role === "owner");
     const ok =
-      !!ownerPk &&
+      !!owner &&
+      !!ownerEntry &&
       sm.m.vaultId === c.id &&
       sm.m.ownerId === c.ownerId &&
       sm.m.version === c.manifestVersion &&
       sm.m.keyVersion === c.keyVersion &&
       sm.m.members.some((x) => x.userId === this.userId) &&
-      verifyManifest(sm, fromB64u(ownerPk));
+      // The owner's recorded safety number must be that of the keys that verify the manifest, so a
+      // manifest can't display someone else's number. (Unknown only for a pre-upgrade pin, offline.)
+      (owner.fingerprint === undefined || digits(ownerEntry.fingerprint) === digits(owner.fingerprint)) &&
+      verifyManifest(sm, fromB64u(owner.signPk));
     if (!ok) return null;
     if (sm.m.version < (this.st.manifestSeen?.[c.id] ?? 0)) {
       this.warnings.push({ vaultId: c.id, reason: "manifest_rollback" });
@@ -1101,17 +1196,88 @@ export class Session {
     return vk;
   }
 
-  /** Current members of a vault (from its verified manifest), with e-mails. */
-  async members(vaultId: string): Promise<(ManifestMember & { email: string })[]> {
+  /**
+   * Current members of a vault (from its verified manifest), with e-mails. Safety numbers are
+   * recomputed here (the owner's from the keys that verified the manifest), never copied from it.
+   */
+  async members(vaultId: string): Promise<VaultMember[]> {
     const c = this.vaultCaches.get(vaultId);
     if (!c) throw new Error("unknown vault");
     const sm = c.kind === "shared" ? await this.manifestValid(c) : null;
     if (c.kind === "shared" && !sm) throw new Error("this vault's membership record failed verification");
     const dir = await this.directory();
-    const list = sm?.m.members ?? [
-      { userId: this.userId, role: "owner" as const, fingerprint: publicKeyFingerprint(this.userId, this.account.publicKeys) },
-    ];
-    return list.map((m) => ({ ...m, email: dir.find((d) => d.id === m.userId)?.email ?? "?" }));
+    const mine = publicKeyFingerprint(this.userId, this.account.publicKeys);
+    const list = sm?.m.members ?? [{ userId: this.userId, role: "owner" as const, fingerprint: mine }];
+    return list.map((m) => {
+      const fp =
+        m.userId === this.userId
+          ? mine
+          : m.userId === c.ownerId
+            ? (this.pinnedOwner(m.userId)?.fingerprint ?? "")
+            : (dir.find((d) => d.id === m.userId)?.fingerprint ?? "");
+      return {
+        userId: m.userId,
+        role: m.role,
+        email: dir.find((d) => d.id === m.userId)?.email ?? "?",
+        fingerprint: fp,
+        keysChanged: !fp || digits(fp) !== digits(m.fingerprint),
+      };
+    });
+  }
+
+  /** Who owns a shared vault, with the safety number of the keys this device verifies it with. */
+  async vaultOwner(vaultId: string): Promise<{ userId: string; email: string; fingerprint: string; confirmed: boolean }> {
+    const c = this.vaultCaches.get(vaultId);
+    if (!c) throw new Error("unknown vault");
+    if (this.untrusted.has(vaultId) || (c.kind === "shared" && !(await this.manifestValid(c)))) {
+      throw new Error("this vault's membership record failed verification");
+    }
+    const fp = this.pinnedOwner(c.ownerId)?.fingerprint;
+    if (!fp) throw new Error("the owner's keys are unknown on this device; try again online");
+    const email = (await this.directory().catch(() => [] as DirectoryUser[])).find((d) => d.id === c.ownerId)?.email ?? "?";
+    return { userId: c.ownerId, email, fingerprint: fp, confirmed: this.isVerified(c) };
+  }
+
+  /**
+   * The person compared the owner's safety number with the owner (in person or on a call) and it
+   * matched `expectedFingerprint`: from now on this device saves into that owner's shared vaults.
+   * Refused when it isn't the number of the keys this device verifies the vault with.
+   */
+  async confirmOwner(vaultId: string, expectedFingerprint: string): Promise<void> {
+    const owner = await this.vaultOwner(vaultId);
+    if (digits(expectedFingerprint) !== digits(owner.fingerprint)) {
+      throw new Error("safety number does not match: don't save anything in this vault");
+    }
+    this.st.confirmed = { ...(this.st.confirmed ?? {}), [owner.userId]: digits(owner.fingerprint) };
+    await this.p.kv.set(STATE_KEY, this.st);
+    this.emit();
+  }
+
+  /**
+   * An invite link can carry the inviter's safety number in its #fragment, which travels outside
+   * the server. If exactly one person in the directory has that number, and no pin contradicts it,
+   * they are confirmed as if compared by hand. Returns whether someone was confirmed.
+   */
+  async confirmInviter(fingerprint: string): Promise<boolean> {
+    const want = digits(fingerprint);
+    if (!/^\d{40}$/.test(want)) return false;
+    const found = (await this.directory(true)).filter((u) => digits(u.fingerprint) === want);
+    if (found.length !== 1 || found[0]!.id === this.userId) return false;
+    return this.recordConfirmed(found[0]!);
+  }
+
+  /** Pin (if new) and confirm someone whose safety number was compared outside the server. */
+  private async recordConfirmed(u: DirectoryUser): Promise<boolean> {
+    this.st.pins ??= {};
+    this.st.keyPins ??= {};
+    const pinned = this.st.pins[u.id];
+    if (pinned && pinned !== u.publicKeys.signPk) return false; // contradicts a pin: the key-change warning decides
+    this.st.pins[u.id] = u.publicKeys.signPk;
+    this.st.keyPins[u.id] = u.publicKeys;
+    this.st.confirmed = { ...(this.st.confirmed ?? {}), [u.id]: digits(u.fingerprint) };
+    await this.p.kv.set(STATE_KEY, this.st);
+    this.emit();
+    return true;
   }
 
   /** The manifest to build the next one on: must verify under MY signing key (I'm the owner). */
@@ -1133,8 +1299,11 @@ export class Session {
   }
 
   /**
-   * Share a vault. `expectedFingerprint` (the safety number you compared with the person) is
-   * checked against the directory to defeat a server that substitutes keys.
+   * Share a vault. `expectedFingerprint` must be the safety number the person compared with the
+   * member (in person or on a call). This code only checks it against a fresh copy of the
+   * directory, which the server also serves: that catches keys changing between showing the
+   * number and sharing, not a substituted key. Only the human comparison defeats key substitution.
+   * The compared member also counts as confirmed on this device (see `confirmOwner`).
    */
   async shareVault(vaultId: string, userId: string, role: Exclude<ManifestRole, "owner">, expectedFingerprint: string): Promise<void> {
     await this.sync();
@@ -1156,6 +1325,7 @@ export class Session {
       manifest: JSON.stringify(signManifest(next, this.account.signSk)),
       manifestVersion: next.version,
     });
+    await this.recordConfirmed(u);
     await this.sync();
   }
 
@@ -1276,6 +1446,14 @@ export class Session {
     return vk;
   }
 
+  /** The key to encrypt new content with: only for a verified vault (see `VaultInfo.verified`). */
+  private writeKey(vaultId: string): VaultKey {
+    const vk = this.vk(vaultId);
+    const c = this.vaultCaches.get(vaultId)!;
+    if (!this.isVerified(c)) throw new VaultUnverifiedError(vaultId, c.ownerId);
+    return vk;
+  }
+
   async createItem(vaultId: string, payload: ItemPayload): Promise<string> {
     const [id] = await this.createItems(vaultId, [payload]);
     return id!;
@@ -1283,7 +1461,7 @@ export class Session {
 
   /** Batch create (≤100 per request; larger inputs are chunked). */
   async createItems(vaultId: string, payloads: ItemPayload[], onProgress?: (done: number) => void): Promise<string[]> {
-    const vk = this.vk(vaultId);
+    const vk = this.writeKey(vaultId);
     const ids: string[] = [];
     for (let i = 0; i < payloads.length; i += 100) {
       const chunk = payloads.slice(i, i + 100);
@@ -1306,7 +1484,7 @@ export class Session {
     if (!cur) throw new Error("item not found");
     const cache = this.vaultCaches.get(cur.vaultId)!;
     const server = cache.items[id]!;
-    const vk = this.vk(cur.vaultId);
+    const vk = this.writeKey(cur.vaultId);
     const version = server.version + 1;
     const e = await encryptItem(vk, id, version, { ...payload, updatedAt: Date.now() });
     try {
@@ -1334,6 +1512,7 @@ export class Session {
       if (payload) await this.updateItem(id, payload);
       return id;
     }
+    this.writeKey(toVaultId); // refuse before anything is created or deleted
     const { attachments, ...rest } = payload ?? cur.payload;
     const newId = await this.createItem(toVaultId, { ...(rest as ItemPayload), updatedAt: Date.now() });
     // Attachments are stored per vault: copy each one (re-encrypted under a new id).
@@ -1395,7 +1574,10 @@ export class Session {
     const cache = this.vaultCaches.get(vaultId);
     if (!cache) throw new Error("unknown vault");
     // vault rev is the cache cursor once fully synced
-    await this.api.request("PUT", `/vaults/${vaultId}`, { expectedRev: cache.cursor, meta: await encryptMeta(this.vk(vaultId), { name }) });
+    await this.api.request("PUT", `/vaults/${vaultId}`, {
+      expectedRev: cache.cursor,
+      meta: await encryptMeta(this.writeKey(vaultId), { name }),
+    });
     await this.sync();
   }
 
@@ -1427,6 +1609,7 @@ export class Session {
   async addAttachment(itemId: string, file: { name: string; mime: string; bytes: Uint8Array }): Promise<Attachment> {
     const cur = this.index.get(itemId);
     if (!cur) throw new Error("item not found");
+    this.writeKey(cur.vaultId); // the file key would be stored under the vault key
     const aid = crypto.randomUUID();
     const fk = randomBytes(32);
     const blob = await encryptFile(fk, aid, file.bytes);
