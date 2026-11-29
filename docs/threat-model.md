@@ -48,6 +48,16 @@ cryptographic constructions are specified in [crypto-spec.md](crypto-spec.md).
 - **Can**: delete data, withhold updates (freeze a client on an old state), deny service,
   serve a malicious web vault (see below), and observe metadata.
 
+### Malicious shared-vault member, hostile import files
+
+A member with write access can encrypt any JSON under the vault key, and an import file can
+contain anything. Clients therefore normalise every item payload after decryption and at the end
+of every importer (`packages/core/src/items/sanitize.ts`): known fields of the wrong type are
+dropped, unknown item types are refused, attachment ids must be UUIDs (they become API paths), and
+vault names must be text. Imports decompress a single data file under a 256 MB cap (also for
+PGP-compressed data) and refuse archives with more than 100 000 entries. Tested in
+`apps/server/test/hostile-member.test.ts` and `packages/core/test/import-hostile.test.ts`.
+
 ### Malicious web-vault JavaScript
 
 The web vault is served by the same server it talks to. A compromised server could ship JS
