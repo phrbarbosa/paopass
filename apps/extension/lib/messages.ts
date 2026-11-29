@@ -17,11 +17,12 @@ import { FIELD_KEYS, MENU_KINDS, type FieldKey, type MenuKind } from "./fields.t
 import type { ConfirmReason } from "./policy.ts";
 import { isSettingsPatch, type Settings } from "./settings.ts";
 
+/** `outdated`: this extension is older than the server's oldest supported client (minClient). */
 export type Status =
   | { state: "setup" }
-  | { state: "login"; baseUrl: string; instanceName?: string }
-  | { state: "locked"; baseUrl: string; email: string; instanceName?: string }
-  | { state: "unlocked"; baseUrl: string; email: string; instanceName?: string };
+  | { state: "login"; baseUrl: string; instanceName?: string; outdated?: true }
+  | { state: "locked"; baseUrl: string; email: string; instanceName?: string; outdated?: true }
+  | { state: "unlocked"; baseUrl: string; email: string; instanceName?: string; outdated?: true };
 
 export type LoginResult =
   | { done: true; status: Status }

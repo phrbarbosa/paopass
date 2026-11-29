@@ -7,6 +7,7 @@
     registrableDomain,
     type ItemPayload,
   } from "@paopass/core";
+  import { readSetupCode } from "../../lib/setup-code.ts";
   import type {
     ConfirmInfo,
     FillResult,
@@ -189,6 +190,19 @@
     // Must run in the click handler (user gesture). Firefox may close the popup for its prompt.
     siteAccess = await chrome.permissions.request({ origins: ["<all_urls>"] }).catch(() => false);
     if (siteAccess) await refresh();
+  }
+
+  /** Secret Key field: a pasted setup code fills the e-mail and the key (same server only). */
+  function useSetupCode() {
+    const r = readSetupCode(secretKey, status && "baseUrl" in status ? status.baseUrl : undefined);
+    if (!r) return;
+    if ("error" in r) {
+      error = t(r.error, { host: r.host ?? "" });
+      return;
+    }
+    error = "";
+    email = r.code.email;
+    secretKey = r.code.secretKey;
   }
 
   async function copyCode(id: string) {
@@ -417,6 +431,7 @@
         <strong class="host ellipsis">{host}</strong>
         {#if status.instanceName}<span class="iname ellipsis">· {status.instanceName}</span>{/if}
       </div>
+      {#if status.outdated}<p class="small warn pad" role="status" style="margin:0">{t("outdated")}</p>{/if}
     {/if}
 
     {#if !status}
@@ -427,7 +442,14 @@
         onsubmit={(e) => {
           e.preventDefault();
           void run(async () => {
-            status = await rpc<Status>({ t: "setServer", url: server });
+            // A setup code (Settings → Security → Add a device) carries server, e-mail and Secret Key.
+            const r = readSetupCode(server);
+            if (r && "error" in r) throw new Error(t(r.error, { host: r.host ?? "" }));
+            status = await rpc<Status>({ t: "setServer", url: r ? r.code.origin : server });
+            if (r) {
+              email = r.code.email;
+              secretKey = r.code.secretKey;
+            }
           });
         }}
       >
@@ -436,7 +458,13 @@
           <h1>{t("setup.title")}</h1>
         </div>
         <label class="field">
-          {t("setup.server")}<input placeholder="https://pass.example.com" required autocomplete="url" bind:value={server} />
+          {t("setup.server")}<input
+            placeholder="https://pass.example.com"
+            required
+            autocomplete="url"
+            spellcheck="false"
+            bind:value={server}
+          />
         </label>
         <p class="small muted" style="margin:0">{t("setup.hint")}</p>
         {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -504,6 +532,7 @@
               spellcheck="false"
               required
               bind:value={secretKey}
+              oninput={useSetupCode}
             />
           </label>
           {#if error}<p class="error" role="alert">{error}</p>{/if}

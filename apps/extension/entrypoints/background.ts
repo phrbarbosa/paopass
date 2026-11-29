@@ -56,7 +56,7 @@ import {
   type Status,
 } from "../lib/messages.ts";
 import { challengeAllowed } from "../lib/challenge.ts";
-import { displayUsername, sanitizeInstanceName } from "../lib/instance.ts";
+import { displayUsername, olderThan, sanitizeInstanceName } from "../lib/instance.ts";
 import { loginValues, rowText, totpCode } from "../lib/item-values.ts";
 import { makePlatform, normalizeServer } from "../lib/platform.ts";
 import {
@@ -270,25 +270,39 @@ export default defineBackground({
       await chrome.action.setBadgeText({ text: "" }).catch(() => {});
     }
 
-    async function instanceName(url: string): Promise<string | undefined> {
-      type Cached = { origin: string; name?: string; checkedAt: number };
+    /** Name and oldest supported client of the instance (GET /api/v1/instance), cached for an hour. */
+    async function instanceInfo(url: string): Promise<{ name?: string; outdated?: true }> {
+      type Cached = { origin: string; name?: string; minClient?: string; checkedAt: number };
       const { instance } = await chrome.storage.local.get<{ instance?: Cached }>("instance");
       const fresh = instance?.origin === url && Date.now() - instance.checkedAt < 3_600_000;
       if (!fresh) {
         // Optional endpoint: a 404 (older server) or network error just means "no name".
         void fetch(`${url}/api/v1/instance`, { credentials: "omit", cache: "no-store", redirect: "error" })
-          .then(async (r) => (r.ok ? sanitizeInstanceName(((await r.json()) as { name?: unknown }).name) : undefined))
-          .catch(() => undefined)
-          .then((name) => chrome.storage.local.set({ instance: { origin: url, name, checkedAt: Date.now() } }));
+          .then(async (r) => (r.ok ? ((await r.json()) as { name?: unknown; minClient?: unknown }) : {}))
+          .catch(() => ({}) as { name?: unknown; minClient?: unknown })
+          .then((d) =>
+            chrome.storage.local.set({
+              instance: {
+                origin: url,
+                name: sanitizeInstanceName(d.name),
+                minClient: typeof d.minClient === "string" ? d.minClient.slice(0, 32) : undefined,
+                checkedAt: Date.now(),
+              },
+            }),
+          );
       }
-      return instance?.origin === url ? instance.name : undefined;
+      if (instance?.origin !== url) return {};
+      return {
+        ...(instance.name ? { name: instance.name } : {}),
+        ...(olderThan(chrome.runtime.getManifest().version, instance.minClient) ? { outdated: true as const } : {}),
+      };
     }
 
     async function status(): Promise<Status> {
       const url = await baseUrl();
       if (!url) return { state: "setup" };
-      const name = await instanceName(url);
-      const extra = name ? { instanceName: name } : {};
+      const info = await instanceInfo(url);
+      const extra = { ...(info.name ? { instanceName: info.name } : {}), ...(info.outdated ? { outdated: true as const } : {}) };
       await ensureResumed();
       if (session) {
         session.sync().catch(() => {}); // popup opened: refresh in the background

@@ -1,6 +1,6 @@
 import type { AppEnv } from "../env.ts";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 export const MIN_CLIENT = "0.1.0";
 const DEFAULT_SECURITY_CONTACT = "https://github.com/phrbarbosa/paopass/security/advisories/new";
 const MIN_OPAQUE_SETUP_CHARS = 100;
