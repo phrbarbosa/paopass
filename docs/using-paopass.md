@@ -31,7 +31,8 @@ safety numbers with that person: you can see and fill its logins, but not save i
 vault, choose **Compare safety numbers**, and call the person: they read their number in
 Settings → Account. If it is the same, tick **The numbers match**. If it is different, don't save
 anything there and tell the administrator: the server may have been changed. The invite link you
-signed up with already confirms the person who invited you, on that first device.
+signed up with already confirms the person who invited you, on that first device. Signing out of a
+device makes it forget its confirmations.
 
 ## A new phone or computer
 

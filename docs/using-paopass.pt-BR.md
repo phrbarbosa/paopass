@@ -32,7 +32,7 @@ salva nada nele. Abra o cofre, escolha **Comparar números de segurança** e lig
 ela lê o número dela em Configurações → Conta. Se for igual, marque **Os números são iguais**. Se
 for diferente, não salve nada ali e avise o administrador: o servidor pode ter sido alterado. O
 link de convite com que você criou a conta já confirma quem convidou você, nesse primeiro
-aparelho.
+aparelho. Sair da conta num aparelho faz ele esquecer as confirmações.
 
 ## Celular ou computador novo
 
