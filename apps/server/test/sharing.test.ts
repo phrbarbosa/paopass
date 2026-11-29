@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { env, exports } from "cloudflare:workers";
-import { MemoryKV, generateSignKeyPair, hkdf, login, register, signManifest, type Platform, type SignedManifest } from "@paopass/core";
+import {
+  MemoryKV,
+  generateSignKeyPair,
+  hkdf,
+  login,
+  publicKeyFingerprint,
+  register,
+  signManifest,
+  type Platform,
+  type SignedManifest,
+} from "@paopass/core";
 import * as opaque from "../src/vendor/opaque/index.js";
 
 const fastKdf = async (pw: string, salt: Uint8Array) => hkdf(new TextEncoder().encode(pw), salt, "test-local-kdf");
@@ -56,6 +66,14 @@ describe("family sharing", () => {
     expect(kid.vaults().find((v) => v.id === vaultId)).toMatchObject({ name: "Família", role: "write", memberCount: 2 });
     expect(kid.item(netflix)!.payload).toMatchObject({ password: "n3tfl1x" });
     expect(kid.warnings).toEqual([]);
+
+    // the kid saves nothing there until they compare mom's safety number with her
+    await expect(kid.updateItem(netflix, { ...kid.item(netflix)!.payload, title: "too early" })).rejects.toMatchObject({
+      code: "vault_unverified",
+    });
+    expect(kid.vaults().find((v) => v.id === vaultId)!.verified).toBe(false);
+    await kid.confirmOwner(vaultId, publicKeyFingerprint(owner.userId, owner.publicKeys));
+    expect(kid.vaults().find((v) => v.id === vaultId)!.verified).toBe(true);
 
     // kid edits, mom sees it
     await kid.updateItem(netflix, { ...kid.item(netflix)!.payload, title: "Netflix (kid)" });
