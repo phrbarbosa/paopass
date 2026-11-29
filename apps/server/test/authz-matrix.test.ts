@@ -651,6 +651,7 @@ describe("authorization matrix: instance administration", () => {
     expect(await status(req(f.O, "DELETE", `/admin/users/${f.O.userId}`))).toBe(403);
     expect(await status(req(f.O, "DELETE", "/account"))).toBe(403);
     expect(await DB().prepare("SELECT role FROM users WHERE id = ?").bind(f.O.userId).first("role")).toBe("owner");
+    expect(await status(req(f.O, "DELETE", `/admin/invites/${f.inviteAdminByOwner}`))).toBe(204);
 
     expect(await status(req(f.A2, "GET", "/admin/users"))).toBe(200);
     expect(await status(req(f.O, "PUT", `/admin/users/${f.A2.userId}/role`, { role: "member" }))).toBe(204);
