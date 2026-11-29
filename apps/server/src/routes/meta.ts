@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import type { HonoEnv } from "../env.ts";
+import type { AppEnv, HonoEnv } from "../env.ts";
 import { challengeOrigin } from "../lib/challenge.ts";
 import { MIN_CLIENT, VERSION, configProblem, instanceName, requireTwoFactor, securityContact } from "../lib/config.ts";
 import { aliasDomain } from "./aliases.ts";
@@ -10,9 +10,24 @@ const POLICY_URL = "https://github.com/phrbarbosa/paopass/blob/main/SECURITY.md"
 
 export const meta = new Hono<HonoEnv>();
 
+// Once an account exists the instance stays set up (the owner's account can't be deleted), so
+// this isolate stops asking D1. Until then only an instance with BOOTSTRAP_TOKEN queries it.
+let hasUsers = false;
+
+/** True while the instance waits for its owner: BOOTSTRAP_TOKEN is set and nobody signed up yet. */
+async function awaitingOwner(env: AppEnv): Promise<boolean> {
+  if (hasUsers || !env.BOOTSTRAP_TOKEN) return false;
+  try {
+    hasUsers = (await env.DB.prepare("SELECT 1 AS x FROM users LIMIT 1").first()) !== null;
+  } catch {
+    return false;
+  }
+  return !hasUsers;
+}
+
 meta.get("/health", (c) => (configProblem(c.env) ? c.json({ ok: false }, 503) : c.json({ ok: true })));
 
-meta.get("/instance", (c) =>
+meta.get("/instance", async (c) =>
   c.json({
     name: instanceName(c.env),
     version: VERSION,
@@ -27,6 +42,8 @@ meta.get("/instance", (c) =>
       challenge: challengeOrigin(c.env) ?? undefined,
     },
     minClient: MIN_CLIENT,
+    // While true the web vault opens on "Create account", ready for the setup token.
+    setup: await awaitingOwner(c.env),
   }),
 );
 
