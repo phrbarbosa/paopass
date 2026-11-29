@@ -25,6 +25,13 @@ export function aliasDomain(env: AppEnv): string | null {
   return d || null;
 }
 
+/** An address on the alias domain (or a subdomain of it): never an account e-mail or a forwarding target. */
+export function onAliasDomain(env: AppEnv, address: string): boolean {
+  const domain = aliasDomain(env);
+  const host = address.trim().toLowerCase().split("@").pop() ?? "";
+  return !!domain && (host === domain || host.endsWith(`.${domain}`));
+}
+
 export function newAliasAddress(domain: string, mode: "random" | "custom", prefix?: string): string {
   const local =
     mode === "custom" && prefix
@@ -107,7 +114,8 @@ export async function handleEmail(message: ForwardableEmailMessage, env: AppEnv)
   )
     .bind(to)
     .first<{ address: string; destination: string; enabled: number; disabled_at: number | null }>();
-  if (!alias || alias.disabled_at) {
+  // A destination on the alias domain would send the message back to this handler (a loop).
+  if (!alias || alias.disabled_at || onAliasDomain(env, alias.destination)) {
     message.setReject("Address does not exist");
     return;
   }

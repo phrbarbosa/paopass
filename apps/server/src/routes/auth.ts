@@ -6,7 +6,7 @@ import { requireAuth } from "../lib/auth.ts";
 import { auditBatch, AuditLog, auditStmt, writeAudit } from "../lib/audit.ts";
 import { requireTwoFactor, sessionMaxMs } from "../lib/config.ts";
 import { ApiError } from "../lib/errors.ts";
-import { identifiers, opaqueServer } from "../lib/opaque.ts";
+import { identifiers, opaqueInput, opaqueServer } from "../lib/opaque.ts";
 import { requestBodyHash, verifyProof } from "../lib/proof.ts";
 import { LIMITS, beginLogin, consumeOnceAt, enforce, enforceBackoff, ipKey, loginFailed, trustPair } from "../lib/ratelimit.ts";
 import { SEALED_KEY_MAX, b64u, deviceName, email, json, p256Jwk, publicKeys, uuid } from "../lib/schema.ts";
@@ -51,6 +51,8 @@ const LoginFinish = v.strictObject({
 });
 
 const Refresh = v.strictObject({ refreshToken: v.pipe(v.string(), v.maxLength(100)) });
+/** Shape of the refresh tokens newSession() and /refresh issue. */
+const REFRESH_TOKEN = /^ppr1\.[A-Za-z0-9_-]{43}$/;
 
 interface RegisterTicket {
   uid: string;
@@ -61,9 +63,10 @@ interface RegisterTicket {
 interface LoginTicket {
   uid: string;
   st: string;
-  known: boolean;
-  /** credentialsTag(opaque_record) when the ticket was minted. */
-  rh?: string;
+  /** 1 for an existing account, 0 for a decoy (a number, so the sealed ticket has the same length). */
+  known: 0 | 1;
+  /** credentialsTag(opaque_record) when the ticket was minted; a decoy tag of the same length otherwise. */
+  rh: string;
   /** Minted for an (e-mail, IP) pair that signed in recently: exempt from the account ceiling. */
   tr?: true;
 }
@@ -97,6 +100,8 @@ export const auth = new Hono<HonoEnv>();
 
 auth.post("/register/start", async (c) => {
   const body = await json(c.req.raw, RegisterStart);
+  // Nothing to check without an invite or a bootstrap token: refuse before spending a limiter call.
+  if (body.bootstrap === undefined && body.invite === undefined) throw new ApiError("forbidden", "an invite is required");
   await enforce(c.env, "register:ip", ipKey(c.req.raw), LIMITS.registerIp, { req: c.req.raw, userId: null });
 
   let role: Role;
@@ -124,19 +129,18 @@ auth.post("/register/start", async (c) => {
 
   const uid = crypto.randomUUID();
   const { o, setup } = await opaqueServer(c.env);
-  const { registrationResponse } = o.createRegistrationResponse({
-    serverSetup: setup,
-    userIdentifier: uid,
-    registrationRequest: body.registrationRequest,
-  });
+  const { registrationResponse } = opaqueInput(() =>
+    o.createRegistrationResponse({ serverSetup: setup, userIdentifier: uid, registrationRequest: body.registrationRequest }),
+  );
   const ticket = await sealTicket(c.env, "register", { uid, email: body.email, role, inviteHash } satisfies RegisterTicket, 15 * 60_000);
   return c.json({ userId: uid, registrationResponse, ticket, serverIdentifier: c.env.INSTANCE_ORIGIN });
 });
 
 auth.post("/register/finish", async (c) => {
-  await enforce(c.env, "register-finish:ip", ipKey(c.req.raw), LIMITS.registerIp, { req: c.req.raw, userId: null });
   const body = await json(c.req.raw, RegisterFinish);
+  // A forged ticket fails here, before it can cost a limiter call.
   const t = await openTicket<RegisterTicket>(c.env, "register", body.ticket);
+  await enforce(c.env, "register-finish:ip", ipKey(c.req.raw), LIMITS.registerIp, { req: c.req.raw, userId: null });
   if (!verifyPublicKeys(t.uid, body.account.publicKeys)) throw new ApiError("bad_request", "public keys are not self-signed");
 
   const ts = now();
@@ -236,21 +240,24 @@ auth.post("/login/start", async (c) => {
     .first<{ id: string; opaque_record: string }>();
   const uid = user?.id ?? (await decoyUserId(c.env, body.email));
   const { o, setup } = await opaqueServer(c.env);
-  const { serverLoginState, loginResponse } = o.startLogin({
-    serverSetup: setup,
-    registrationRecord: user?.opaque_record ?? null,
-    startLoginRequest: body.startLoginRequest,
-    userIdentifier: uid,
-    identifiers: identifiers(c.env, uid),
-  });
+  const { serverLoginState, loginResponse } = opaqueInput(() =>
+    o.startLogin({
+      serverSetup: setup,
+      registrationRecord: user?.opaque_record ?? null,
+      startLoginRequest: body.startLoginRequest,
+      userIdentifier: uid,
+      identifiers: identifiers(c.env, uid),
+    }),
+  );
+  // Same fields and lengths for a decoy as for a real account: the ticket's size reveals nothing.
   const ticket = await sealTicket(
     c.env,
     "login",
     {
       uid,
       st: serverLoginState,
-      known: !!user,
-      ...(user ? { rh: await credentialsTag(user.opaque_record) } : {}),
+      known: user ? 1 : 0,
+      rh: await credentialsTag(user ? user.opaque_record : `decoy:${uid}`),
       ...(trusted ? { tr: true } : {}),
     } satisfies LoginTicket,
     2 * 60_000,
@@ -262,14 +269,17 @@ auth.post("/login/finish", async (c) => {
   const body = await json(c.req.raw, LoginFinish);
   const t = await openTicket<LoginTicket>(c.env, "login", body.ticket);
   const db = c.env.DB;
-  if (!t.known) throw new ApiError("unauthorized", "invalid credentials");
+  // A decoy (unknown e-mail) goes through the same steps as a real account: its ticket is single
+  // use and its failures count against the same ceiling, so neither a replay nor a 429 tells
+  // them apart. Only real accounts get activity rows.
+  const known = !!t.known;
   // One call to the account's limiter: spends the ticket (single use) and applies the ceiling.
-  await beginLogin(c.env, t.uid, await sha256b64u(body.ticket), t.exp, !!t.tr, { req: c.req.raw, userId: t.uid });
+  await beginLogin(c.env, t.uid, await sha256b64u(body.ticket), t.exp, !!t.tr, { req: c.req.raw, userId: known ? t.uid : null });
   const fail = async () => {
     // Failures are counted per window; only the first one of a window gets an activity row, and
     // it reports how many were not logged since the previous row (no flooding of the chain).
     const f = await loginFailed(c.env, t.uid);
-    if (f.log) {
+    if (f.log && known) {
       await writeAudit(c.env, c.req.raw, {
         userId: t.uid,
         event: "login.failure",
@@ -290,6 +300,7 @@ auth.post("/login/finish", async (c) => {
   } catch {
     throw await fail();
   }
+  if (!known) throw await fail();
 
   const jkt = await jwkThumbprint(body.device.jwk);
   let mac: Uint8Array;
@@ -323,7 +334,7 @@ auth.post("/login/finish", async (c) => {
     const ticket = await sealTicket(
       c.env,
       "login-2fa",
-      { uid: user.id, name: body.device.name, jwk: body.device.jwk, ch: webauthn?.challenge, rh: t.rh! } satisfies TwoFactorTicket,
+      { uid: user.id, name: body.device.name, jwk: body.device.jwk, ch: webauthn?.challenge, rh: t.rh } satisfies TwoFactorTicket,
       5 * 60_000,
     );
     const methods = [...(totp ? ["totp"] : []), ...(webauthn ? ["webauthn"] : [])];
@@ -457,6 +468,8 @@ async function completeLogin(
 auth.post("/refresh", async (c) => {
   const bodyHash = await requestBodyHash(c.req.raw);
   const body = await json(c.req.raw, Refresh);
+  // Something that can't be a refresh token is refused before it costs a limiter call.
+  if (!REFRESH_TOKEN.test(body.refreshToken)) throw new ApiError("unauthorized", "invalid refresh token");
   await enforce(c.env, "refresh:ip", ipKey(c.req.raw), LIMITS.refresh);
   const db = c.env.DB;
   const hash = await sha256b64u(body.refreshToken);
