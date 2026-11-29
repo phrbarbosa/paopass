@@ -25,3 +25,4 @@ backups/
 release/
 .svelte-kit/
 apps/server/instance-secrets-*.json
+.sota/
