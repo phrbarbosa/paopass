@@ -368,7 +368,7 @@ bypassed. The rest is zone and account configuration that code can't enforce:
 Then run the external check (about 30 ordinary requests and public DNS queries; no login attempts):
 
 ```sh
-pnpm run audit:prod <vault host> --alias-domain <alias domain> [--workers-dev <account subdomain>] [--challenge-host <check host>]
+pnpm run audit:prod <vault host> --alias-domain <alias domain> [--workers-dev <account subdomain>] [--challenge-host <check host>] [--zone <zone>]
 ```
 
 It writes `reports/prod-audit-<host>.md` (gitignored). Run it after every change to the zone.

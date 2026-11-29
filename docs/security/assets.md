@@ -81,7 +81,7 @@ is the same; the permission description should be corrected.
 | Artefact                                  | Contents                                    | Class               | Protection                                  |
 | ----------------------------------------- | ------------------------------------------- | ------------------- | ------------------------------------------- |
 | `apps/server/wrangler.production.jsonc`   | Instance config (domain, database id, vars) | Internal            | Gitignored; refused by the config guard     |
-| `backups/paopass-<date>.sql.ppb`          | Full D1 export                              | Confidential        | scrypt + AES-256-GCM (`scripts/backup.mjs`) |
+| `backups/paopass-<timestamp>Z.sql.ppb`    | Full D1 export                              | Confidential        | scrypt + AES-256-GCM (`scripts/backup.mjs`) |
 | `wrangler d1 export` output (unencrypted) | Full D1 export                              | Confidential        | **None** — encrypt or delete                |
 | R2 copy (rclone)                          | Attachment ciphertext                       | Secret (ciphertext) | E2E                                         |
 | Bootstrap token (printed once by setup)   | One-time owner registration                 | Confidential        | Delete the secret after first use           |

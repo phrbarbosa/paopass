@@ -128,6 +128,8 @@ const steps = [
     tool: "ESLint",
     stage: "quick",
     run: () => {
+      // Type-aware rules need the Workers' generated types, which a fresh checkout doesn't have yet.
+      for (const app of ["@paopass/server", "@paopass/challenge"]) sh("pnpm", ["--filter", app, "run", "types"], { id: "lint" });
       const r = sh("npx", ["eslint", ".", "--max-warnings", "0", "-f", "json", "-o", join(out, "eslint.json")], { id: "lint" });
       const f = zero();
       for (const file of readJson(join(out, "eslint.json"), [])) for (const m of file.messages) f[m.severity === 2 ? "high" : "medium"]++;

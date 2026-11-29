@@ -68,7 +68,7 @@ add("zizmor", "Actions audit · zizmor", (s) => `${total(s.findings)} findings`)
 add("unit", "tests", (s) => `${s.data?.tests ?? "?"} passed`);
 add("unit", "crypto coverage", (s) => `${Math.floor(s.data?.cryptoLines ?? 0)}%`);
 add("mutation", "mutation score", (s) => `${Math.floor(s.data?.score ?? 0)}%`);
-add("e2e", "WCAG 2.2 AA · axe", (s) => `${s.data?.axeViolations ?? "?"} violations`);
+add("e2e", "axe · WCAG 2.2 A/AA rules", (s) => `${s.data?.axeViolations ?? "?"} violations`);
 add("licenses", "licenses", (s) => (s.findings.high ? `${s.findings.high} incompatible` : "AGPL-compatible"));
 
 // Each badge links to the report, relative to the file it is written into.
@@ -120,7 +120,7 @@ ${rows}
 - **Dynamic analysis**: OWASP ZAP baseline against the web vault and an API scan of every route
   (OpenAPI generated from the Hono routes) on a local \`wrangler dev\` instance.
 - **Tests**: unit and Workers-runtime integration tests (including a malicious-server suite), Playwright
-  end-to-end in Chrome and with the extension, axe-core WCAG 2.2 AA audit of every screen, StrykerJS
+  end-to-end in Chrome and with the extension, axe-core (automated WCAG 2.2 A/AA rules) on the web-vault screens of the end-to-end run, StrykerJS
   mutation testing of the crypto core.
 - **CI/CD**: actionlint and zizmor on the workflows; every action pinned by commit SHA.
 

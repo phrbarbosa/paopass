@@ -75,12 +75,8 @@ Secret changes deploy a new Worker version immediately. The previous key is acce
 verifying and decrypting, never for issuing (test "accepts tokens, tickets and sealed secrets made
 with TOKEN_KEY_PREVIOUS, for reading only").
 
-**Caveat on TOTP seeds** (superseded by [TOTP seeds during a rotation](#totp-seeds-during-a-rotation)
-below). Seeds are re-sealed only when used. Deleting `TOKEN_KEY_PREVIOUS` while
-some seeds are still sealed under it makes `verifySecondFactor` throw and those users get a 500 on
-TOTP login from a new device (`apps/server/src/routes/twofa.ts`); recovery codes still work
-(they are hashes). There is no bulk re-seal tool. Either keep `TOKEN_KEY_PREVIOUS` until every TOTP
-user has logged in on a new device (in a family you can ask them), or accept the next case.
+TOTP seeds sealed under the old key are re-sealed by the daily cron: keep `TOKEN_KEY_PREVIOUS`
+until it logs `totp re-seal: … pass complete` ([TOTP seeds during a rotation](#totp-seeds-during-a-rotation)).
 
 **Rotation without the old value** (you never kept a copy, or the key was disclosed and you don't
 want it accepted even for decryption): put a new `TOKEN_KEY` and do not set `TOKEN_KEY_PREVIOUS`.
