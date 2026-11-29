@@ -7,6 +7,7 @@
   import { displayUsername } from "../../lib/instance.ts";
   import { AUTOLOCK, DEFAULT_SETTINGS, LANGS, MODES, THEMES, type Settings } from "../../lib/settings.ts";
   import Icon from "../../lib/ui/Icon.svelte";
+  import Challenge from "./Challenge.svelte";
 
   type View = "list" | "detail" | "edit" | "generator" | "settings";
 
@@ -36,6 +37,54 @@
   let secretKey = $state("");
   let tfaCode = $state("");
   let twoFactor = $state<{ invalid: boolean } | null>(null);
+  // Bot check the server asked for (shown instead of the form until it resolves).
+  let challenge = $state<{ origin: string; action: string; resolve: (token: string) => void; reject: (e: Error) => void } | null>(null);
+
+  function askChallenge(c: { origin: string; action: string }): Promise<string> {
+    return new Promise((resolve, reject) => {
+      challenge = {
+        ...c,
+        resolve: (token) => {
+          challenge = null;
+          resolve(token);
+        },
+        reject: (e) => {
+          challenge = null;
+          reject(e);
+        },
+      };
+    });
+  }
+
+  /** Log in; a bot check or a second factor makes the background stop and ask the popup. */
+  async function submitLogin(code?: string) {
+    let token: string | undefined;
+    for (let checks = 0; ;) {
+      const r = await rpc<LoginResult>({
+        t: "login",
+        email,
+        password,
+        secretKey,
+        ...(code ? { code } : {}),
+        ...(token ? { challenge: token } : {}),
+      });
+      if (r.done) {
+        password = "";
+        tfaCode = "";
+        twoFactor = null;
+        await refresh();
+        return;
+      }
+      if ("challenge" in r) {
+        if (++checks > 2) throw new Error("err.challengeFailed");
+        token = await askChallenge(r.challenge);
+        continue;
+      }
+      twoFactor = { invalid: r.invalid };
+      tfaCode = "";
+      return;
+    }
+  }
 
   // edit
   let draft = $state<LoginDraft & { id?: string }>({ title: "" });
@@ -339,23 +388,15 @@
         <button class="primary" disabled={busy}>{t("continue")}</button>
       </form>
     {:else if status.state === "login"}
-      {#if twoFactor}
+      {#if challenge}
+        {@const c = challenge}
+        <Challenge origin={c.origin} action={c.action} onresult={c.resolve} oncancel={() => c.reject(new Error("challenge.cancelled"))} />
+      {:else if twoFactor}
         <form
           class="pad stack"
           onsubmit={(e) => {
             e.preventDefault();
-            void run(async () => {
-              const r = await rpc<LoginResult>({ t: "login", email, password, secretKey, code: tfaCode.trim() });
-              if (r.done) {
-                password = "";
-                tfaCode = "";
-                twoFactor = null;
-                await refresh();
-              } else {
-                twoFactor = { invalid: r.invalid };
-                tfaCode = "";
-              }
-            });
+            void run(() => submitLogin(tfaCode.trim()));
           }}
         >
           <h1>{t("twoFactor.title")}</h1>
@@ -384,13 +425,7 @@
           class="pad stack"
           onsubmit={(e) => {
             e.preventDefault();
-            void run(async () => {
-              const r = await rpc<LoginResult>({ t: "login", email, password, secretKey });
-              if (r.done) {
-                password = "";
-                await refresh();
-              } else twoFactor = { invalid: false };
-            });
+            void run(() => submitLogin());
           }}
         >
           <h1>{t("login.title")}</h1>

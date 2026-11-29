@@ -7,7 +7,7 @@ const e2e = !!process.env.WXT_CLIP_CLEAR_MS;
 export default defineConfig({
   modules: ["@wxt-dev/module-svelte"],
   outDir: e2e ? ".output/e2e" : ".output",
-  manifest: ({ browser }) => ({
+  manifest: ({ browser, command }) => ({
     name: "__MSG_extName__",
     description: "__MSG_extDescription__",
     default_locale: "en",
@@ -38,7 +38,15 @@ export default defineConfig({
     // offer to save logins; the background needs it to read frame URLs for the fill policy.
     host_permissions: ["<all_urls>"],
     content_security_policy: {
-      extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'",
+      // frame-src: the popup frames the instance's bot-check page (Cloudflare Turnstile on its
+      // own origin, apps/challenge). That origin is only known at runtime (GET /api/v1/instance
+      // of the server the user connects to), and a manifest CSP is static, so it allows https
+      // frames in general; before this directive extension pages could frame anything. The
+      // background only accepts a challenge origin on the server's own registrable domain
+      // (lib/challenge.ts). Test and dev builds also allow a local challenge Worker.
+      extension_pages:
+        "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; frame-src https:" +
+        (e2e || command === "serve" ? " http://localhost:*" : ""),
     },
     // The inline menu is an extension page framed by the content script. On Chrome its URL
     // uses a per-session dynamic id, so pages cannot guess and frame it themselves.

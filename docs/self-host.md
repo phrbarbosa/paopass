@@ -21,6 +21,7 @@ The script asks for:
 - **Vault domain**, e.g. `pass.example.com`. The Worker is attached to it as a custom domain.
 - **Alias domain**, e.g. `alias.example.com` (optional; empty disables aliases).
 - **D1 database name** (default `paopass`).
+- **Bot protection** (optional, Cloudflare Turnstile): see [step 7](#7-bot-protection-optional).
 
 It then creates the database, applies migrations, generates and uploads the secrets
 (`OPAQUE_SERVER_SETUP`, `TOKEN_KEY`, `BOOTSTRAP_TOKEN`), builds the web vault and deploys.
@@ -84,6 +85,69 @@ pnpm --filter @paopass/extension build
 Open the popup, enter `https://pass.example.com`, then log in with e-mail, master password and
 Secret Key. Shortcut: **Ctrl+Shift+L** fills the login for the current site.
 
+## 7. Bot protection (optional)
+
+Anyone who knows your vault's hostname can call the sign-in, sign-up and recovery endpoints, and
+each call costs Durable Object and D1 requests from your free daily quota (risk R13 in the
+[risk register](security/risk-register.md)). With bot protection on, the browser first passes a
+[Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) check, usually without any
+click, and the server verifies its token **before** any Durable Object, D1 or OPAQUE work. A
+script without a token costs you one Worker request and nothing else.
+
+What it protects (only these four requests; signed-in devices are never asked):
+
+| Request                              | When people see the check                         |
+| ------------------------------------ | ------------------------------------------------- |
+| `POST /api/v1/auth/login/start`      | signing in on a new device (web vault, extension) |
+| `POST /api/v1/auth/register/start`   | creating an account (owner and invites)           |
+| `POST /api/v1/auth/recover/start`    | resetting the password with the Recovery Kit      |
+| `POST /api/v1/public/sends/:id/open` | opening a Send link (so nobody can lock it)       |
+
+How it works: the widget runs on a hostname of its own, e.g. `verify.example.com`, served by a
+second tiny Worker (`paopass-challenge`, no bindings, nothing stored). The web vault and the
+extension popup show that page in a small "Security check" box (an iframe) and receive the token
+from it. Turnstile's script never runs on the vault's page, which handles your master password,
+and the vault's Content-Security-Policy stays strict (it only gains `frame-src` for that one
+origin). See [threat-model.md](threat-model.md#bot-protection-cloudflare-turnstile).
+
+**Privacy.** Turnstile collects signals from the visitor's browser and sends them to Cloudflare
+(see Cloudflare's Turnstile privacy terms), which already terminates TLS for and hosts your
+instance. Because it runs on its own origin, it can't read anything typed into the vault. It is
+off by default; turn it on if your hostname is public and you see abuse, or as a precaution.
+
+To turn it on:
+
+1. Cloudflare dashboard → **Turnstile → Add widget**: any name; **Hostname**: your domain, e.g.
+   `example.com` (a listed hostname also covers its subdomains, so it includes
+   `verify.example.com`); **Widget mode: Managed**; **Pre-clearance: No**. Copy the **Site Key**
+   and the **Secret Key**.
+2. Run `pnpm --filter @paopass/server run setup` again (it keeps your previous answers), answer
+   **y** to _Enable bot protection_, accept or change the hostname (default `verify.` + the
+   vault's parent domain; it must be under that domain, because the extension only shows a check
+   page on the vault's own domain), and paste the keys. The secret is typed hidden and uploaded
+   with `wrangler secret put` from stdin; it is never printed or passed on a command line.
+
+The script uploads `TURNSTILE_SECRET`, writes `apps/challenge/wrangler.production.jsonc`
+(gitignored), deploys the challenge Worker on its custom domain, builds the web vault with
+`PAOPASS_CHALLENGE_ORIGIN=https://verify.example.com` and deploys the instance with
+`CHALLENGE_ORIGIN` set. `pnpm --filter @paopass/server run deploy` does the same on every update.
+Check it from outside with `pnpm run audit:prod <vault host> --challenge-host <check host>`.
+
+Good to know:
+
+- **Fails closed.** If Cloudflare's Siteverify can't be reached, those four requests answer "can't
+  be verified right now" (503) instead of letting traffic through. Devices that are already signed
+  in keep working (unlock, sync and session refresh are never challenged).
+- **Extension with a second factor**: the check runs again when you submit the code (each token is
+  single use and the extension repeats the sign-in).
+- **Blocked by an ad blocker or a strict network**: people need `challenges.cloudflare.com` and
+  your check hostname reachable; otherwise the box says the check didn't work.
+- **It is not a rate limit.** Turnstile stops scripts, not people, and the Worker request itself
+  still counts; keep the WAF rule below.
+- **To turn it off**, run the setup again and answer **n**; it then tells you how to delete the
+  challenge Worker and the `TURNSTILE_SECRET` secret. `CHALLENGE_ORIGIN` without the secret is
+  refused as a misconfiguration (503), so protection is never silently off.
+
 ## Settings
 
 Vars in `wrangler.production.jsonc`:
@@ -96,6 +160,7 @@ Vars in `wrangler.production.jsonc`:
 | `SESSION_MAX_DAYS` | `90`                                     | Absolute session lifetime; sessions also end after 14 days unused.                                                                                        |
 | `REQUIRE_2FA`      | `false`                                  | `true`: accounts without TOTP or a security key can only read data.                                                                                       |
 | `INSTANCE_ORIGIN`  | set by the setup script                  | Must be `https://…` (the API refuses to run otherwise, but localhost).                                                                                    |
+| `CHALLENGE_ORIGIN` | empty (bot protection off)               | Origin of the Turnstile check page, e.g. `https://verify.example.com`, with the secret `TURNSTILE_SECRET`. Set by the setup script (step 7).              |
 
 Rotating `TOKEN_KEY`: set the old value as the secret `TOKEN_KEY_PREVIOUS`, put a new
 `TOKEN_KEY`, deploy, and delete `TOKEN_KEY_PREVIOUS` only after the daily cron has logged
@@ -109,6 +174,9 @@ git pull && pnpm install
 pnpm --filter @paopass/server run db:migrate
 pnpm --filter @paopass/server run deploy
 ```
+
+With bot protection on, `run deploy` deploys the challenge Worker first and builds the vault with
+its origin (from `wrangler.production.jsonc`), so the vault's CSP always allows the check page.
 
 ## Backups
 
@@ -137,7 +205,9 @@ request. Those limits protect accounts, not your free-tier quota: a script hamme
 `/api/v1/auth/*` still spends Worker requests (100,000 / day) and Durable Object requests
 (100,000 / day) and can make the instance unavailable for the day. A Cloudflare WAF
 rate-limiting rule stops such traffic before it reaches the Worker and costs nothing. The free
-plan allows one rule; use it here.
+plan allows one rule; use it here. [Bot protection](#7-bot-protection-optional) complements it:
+without a Turnstile token, `login/start`, `register/start`, `recover/start` and Send `open` cost
+no Durable Object or D1 request at all, but each one is still a Worker request.
 
 Cloudflare dashboard → your zone → **Security → WAF → Rate limiting rules → Create rule**:
 
@@ -177,7 +247,7 @@ bypassed. The rest is zone and account configuration that code can't enforce:
 Then run the external check (about 30 ordinary requests and public DNS queries; no login attempts):
 
 ```sh
-pnpm run audit:prod <vault host> --alias-domain <alias domain> [--workers-dev <account subdomain>]
+pnpm run audit:prod <vault host> --alias-domain <alias domain> [--workers-dev <account subdomain>] [--challenge-host <check host>]
 ```
 
 It writes `reports/prod-audit-<host>.md` (gitignored). Run it after every change to the zone.
@@ -190,3 +260,9 @@ It writes `reports/prod-audit-<host>.md` (gitignored). Run it after every change
   reused (possible theft); log in again.
 - **Aliases bounce**: the destination e-mail isn't verified in Email Routing, or the catch-all
   rule doesn't point at the `paopass` Worker.
+- **"This server asks for a security check that this web vault can't show"**: the vault was
+  built without `PAOPASS_CHALLENGE_ORIGIN` (or for another hostname). Deploy with
+  `pnpm --filter @paopass/server run deploy`, which builds it from `wrangler.production.jsonc`.
+- **The security check never passes**: the Turnstile widget's hostname list must cover the check
+  hostname (add your domain), and `challenges.cloudflare.com` must not be blocked by an ad blocker.
+  Siteverify errors about the secret are logged by the Worker (`turnstile: … check TURNSTILE_SECRET`).

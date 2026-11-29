@@ -1,5 +1,6 @@
 import { ApiError, SecretKeyFormatError } from "@paopass/core";
 import { showToast } from "@paopass/ui";
+import { ChallengeCancelled, ChallengeUnavailable } from "./challenge.svelte.ts";
 import { t } from "./i18n.svelte.ts";
 
 /** Turn any error into a sentence a non-technical person can act on. */
@@ -8,8 +9,14 @@ export function friendlyError(e: unknown): string {
     return e.reason === "checksum"
       ? t("That Secret Key has a typo. Check each group against your Emergency Kit.")
       : t("That doesn't look like a Secret Key. It starts with PP1- and has 6 groups.");
+  if (e instanceof ChallengeCancelled) return t("The security check was cancelled. Try again when you're ready.");
+  if (e instanceof ChallengeUnavailable)
+    return t("This server asks for a security check that this web vault can't show. Tell the person who runs the server.");
   if (e instanceof ApiError) {
     const m = e.message.toLowerCase();
+    if (e.code === "challenge_failed") return t("The security check didn't pass. Please try again.");
+    if (e.code === "challenge_unavailable") return t("The security check can't be verified right now. Try again in a moment.");
+    if (e.code === "challenge_required") return t("Complete the security check to continue.");
     if (e.code === "rate_limited") return t("Too many attempts. Wait a few minutes and try again.");
     if (e.code === "twofa_reseal_needed")
       return t(

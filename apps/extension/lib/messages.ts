@@ -23,7 +23,11 @@ export type Status =
   | { state: "locked"; baseUrl: string; email: string; instanceName?: string }
   | { state: "unlocked"; baseUrl: string; email: string; instanceName?: string };
 
-export type LoginResult = { done: true; status: Status } | { done: false; twoFactor: true; invalid: boolean };
+export type LoginResult =
+  | { done: true; status: Status }
+  | { done: false; twoFactor: true; invalid: boolean }
+  /** The server asks for a bot check: the popup shows `origin` (already vetted) and sends the token back. */
+  | { done: false; challenge: { origin: string; action: string } };
 
 export interface ItemSummary {
   id: string;
@@ -79,7 +83,7 @@ const tabUrl = opt(str(8192));
 export type PopupRequest =
   | { t: "status" }
   | { t: "setServer"; url: string }
-  | { t: "login"; email: string; password: string; secretKey: string; code?: string }
+  | { t: "login"; email: string; password: string; secretKey: string; code?: string; challenge?: string }
   | { t: "unlock"; password: string }
   | { t: "lock" }
   | { t: "logout" }
@@ -107,6 +111,8 @@ export const isPopupRequest = union<PopupRequest>({
     password: str(1024, 1),
     secretKey: str(128, 1),
     code: opt(str(64)),
+    /** Turnstile token from the bot-check frame (lib/challenge.ts). */
+    challenge: opt(str(2048, 1)),
   }),
   unlock: shape({ t: lit("unlock"), password: str(1024, 1) }),
   lock: shape({ t: lit("lock") }),

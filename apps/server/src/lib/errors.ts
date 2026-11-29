@@ -11,6 +11,8 @@ export type ErrorCode =
   | "forbidden_origin"
   | "misdirected"
   | "twofa_required"
+  | "challenge_required"
+  | "challenge_failed"
   | "not_found"
   | "conflict"
   | "owns_shared_vault"
@@ -19,7 +21,8 @@ export type ErrorCode =
   | "unsupported_media_type"
   | "rate_limited"
   | "internal"
-  | "misconfigured";
+  | "misconfigured"
+  | "challenge_unavailable";
 
 const STATUS: Record<ErrorCode, number> = {
   bad_request: 400,
@@ -28,6 +31,8 @@ const STATUS: Record<ErrorCode, number> = {
   forbidden_origin: 403,
   misdirected: 421,
   twofa_required: 403,
+  challenge_required: 403,
+  challenge_failed: 403,
   not_found: 404,
   conflict: 409,
   owns_shared_vault: 409,
@@ -37,6 +42,7 @@ const STATUS: Record<ErrorCode, number> = {
   rate_limited: 429,
   internal: 500,
   misconfigured: 503,
+  challenge_unavailable: 503,
 };
 
 export class ApiError extends Error {

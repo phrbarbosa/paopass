@@ -57,7 +57,7 @@ import type { ExportFile } from "../import/paopass.ts";
 import { TRASHED_TAG } from "../import/protonpass.ts";
 import { type ItemPayload, searchableText } from "../items/model.ts";
 import { ATTACHMENT_ID, sanitizePayload } from "../items/sanitize.ts";
-import { Api, ApiError, type Tokens } from "./api.ts";
+import { Api, ApiError, type ChallengeHandler, type Tokens } from "./api.ts";
 import { type DeviceKey, generateDeviceKey, jwkThumbprint, signDeviceLogin } from "./device.ts";
 import type {
   AuthenticationResponseJSON,
@@ -126,6 +126,12 @@ export interface Platform {
   fetch?: typeof fetch;
   localKdf?: LocalKdf;
   onSessionLost?: () => void;
+  /**
+   * Bot check (Cloudflare Turnstile) for login, registration and recovery when the instance has
+   * bot protection: show the challenge page of `origin` and resolve with its token. Called at most
+   * once per request; without it a `challenge_required` ApiError is thrown.
+   */
+  challenge?: ChallengeHandler;
 }
 
 // ---------- persisted state ----------
@@ -304,7 +310,7 @@ function tokensFrom(s: { accessToken: string; refreshToken: string; expiresIn: n
 }
 
 function makeApi(p: Platform, onTokens?: (t: Tokens) => Promise<void>): Api {
-  return new Api({ baseUrl: p.baseUrl, fetch: p.fetch, onSessionLost: p.onSessionLost, onTokens });
+  return new Api({ baseUrl: p.baseUrl, fetch: p.fetch, challenge: p.challenge, onSessionLost: p.onSessionLost, onTokens });
 }
 
 const refreshAad = (userId: string) => aad("local-refresh-token", userId);

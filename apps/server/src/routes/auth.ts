@@ -6,6 +6,7 @@ import { isGuardAbort } from "../lib/account-deletion.ts";
 import { requireAuth } from "../lib/auth.ts";
 import { auditBatch, AuditLog, auditStmt, writeAudit } from "../lib/audit.ts";
 import { requireTwoFactor, sessionMaxMs } from "../lib/config.ts";
+import { requireChallenge } from "../lib/challenge.ts";
 import { ApiError } from "../lib/errors.ts";
 import { identifiers, opaqueInput, opaqueServer } from "../lib/opaque.ts";
 import { requestBodyHash, verifyProof } from "../lib/proof.ts";
@@ -113,6 +114,8 @@ auth.post("/register/start", async (c) => {
   const body = await json(c.req.raw, RegisterStart);
   // Nothing to check without an invite or a bootstrap token: refuse before spending a limiter call.
   if (body.bootstrap === undefined && body.invite === undefined) throw new ApiError("forbidden", "an invite is required");
+  // Bot check (when enabled) before any Durable Object or D1 call.
+  await requireChallenge(c, "register");
   await enforce(c.env, "register:ip", ipKey(c.req.raw), LIMITS.registerIp, { req: c.req.raw, userId: null });
 
   let role: Role;
@@ -239,6 +242,8 @@ auth.post("/register/finish", async (c) => {
 
 auth.post("/login/start", async (c) => {
   const body = await json(c.req.raw, LoginStart);
+  // Bot check (when enabled) before any Durable Object or D1 call.
+  await requireChallenge(c, "login");
   const ip = ipKey(c.req.raw);
   const audit = { req: c.req.raw, userId: null };
   await enforce(c.env, "login:ip", ip, LIMITS.loginIp, audit);

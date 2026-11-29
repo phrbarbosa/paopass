@@ -51,6 +51,7 @@ export default tseslint.config(
             "apps/*/scripts/*.mjs",
             "apps/web/public/*.js",
             "apps/server/vitest.config.ts",
+            "apps/challenge/vitest.config.ts",
             "apps/web/vite.config.ts",
             "apps/web/playwright.config.ts",
             "apps/web/playwright.ext.config.ts",

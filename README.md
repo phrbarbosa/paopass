@@ -55,7 +55,9 @@ modern cryptographic design: no Bitwarden code, no Bitwarden protocol.
   (isolated in an extension-origin iframe), save/update prompts, generated passwords, aliases.
 - **Account security**: two-factor with TOTP or security keys/passkeys (WebAuthn), Recovery Kit,
   device setup codes (QR), sign out other devices, master password change, tamper-evident
-  activity log (hash chain verified in the client), e-mail alerts.
+  activity log (hash chain verified in the client), e-mail alerts, optional bot protection
+  (Cloudflare Turnstile on sign-in, sign-up, recovery and Send links, served from its own origin so
+  no third-party script runs in the vault).
 - **Tools**: password generator, password health (weak, reused, breached via k-anonymity),
   e-mail aliases, expiring Send links, encrypted export, guided import from Proton Pass,
   Bitwarden and browsers.
@@ -104,6 +106,7 @@ packages/core     TypeScript, no DOM: crypto, item model, importers, sync engine
 packages/ui       Svelte 5 design system: tokens, accessible theme engine, components
 apps/server       Cloudflare Worker (Hono): API, e-mail alias handler, cron; D1 + Durable Objects + R2
 apps/web          Svelte 5 PWA web vault, served by the same Worker as static assets
+apps/challenge    optional bot-check page (Cloudflare Turnstile) on its own origin: a second tiny Worker
 apps/extension    WXT MV3 extension for Chrome and Firefox
 branding/         white-label brand folders (default, example)
 docs/             crypto spec, threat model, security and design docs, self-hosting, migration

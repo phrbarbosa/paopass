@@ -8,7 +8,7 @@
     "vendor": "node scripts/vendor-opaque.mjs",
     "predev": "node scripts/vendor-opaque.mjs",
     "dev": "wrangler dev",
-    "deploy": "pnpm --filter @paopass/web build && node scripts/vendor-opaque.mjs && wrangler deploy -c wrangler.production.jsonc",
+    "deploy": "node scripts/deploy.mjs",
     "types": "wrangler types",
     "typecheck": "node scripts/vendor-opaque.mjs && wrangler types && tsc --noEmit",
     "pretest": "node scripts/vendor-opaque.mjs",

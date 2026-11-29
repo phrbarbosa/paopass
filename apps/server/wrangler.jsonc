@@ -31,6 +31,9 @@
     // "true": accounts without a second factor (TOTP or WebAuthn) can read but not change data
     // until they enrol one.
     "REQUIRE_2FA": "false",
+    // Bot protection (optional): origin of the Turnstile challenge page (apps/challenge), e.g.
+    // "https://verify.example.com", together with the secret TURNSTILE_SECRET. Empty = off.
+    "CHALLENGE_ORIGIN": "",
   },
   // Attachments (optional). R2's free tier is 10 GB; enabling R2 may require a payment method
   // on the account. Without this binding the server simply reports attachments as disabled.
@@ -58,4 +61,5 @@
   "ratelimits": [{ "name": "ACCOUNT_LIMITER", "namespace_id": "8701", "simple": { "limit": 600, "period": 60 } }],
   // Secrets (wrangler secret put): OPAQUE_SERVER_SETUP, TOKEN_KEY, BOOTSTRAP_TOKEN
   // Optional during a TOKEN_KEY rotation: TOKEN_KEY_PREVIOUS (old key, verification only)
+  // Optional with CHALLENGE_ORIGIN: TURNSTILE_SECRET (Turnstile widget secret key)
 }
