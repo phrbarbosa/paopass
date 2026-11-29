@@ -81,6 +81,8 @@ Registry packs run alongside: `p/owasp-top-ten`, `p/typescript`, `p/javascript`,
 Hooks can be skipped locally (`LEFTHOOK=0`); the same checks run in CI, so skipping only moves the
 failure.
 
+<a id="pipeline"></a>
+
 ## 5. Pipeline
 
 `scripts/ci/run.mjs` runs locally (`pnpm run ci:quick`, `pnpm run ci:full`) and on GitHub Actions
@@ -94,6 +96,7 @@ and low findings are warnings. A Docker step that can't run counts as a failure 
 | Step id      | Stage | Tool (pinned)                | What it catches                                                                                                                 | Fails on                                           |
 | ------------ | ----- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `config`     | quick | `scripts/check-config.mjs`   | Instance data or remote bindings in `wrangler.jsonc`, tracked secret files, unpinned Actions/images, expired scanner exceptions | any problem                                        |
+| `docs`       | quick | `scripts/check-docs.mjs`     | Broken relative links and #anchors in Markdown, backticked repo paths git doesn't track, unknown `pnpm run` scripts             | any problem                                        |
 | `format`     | quick | Prettier                     | Unformatted files                                                                                                               | any                                                |
 | `lint`       | quick | ESLint + security plugins    | XSS sinks, eval, weak randomness, promise misuse                                                                                | any error or warning                               |
 | `i18n`       | quick | `scripts/i18n-check.mjs`     | Untranslated UI strings                                                                                                         | any                                                |
@@ -168,6 +171,8 @@ reproducibility check before it packages anything, so a tag that fails them prod
 **Gaps**: no release has been tagged yet; extension packages are not signed by the browser stores
 (operators build them, or sign the Firefox build as unlisted); there is no in-browser verification
 of the web-vault bundle (Settings → About links the build's file hashes to compare by hand).
+
+<a id="branch-protection"></a>
 
 ## 9. Branch protection (to configure once the repository is public)
 

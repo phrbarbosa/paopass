@@ -13,12 +13,18 @@
  *
  * They reach web-ext through its environment, never the command line. Mozilla requires a new
  * version for every upload: bump "version" in apps/extension/package.json first.
+ *
+ * Add-on ID: AMO requires it to be unique across all developers, so this build uses an ID of
+ * your own instead of paopass@paopass.dev (reserved for an official listing): PAOPASS_GECKO_ID
+ * if set, else apps/extension/.gecko-id, generated once as a {GUID} (gitignored). Keep that file:
+ * Firefox only updates an installed add-on from a build with the same ID.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { operatorGeckoId } from "./lib/gecko-id.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const file = process.env.AMO_CREDENTIALS ?? join(homedir(), ".amo-credentials");
@@ -41,9 +47,25 @@ if (!env.WEB_EXT_API_KEY || !env.WEB_EXT_API_SECRET) {
 }
 if (!/^user:\d+:\d+$/.test(env.WEB_EXT_API_KEY)) die("WEB_EXT_API_KEY should look like user:12345:67 (the JWT issuer)");
 
+let gecko;
+try {
+  gecko = operatorGeckoId({ file: join(root, ".gecko-id") });
+} catch (e) {
+  die(e.message);
+}
+if (gecko.created) console.log(`Generated your add-on ID ${gecko.id} in ${gecko.source} (gitignored: keep it, updates need the same ID).`);
+else console.log(`Add-on ID ${gecko.id} (from ${gecko.source}).`);
+
 const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
 console.log(`Building the Firefox extension ${version}…`);
-execFileSync("pnpm", ["exec", "wxt", "build", "-b", "firefox", "--mv3"], { cwd: root, stdio: "inherit" });
+execFileSync("pnpm", ["exec", "wxt", "build", "-b", "firefox", "--mv3"], {
+  cwd: root,
+  stdio: "inherit",
+  env: { ...process.env, PAOPASS_GECKO_ID: gecko.id },
+});
+const built = JSON.parse(readFileSync(join(root, ".output", "firefox-mv3", "manifest.json"), "utf8"));
+if (built.browser_specific_settings?.gecko?.id !== gecko.id)
+  die(`the build has add-on ID ${built.browser_specific_settings?.gecko?.id}, not ${gecko.id}`);
 
 const out = join(root, ".output", "signed");
 console.log("Uploading to addons.mozilla.org for signing (unlisted; usually a few minutes)…");
@@ -54,7 +76,15 @@ try {
     { cwd: root, stdio: "inherit", env },
   );
 } catch {
-  die(`signing failed. If it says the version already exists, bump "version" in apps/extension/package.json (now ${version}).`);
+  die(
+    [
+      "signing failed.",
+      `  • "version already exists": bump "version" in apps/extension/package.json (now ${version}).`,
+      `  • "Duplicate add-on ID" / the ID is already in use: ${gecko.id} belongs to another AMO account. Each`,
+      `    operator needs an ID of their own: unset PAOPASS_GECKO_ID or delete ${join(root, ".gecko-id")} to get a`,
+      "    new one (Firefox then treats it as a different add-on: install the new .xpi, remove the old one).",
+    ].join("\n"),
+  );
 }
 const xpi = existsSync(out)
   ? readdirSync(out)

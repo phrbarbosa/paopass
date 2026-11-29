@@ -2,7 +2,7 @@
 // PaoPass local CI/CD pipeline — the same pipeline runs on GitHub Actions (.github/workflows/ci.yml).
 //
 //   pnpm run ci            # = quick
-//   pnpm run ci:quick      # config, format, lint, types, unit tests, secrets, SCA, SAST, Actions
+//   pnpm run ci:quick      # config, docs, format, lint, types, unit tests, secrets, SCA, SAST, Actions
 //   pnpm run ci:full       # quick + build, SBOM, licenses, web-ext, e2e + axe, ZAP DAST, mutation
 //   node scripts/ci/run.mjs full --only zap,semgrep     # subset
 //   node scripts/ci/run.mjs full --skip mutation
@@ -103,6 +103,17 @@ const steps = [
     run: () => exitResult(sh("node", ["scripts/check-config.mjs"], { id: "config" })),
   },
   {
+    id: "docs",
+    title: "Docs guard: links, anchors, repo paths and pnpm scripts resolve",
+    category: "Configuration",
+    tool: "check-docs",
+    stage: "quick",
+    run: () => {
+      const r = sh("node", ["scripts/check-docs.mjs"], { id: "docs" });
+      return exitResult(r, { metric: r.stdout.match(/check-docs: (.*)/)?.[1] });
+    },
+  },
+  {
     id: "format",
     title: "Formatting",
     category: "Code quality",
@@ -157,16 +168,18 @@ const steps = [
       const web = sh("pnpm", ["--filter", "@paopass/web", "run", "test"], { id: "unit" });
       const ext = sh("pnpm", ["--filter", "@paopass/extension", "run", "test"], { id: "unit" });
       const challenge = sh("pnpm", ["--filter", "@paopass/challenge", "run", "test"], { id: "unit" });
-      const count = (s) => Number(s.match(/Tests\s+(\d+) passed/)?.[1] ?? 0);
+      // Operator scripts (backup, docs guard, ...): node:test, which reports "ℹ pass <n>".
+      const scripts = sh("pnpm", ["run", "test:scripts"], { id: "unit" });
+      const count = (s) => Number(s.match(/Tests\s+(\d+) passed/)?.[1] ?? s.match(/^ℹ pass (\d+)$/m)?.[1] ?? 0);
       const cov = readJson(join(root, "packages/core/coverage/coverage-summary.json"));
       const crypto = Object.entries(cov ?? {}).filter(([k]) => k.includes("/src/crypto/"));
       const sum = (key) => {
         const t = crypto.reduce((a, [, v]) => [a[0] + v[key].covered, a[1] + v[key].total], [0, 0]);
         return t[1] ? (100 * t[0]) / t[1] : 0;
       };
-      const tests = [core, server, ui, web, ext, challenge].reduce((n, r) => n + count(r.stdout), 0);
+      const tests = [core, server, ui, web, ext, challenge, scripts].reduce((n, r) => n + count(r.stdout), 0);
       return {
-        status: [core, server, ui, web, ext, challenge].every((r) => r.code === 0) ? "pass" : "fail",
+        status: [core, server, ui, web, ext, challenge, scripts].every((r) => r.code === 0) ? "pass" : "fail",
         findings: zero(),
         metric: `${tests} tests; crypto coverage ${sum("lines").toFixed(1)}% lines / ${sum("branches").toFixed(1)}% branches`,
         data: { tests, cryptoLines: sum("lines"), cryptoBranches: sum("branches"), coreLines: cov?.total?.lines?.pct },

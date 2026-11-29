@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // External, low-intensity check of a deployed instance — what an attacker sees from outside.
 //
-//   pnpm run audit:prod vault.example.com [--workers-dev <account-subdomain>] [--alias-domain <domain>] [--challenge-host <host>]
+//   pnpm run audit:prod vault.example.com [--workers-dev <account-subdomain>] [--alias-domain <domain>] [--challenge-host <host>] [--zone <zone>]
+//
+// DNS checks (CAA, DNSSEC, SPF, DMARC) run on the zone: the registrable domain of the host
+// (Public Suffix List: pass.example.com.br → example.com.br), or --zone for a delegated subzone.
 //
 // Sends about 30 ordinary requests (no brute force, no login attempts, nothing that consumes
 // rate-limit buckets of real accounts) and a few public DNS queries. Writes
@@ -11,12 +14,14 @@ import { resolveCaa, resolveMx, resolveTxt } from "node:dns/promises";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import { connect } from "node:tls";
+import { zoneOf } from "./lib/zone.mjs";
 
-const args = process.argv.slice(2);
-const host = (args.find((a) => !a.startsWith("--")) ?? "").toLowerCase();
+const args = process.argv.slice(2).filter((a) => a !== "--");
+const VALUE_FLAGS = ["--workers-dev", "--alias-domain", "--challenge-host", "--zone"];
+const host = (args.find((a, i) => !a.startsWith("--") && !VALUE_FLAGS.includes(args[i - 1])) ?? "").toLowerCase();
 if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host)) {
   console.error(
-    "usage: pnpm run audit:prod <vault hostname> [--workers-dev <account-subdomain>] [--alias-domain <domain>] [--challenge-host <host>]",
+    "usage: pnpm run audit:prod <vault hostname> [--workers-dev <account-subdomain>] [--alias-domain <domain>] [--challenge-host <host>] [--zone <zone>]",
   );
   process.exit(2);
 }
@@ -37,7 +42,14 @@ const check = (area, name, status, detail = "") => {
   );
 };
 const req = (path, init = {}) => fetch(`${base}${path}`, { redirect: "manual", signal: AbortSignal.timeout(15000), ...init });
-const zone = host.split(".").slice(-2).join(".");
+const zIdx = args.indexOf("--zone");
+let zone;
+try {
+  zone = zoneOf(host, zIdx >= 0 ? (args[zIdx + 1] ?? "") || undefined : undefined);
+} catch (e) {
+  console.error(e.message);
+  process.exit(2);
+}
 
 // TLS: which protocol versions does the edge accept?
 async function tlsAccepts(version) {

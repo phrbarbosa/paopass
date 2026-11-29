@@ -2,8 +2,8 @@
 // Encrypted off-site backup of the instance database (ciphertext + metadata only; see
 // docs/security/backup-restore.md). Attachments in R2 are copied separately (rclone/S3 API).
 //
-//   pnpm run backup                       → backups/paopass-<date>.sql.ppb (asks for a passphrase)
-//   pnpm run backup -- --decrypt <file>   → writes <file>.sql next to it
+//   pnpm run backup                    → backups/paopass-<UTC timestamp>.sql.ppb (asks for a passphrase)
+//   pnpm run backup --decrypt <file>   → writes <file>.sql next to it
 //
 // Format "PPB1": magic(4) ‖ scrypt salt(16) ‖ AES-256-GCM nonce(12) ‖ ciphertext+tag.
 // Key = scrypt(passphrase, salt, N=2^17, r=8, p=1). Nothing here is sent anywhere.
@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { stdin, stdout } from "node:process";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { backupName, parseBackupArgs } from "./lib/backup-args.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const server = join(root, "apps/server");
@@ -39,9 +40,9 @@ async function askHidden(q) {
   return s;
 }
 
-const args = process.argv.slice(2);
-if (args[0] === "--decrypt") {
-  const file = args[1];
+const args = parseBackupArgs(process.argv.slice(2));
+if (args.mode === "decrypt") {
+  const file = args.file;
   const buf = readFileSync(file);
   if (!buf.subarray(0, 4).equals(MAGIC)) throw new Error("not a PaoPass backup (PPB1)");
   const key = kdf(await askHidden("Backup passphrase: "), buf.subarray(4, 20));
@@ -61,7 +62,6 @@ if (pw.length < 12) throw new Error("passphrase too short");
 if ((await askHidden("Repeat it: ")) !== pw) throw new Error("passphrases don't match");
 
 mkdirSync(join(root, "backups"), { recursive: true });
-const stamp = new Date().toISOString().slice(0, 10);
 const tmp = join(root, "backups", `.export-${randomBytes(6).toString("hex")}.sql`);
 process.umask(0o077); // the temporary plaintext export (and anything wrangler writes) is owner-only
 for (const sig of ["SIGINT", "SIGTERM"])
@@ -75,9 +75,10 @@ try {
   const nonce = randomBytes(12);
   const c = createCipheriv("aes-256-gcm", kdf(pw, salt), nonce, { authTagLength: 16 });
   const ct = Buffer.concat([c.update(gzipSync(readFileSync(tmp))), c.final()]);
-  const out = join(root, "backups", `paopass-${stamp}.sql.ppb`);
-  writeFileSync(out, Buffer.concat([MAGIC, salt, nonce, ct, c.getAuthTag()]), { mode: 0o600 });
-  console.log(`backup → ${out}\nKeep the passphrase apart from the file. Test a restore: pnpm run backup -- --decrypt ${out}`);
+  const out = join(root, "backups", backupName());
+  // wx: a backup never overwrites another one.
+  writeFileSync(out, Buffer.concat([MAGIC, salt, nonce, ct, c.getAuthTag()]), { mode: 0o600, flag: "wx" });
+  console.log(`backup → ${out}\nKeep the passphrase apart from the file. Test a restore: pnpm run backup --decrypt ${out}`);
 } finally {
   rmSync(tmp, { force: true });
 }

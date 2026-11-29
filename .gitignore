@@ -22,7 +22,8 @@ coverage/
 branding/custom/
 packages/ui/types/
 backups/
-release/
+/release/
 .svelte-kit/
 apps/server/instance-secrets-*.json
+apps/extension/.gecko-id
 .sota/

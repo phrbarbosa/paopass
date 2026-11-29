@@ -4,20 +4,20 @@
 > Node v24.13.1, pnpm 11.24.0, total 14.3 min. Overall: **⚠️ warnings**.
 > Every number below is produced by the tools themselves; this file is regenerated, never edited by hand.
 
-[![secrets · gitleaks: 0 leaks](https://img.shields.io/badge/secrets%20%C2%B7%20gitleaks-0%20leaks-2ea043)](docs/security/report.md)
-[![secrets · trufflehog: 0 found](https://img.shields.io/badge/secrets%20%C2%B7%20trufflehog-0%20found-2ea043)](docs/security/report.md)
-[![OSV-Scanner: 0 vulns](https://img.shields.io/badge/OSV--Scanner-0%20vulns-2ea043)](docs/security/report.md)
-[![Trivy: 0 findings](https://img.shields.io/badge/Trivy-0%20findings-2ea043)](docs/security/report.md)
-[![SBOM · Grype: 0 vulns](https://img.shields.io/badge/SBOM%20%C2%B7%20Grype-0%20vulns-2ea043)](docs/security/report.md)
-[![Semgrep SAST: 0 findings](https://img.shields.io/badge/Semgrep%20SAST-0%20findings-2ea043)](docs/security/report.md)
-[![ESLint security: 0 errors](https://img.shields.io/badge/ESLint%20security-0%20errors-2ea043)](docs/security/report.md)
-[![OWASP ZAP DAST: 0 high · 0 medium](https://img.shields.io/badge/OWASP%20ZAP%20DAST-0%20high%20%C2%B7%200%20medium-d29922)](docs/security/report.md)
-[![Actions audit · zizmor: 0 findings](https://img.shields.io/badge/Actions%20audit%20%C2%B7%20zizmor-0%20findings-2ea043)](docs/security/report.md)
-[![tests: 579 passed](https://img.shields.io/badge/tests-579%20passed-2ea043)](docs/security/report.md)
-[![crypto coverage: 99%](https://img.shields.io/badge/crypto%20coverage-99%25-2ea043)](docs/security/report.md)
-[![mutation score: 79%](https://img.shields.io/badge/mutation%20score-79%25-2ea043)](docs/security/report.md)
-[![WCAG 2.2 AA · axe: 0 violations](https://img.shields.io/badge/WCAG%202.2%20AA%20%C2%B7%20axe-0%20violations-2ea043)](docs/security/report.md)
-[![licenses: AGPL-compatible](https://img.shields.io/badge/licenses-AGPL--compatible-2ea043)](docs/security/report.md)
+[![secrets · gitleaks: 0 leaks](https://img.shields.io/badge/secrets%20%C2%B7%20gitleaks-0%20leaks-2ea043)](report.md)
+[![secrets · trufflehog: 0 found](https://img.shields.io/badge/secrets%20%C2%B7%20trufflehog-0%20found-2ea043)](report.md)
+[![OSV-Scanner: 0 vulns](https://img.shields.io/badge/OSV--Scanner-0%20vulns-2ea043)](report.md)
+[![Trivy: 0 findings](https://img.shields.io/badge/Trivy-0%20findings-2ea043)](report.md)
+[![SBOM · Grype: 0 vulns](https://img.shields.io/badge/SBOM%20%C2%B7%20Grype-0%20vulns-2ea043)](report.md)
+[![Semgrep SAST: 0 findings](https://img.shields.io/badge/Semgrep%20SAST-0%20findings-2ea043)](report.md)
+[![ESLint security: 0 errors](https://img.shields.io/badge/ESLint%20security-0%20errors-2ea043)](report.md)
+[![OWASP ZAP DAST: 0 high · 0 medium](https://img.shields.io/badge/OWASP%20ZAP%20DAST-0%20high%20%C2%B7%200%20medium-d29922)](report.md)
+[![Actions audit · zizmor: 0 findings](https://img.shields.io/badge/Actions%20audit%20%C2%B7%20zizmor-0%20findings-2ea043)](report.md)
+[![tests: 579 passed](https://img.shields.io/badge/tests-579%20passed-2ea043)](report.md)
+[![crypto coverage: 99%](https://img.shields.io/badge/crypto%20coverage-99%25-2ea043)](report.md)
+[![mutation score: 79%](https://img.shields.io/badge/mutation%20score-79%25-2ea043)](report.md)
+[![WCAG 2.2 AA · axe: 0 violations](https://img.shields.io/badge/WCAG%202.2%20AA%20%C2%B7%20axe-0%20violations-2ea043)](report.md)
+[![licenses: AGPL-compatible](https://img.shields.io/badge/licenses-AGPL--compatible-2ea043)](report.md)
 
 ## Results
 
@@ -56,7 +56,7 @@ as exceptions with a reason and an expiry date (`osv-scanner.toml`, `.trivyignor
 ## How the tools are run
 
 - Every third-party scanner runs in a container **pinned by image digest** (`scripts/ci/tools.json`);
-  JavaScript tools are pinned by `pnpm-lock.yaml`. Dependencies must be at least 3 days old and
+  JavaScript tools are pinned by `pnpm-lock.yaml`. Dependencies must be at least 7 days old and
   may not lose provenance between versions (`pnpm-workspace.yaml`: `minimumReleaseAge`, `trustPolicy`).
 - **Secrets**: gitleaks (default rules + PaoPass Secret Key / Recovery Key / instance-secret rules)
   over the full git history and the working tree; TruffleHog over the history.

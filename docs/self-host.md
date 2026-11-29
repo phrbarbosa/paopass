@@ -39,7 +39,9 @@ Last, it prints the setup token for [step 2](#2-create-the-owner-account).
 The generated `apps/server/wrangler.production.jsonc` is gitignored: it is your instance config.
 
 > **Never rotate `OPAQUE_SERVER_SETUP`.** Every account's login depends on it. Back it up in
-> a safe place (it is not needed to decrypt anything, only to log in).
+> a safe place (it is not needed to decrypt anything, only to log in). Setup saves it, with
+> `TOKEN_KEY`, to `apps/server/instance-secrets-<host>.json` (readable only by you, gitignored):
+> move that file to offline storage and delete it from this computer.
 
 ## 2. Create the owner account
 
@@ -152,7 +154,11 @@ pnpm --filter @paopass/extension build
      `WEB_EXT_API_KEY=user:…` and `WEB_EXT_API_SECRET=…` on two lines.
   3. Run `pnpm --filter @paopass/extension run sign:firefox`, then in Firefox open
      `about:addons` → gear icon → **Install Add-on From File…** and pick the `.xpi` it prints.
-     Every new upload needs a new `version` in `apps/extension/package.json`.
+     Every new upload needs a new `version` in `apps/extension/package.json`. Add-on IDs are
+     unique across all of addons.mozilla.org, so the first run gives your build an ID of its own
+     (`{…}`, saved in `apps/extension/.gecko-id`, gitignored; or set `PAOPASS_GECKO_ID`) instead
+     of `paopass@paopass.dev`, which is reserved for an official listing. Keep that file: Firefox
+     only updates an installed add-on from a build with the same ID.
 
 Open the popup and enter `https://pass.example.com`, then log in with e-mail, master password and
 Secret Key. Faster: paste a `PPS1-` setup code (web vault → Settings → Security → Add a device)

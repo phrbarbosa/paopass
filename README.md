@@ -157,7 +157,9 @@ license doesn't require it, but please keep it.
 
 ## Security assurance
 
-Every commit runs the same pipeline locally (`pnpm run ci:full`, git hooks) and on GitHub Actions.
+Git hooks run a subset on every commit (secrets, config guard, ESLint, Prettier) and
+`pnpm run ci:quick` before every push; the full pipeline, `pnpm run ci:full`, runs on demand
+locally and on GitHub Actions for every pull request and push to `main`.
 Scanners run in containers pinned by image digest; JavaScript tools are pinned by the lockfile.
 The badges above are generated from the last run by `pnpm run report` — nothing is typed by hand.
 The full results, tool versions and how to reproduce them are in
