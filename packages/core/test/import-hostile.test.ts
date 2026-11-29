@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 import { strToU8, zipSync } from "fflate";
 import { ImportError, importFile } from "../src/import/index.ts";
+import { decryptExport } from "../src/import/paopass.ts";
 import { parseCsv } from "../src/import/csv.ts";
 import { ITEM_TYPES, searchableText, type ItemPayload } from "../src/items/model.ts";
 import { loginMatches } from "../src/items/match.ts";
@@ -310,5 +311,36 @@ describe("sanitizePayload", () => {
         },
       ),
     );
+  });
+});
+
+describe("encrypted export header", () => {
+  const header = (mem: number, t: number, p: number) => {
+    const b = new Uint8Array(64);
+    b.set([0x50, 0x50, 0x58, 0x31]); // "PPX1"
+    const dv = new DataView(b.buffer);
+    dv.setUint32(20, mem);
+    dv.setUint32(24, t);
+    dv.setUint32(28, p);
+    return b;
+  };
+  it("refuses KDF parameters a hostile file uses to exhaust memory or CPU, before running the KDF", async () => {
+    let ran = 0;
+    const kdf = async () => {
+      ran++;
+      return new Uint8Array(32);
+    };
+    for (const [mem, t, p] of [
+      [1 << 20, 3, 4], // 1 GiB
+      [65536, 20, 4],
+      [65536, 3, 16],
+      [65536, 0, 4],
+      [65536, 3, 0],
+    ] as const)
+      await expect(decryptExport(header(mem, t, p), "pw", kdf)).rejects.toMatchObject({ code: "corrupt" });
+    expect(ran).toBe(0);
+    // what PaoPass writes is accepted (and then fails on the password, not the header)
+    await expect(decryptExport(header(65536, 3, 4), "pw", kdf)).rejects.toMatchObject({ code: "bad_password" });
+    expect(ran).toBe(1);
   });
 });

@@ -40,8 +40,10 @@ export function isEncryptedExport(b: Uint8Array): boolean {
 export async function decryptExport(b: Uint8Array, password: string, kdf: ExportKdf = argon): Promise<ExportFile> {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const p = { mem: dv.getUint32(20), t: dv.getUint32(24), p: dv.getUint32(28) };
-  // Refuse absurd parameters from a hostile file (memory/CPU exhaustion).
-  if (p.mem > 1 << 20 || p.t > 20 || p.p > 16 || p.mem < 8 * p.p) throw new ImportError("Unsupported export parameters.", "corrupt");
+  // Refuse absurd parameters from a hostile file (memory/CPU exhaustion). PaoPass writes
+  // 64 MiB / t=3 / p=4; allow up to 4× that memory for future versions, nothing more.
+  if (p.mem > 1 << 18 || p.t > 10 || p.p > 8 || p.t < 1 || p.p < 1 || p.mem < 8 * p.p)
+    throw new ImportError("Unsupported export parameters.", "corrupt");
   const key = await importKey(await kdf(password.normalize("NFKC"), b.subarray(4, 20), p));
   try {
     return JSON.parse(fromUtf8(await decrypt(key, b.subarray(32), aad("export"))));
