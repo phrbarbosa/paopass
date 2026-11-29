@@ -1043,3 +1043,25 @@ describe("authorization matrix: members who left and vaults that are gone", () =
     expect(await status(req(f.X, "POST", "/vaults", { id: V, meta: B, sealedKey: B }))).toBe(409);
   });
 });
+
+describe("authorization matrix: no side effects on refusal", () => {
+  it("a role change for someone who isn't a member changes nothing (no manifest bump)", async () => {
+    const f = await fixture();
+    const before = await vaultRow(f.S);
+    const v = (before as { manifest_version: number }).manifest_version;
+    const r = await req(f.M, "PUT", `/vaults/${f.S}/members/${f.X.userId}`, { role: "write", manifest: "bogus", manifestVersion: v + 1 });
+    expect(r.status).toBe(409);
+    expect(await vaultRow(f.S)).toEqual(before);
+  });
+
+  it("a deleted attachment is not served while its file waits in the deletion queue", async () => {
+    const f = await fixture();
+    const aid = crypto.randomUUID();
+    expect(await status(upload(f.X, pv(f.X), aid, f.itemX.id))).toBe(201);
+    expect(await status(req(f.X, "GET", `/vaults/${pv(f.X)}/attachments/${aid}`))).toBe(200);
+    expect(await status(req(f.X, "DELETE", `/vaults/${pv(f.X)}/attachments/${aid}`))).toBe(204);
+    // the object is still in R2 until the cron drains r2_deletions
+    expect(await env.FILES!.head(`v/${pv(f.X)}/${aid}`)).not.toBeNull();
+    expect(await status(req(f.X, "GET", `/vaults/${pv(f.X)}/attachments/${aid}`))).toBe(404);
+  });
+});

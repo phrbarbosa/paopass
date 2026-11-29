@@ -106,8 +106,11 @@ members.put("/:vid/members/:uid", async (c) => {
   const db = c.env.DB;
   const res = await db.batch([
     db
-      .prepare("UPDATE vaults SET manifest = ?, manifest_version = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND manifest_version = ?")
-      .bind(body.manifest, body.manifestVersion, now(), vid, cur.manifest_version),
+      .prepare(
+        // Only when uid is a non-owner member: otherwise nothing changes (no manifest bump).
+        "UPDATE vaults SET manifest = ?, manifest_version = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND manifest_version = ? AND EXISTS (SELECT 1 FROM vault_members WHERE vault_id = ? AND user_id = ? AND role != 'owner')",
+      )
+      .bind(body.manifest, body.manifestVersion, now(), vid, cur.manifest_version, vid, uid),
     db
       .prepare(
         "UPDATE vault_members SET role = ? WHERE vault_id = ? AND user_id = ? AND role != 'owner' AND (SELECT manifest FROM vaults WHERE id = ?) = ?",

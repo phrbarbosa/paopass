@@ -76,6 +76,10 @@ attachments.get("/:vid/attachments/:aid", async (c) => {
   const vid = v.parse(uuid, c.req.param("vid"));
   const aid = v.parse(uuid, c.req.param("aid"));
   await requireVaultRole(c.env, vid, c.get("auth").userId, "read");
+  // The database row is the source of truth: a deleted attachment's object waits in the R2
+  // deletion queue until the cron removes it and must not be served meanwhile.
+  const row = await c.env.DB.prepare("SELECT 1 AS x FROM attachments WHERE id = ? AND vault_id = ?").bind(aid, vid).first("x");
+  if (!row) throw new ApiError("not_found", "attachment not found");
   const obj = await filesBucket(c.env)!.get(keyOf(vid, aid));
   if (!obj) throw new ApiError("not_found", "attachment not found");
   return new Response(obj.body, {
