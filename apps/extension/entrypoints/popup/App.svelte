@@ -7,7 +7,16 @@
     registrableDomain,
     type ItemPayload,
   } from "@paopass/core";
-  import type { ConfirmInfo, FillResult, ItemSummary, LoginDraft, LoginResult, PendingSave, Status } from "../../lib/messages.ts";
+  import type {
+    ConfirmInfo,
+    FillResult,
+    ItemSummary,
+    LinkResult,
+    LoginDraft,
+    LoginResult,
+    PendingSave,
+    Status,
+  } from "../../lib/messages.ts";
   import { copy, rpc } from "../../lib/rpc.ts";
   import { currentLang, errorText, t, type Key } from "../../lib/i18n.ts";
   import { TYPE_ICON } from "../../lib/icons.ts";
@@ -187,10 +196,18 @@
     if (r) await c(r.code);
   }
 
-  async function linkHere(id: string) {
+  /** A link that needs the user to look at both addresses first (see `linkSite`). */
+  let linkAsk = $state<{ id: string; title: string; page: string; saved: string[]; vault?: string } | null>(null);
+
+  async function linkHere(id: string, confirm = false) {
     if (!tab?.id) return;
-    const r = await run(() => rpc<string>({ t: "linkSite", id, tabId: tab!.id! }));
+    const r = await run(() => rpc<LinkResult>({ t: "linkSite", id, tabId: tab!.id!, confirm }));
     if (!r) return;
+    if ("confirm" in r) {
+      linkAsk = { id, title: items.find((i) => i.id === id)?.title ?? "", ...r.confirm };
+      return;
+    }
+    linkAsk = null;
     await load();
     flash = t("linked", { host: siteHost });
     setTimeout(() => (flash = ""), 2500);
@@ -593,6 +610,7 @@
                   ? t("pending.update", { host: new URL(pendingSave.url).hostname })
                   : t("pending.new", { host: new URL(pendingSave.url).hostname })}
                 {#if pendingSave.username}<b class="mono">“{displayUsername(pendingSave.username)}”</b>{/if}
+                {#if pendingSave.existingId && pendingSave.vault}<br /><b>{t("inline.sharedVault", { vault: pendingSave.vault })}</b>{/if}
               </span>
               <div class="row">
                 <button
@@ -678,6 +696,21 @@
                       </li>
                     {/each}
                   </ul>
+                {/if}
+                {#if linkAsk}
+                  <div class="card dialog stack" role="alertdialog" aria-labelledby="link-ask-title" aria-describedby="link-ask-body">
+                    <div class="row warn">
+                      <Icon name="alert" /><strong id="link-ask-title">{t("site.askTitle", { title: linkAsk.title })}</strong>
+                    </div>
+                    <p id="link-ask-body" class="small" style="margin:0">
+                      {#if linkAsk.saved.length}{t("site.askOther", { saved: linkAsk.saved.join(", "), page: linkAsk.page })}{/if}
+                      {#if linkAsk.vault}{t("site.askShared", { vault: linkAsk.vault })}{/if}
+                    </p>
+                    <div class="row">
+                      <button class="primary" onclick={() => (linkAsk = null)}>{t("cancel")}</button>
+                      <button onclick={() => linkHere(linkAsk!.id, true)}>{t("site.askYes", { page: linkAsk.page })}</button>
+                    </div>
+                  </div>
                 {/if}
                 <div class="row"><button class="sm" onclick={newLogin}><Icon name="plus" size={14} />{t("site.new")}</button></div>
               </div>

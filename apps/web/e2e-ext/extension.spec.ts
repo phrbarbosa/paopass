@@ -461,6 +461,7 @@ test("the popup puts this site's logins first, covers subdomains, and links a re
   await ui.getByRole("button", { name: "Use here" }).click();
   await expect(ui.getByRole("heading", { name: /This site/ })).toBeVisible();
   await expect(ui.locator(".list.site").getByText("Acme intranet")).toBeVisible();
+  // A login without a website is linked to the whole domain at once (nothing else to compare).
   const linked = (await rpc(popup, { t: "item", id: created.data })).data;
   expect(linked.urls).toEqual([{ url: "https://intranet.acme.example" }]);
   // ...and, by the whole-domain rule, it now also matches other acme.example subdomains.
@@ -478,6 +479,64 @@ test("the popup puts this site's logins first, covers subdomains, and links a re
   expect((await rpc(popup, { t: "linkSite", id: created.data, tabId: 999_999 })).ok).toBe(false);
   await ui.close();
   await page.close();
+});
+
+test("a look-alike site is never linked without a warning that names both domains", async () => {
+  for (const host of ["https://bank.example/**", "https://bank.test/**", "http://bank.test/**", "https://bank.netlify.app/**"])
+    await ctx.route(host, (r) => r.fulfill({ contentType: "text/html", body: LOGIN_PAGE }));
+  const created = await rpc(popup, {
+    t: "createLogin",
+    draft: { title: "Bank", username: "ada", password: "bank-pass-1", url: "https://bank.example" },
+  });
+  expect(created.ok).toBe(true);
+  const urls = async () => (await rpc(popup, { t: "item", id: created.data })).data.urls;
+
+  // A free hosting subdomain with the same name is not even suggested.
+  const hosted = await ctx.newPage();
+  await hosted.goto("https://bank.netlify.app/login");
+  const hostedTab = await tabFor("https://bank.netlify.app/");
+  let list = await rpc(popup, { t: "list", tabUrl: hostedTab.url });
+  expect(list.data.find((i: any) => i.title === "Bank")).toMatchObject({ matches: false, related: false });
+  await hosted.close();
+
+  // Same name under another suffix: suggested, but linking asks first and changes nothing.
+  const page = await ctx.newPage();
+  await page.goto("https://bank.test/login");
+  const tab = await tabFor("https://bank.test/");
+  list = await rpc(popup, { t: "list", tabUrl: tab.url });
+  expect(list.data.find((i: any) => i.title === "Bank")).toMatchObject({ matches: false, related: true });
+  const ask = await rpc(popup, { t: "linkSite", id: created.data, tabId: tab.id });
+  expect(ask).toEqual({ ok: true, data: { confirm: { page: "bank.test", saved: ["bank.example"] } } });
+  expect(await urls()).toEqual([{ url: "https://bank.example/" }]);
+
+  // The popup shows both domains; Cancel is the default and keeps the login as it was.
+  const ui = await ctx.newPage();
+  await ui.goto(`chrome-extension://${extId}/popup.html?tab=${tab.id}`);
+  await ui.getByRole("button", { name: "Use here" }).click();
+  const dialog = ui.getByRole("alertdialog");
+  await expect(dialog).toContainText("This login is saved for bank.example. This page is bank.test: a different site.");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(await urls()).toEqual([{ url: "https://bank.example/" }]);
+  // Confirmed: linked to this host only, not to the whole look-alike domain.
+  await ui.getByRole("button", { name: "Use here" }).click();
+  await ui.getByRole("button", { name: "Yes, bank.test is genuine" }).click();
+  await expect(ui.locator(".list.site").getByText("Bank")).toBeVisible();
+  expect(await urls()).toEqual([{ url: "https://bank.example/" }, { url: "https://bank.test", match: "host" }]);
+  list = await rpc(popup, { t: "list", tabUrl: "https://login.bank.test/" });
+  expect(list.data.find((i: any) => i.title === "Bank")).toMatchObject({ matches: false });
+  await ui.close();
+  await page.close();
+
+  // Plain http pages are never linked.
+  const plain = await ctx.newPage();
+  await plain.goto("http://bank.test/login");
+  const plainTab = await tabFor("http://bank.test/");
+  expect(await rpc(popup, { t: "linkSite", id: created.data, tabId: plainTab.id, confirm: true })).toEqual({
+    ok: false,
+    error: "err.linkHttp",
+  });
+  await plain.close();
 });
 
 test("copied secrets are cleared from the clipboard by the background", async () => {

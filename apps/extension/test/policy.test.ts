@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allowedWith, fillDecision, fillDecisionNoSite, isLocalHost, sameSite } from "../lib/policy.ts";
+import { allowedWith, fillDecision, fillDecisionNoSite, isLocalHost, sameSite, updateTarget } from "../lib/policy.ts";
 
 const top = (frameUrl: string, matches = true) => fillDecision({ frameUrl, topUrl: frameUrl, isTop: true, matches });
 const sub = (frameUrl: string, topUrl: string | undefined, matches = true) => fillDecision({ frameUrl, topUrl, isTop: false, matches });
@@ -67,5 +67,20 @@ describe("fill policy", () => {
     expect(isLocalHost("localhost")).toBe(true);
     expect(isLocalHost("[::1]")).toBe(true);
     expect(isLocalHost("localhost.evil.com")).toBe(false);
+  });
+});
+
+describe("updateTarget", () => {
+  const personal = { id: "mine", shared: false, username: "ana@example.com", password: "old" };
+  const planted = { id: "planted", shared: true, username: "ana@example.com", password: "x" };
+  it("prefers the user's own login over a same-username login in a shared vault", () => {
+    expect(updateTarget([planted, personal], "ana@example.com")?.id).toBe("mine");
+    expect(updateTarget([personal, planted], "ana@example.com")?.id).toBe("mine");
+  });
+  it("still finds a shared login when it is the only match (the prompt names the vault)", () => {
+    expect(updateTarget([planted], "ana@example.com")?.id).toBe("planted");
+    expect(updateTarget([planted], "bob@example.com")).toBeUndefined();
+    expect(updateTarget([planted], "")?.id).toBe("planted");
+    expect(updateTarget([planted, personal], "")).toBeUndefined();
   });
 });

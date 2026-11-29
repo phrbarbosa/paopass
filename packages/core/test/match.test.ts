@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loginMatches, loginRelated, registrableDomain, siteKeyword, urlMatches } from "../src/items/match.ts";
+import { loginMatches, loginRelated, registrableDomain, savedDomains, siteKeyword, urlMatches } from "../src/items/match.ts";
 
 describe("URL matching", () => {
   it("matches the same registrable domain by default", () => {
@@ -65,6 +65,31 @@ describe("URL matching", () => {
     expect(siteKeyword("http://localhost:3000")).toBeNull();
     expect(siteKeyword("https://ab.io")).toBeNull();
     expect(siteKeyword("file:///etc/passwd")).toBeNull();
+    // Free hosting suffixes: anyone can register "nubank.netlify.app".
+    for (const page of [
+      "https://nubank.netlify.app/login",
+      "https://bank.pages.dev",
+      "https://itau.vercel.app",
+      "https://example.github.io",
+    ])
+      expect(siteKeyword(page)).toBeNull();
+  });
+
+  it("does not suggest logins to look-alike pages by substring", () => {
+    const base = { type: "login" as const, createdAt: 0, updatedAt: 0 };
+    const paypal = { ...base, title: "PayPal", urls: [{ url: "https://www.paypal.com" }] };
+    // "pal" is inside "paypal", but it is another site.
+    expect(loginRelated(paypal, "https://pal.com.br/signin")).toBe(false);
+    expect(loginRelated({ ...base, title: "Itaú" }, "https://ita.com.br")).toBe(false);
+    // Hosting suffixes never get suggestions.
+    expect(loginRelated({ ...base, title: "Nubank", urls: [{ url: "https://nubank.com.br" }] }, "https://nubank.netlify.app")).toBe(false);
+    // Same name under another suffix is still suggested (example.com ↔ example.app): the popup
+    // asks for a confirmation naming both domains before linking (savedDomains).
+    expect(loginRelated(paypal, "https://paypal.co/signin")).toBe(true);
+    expect(savedDomains(paypal)).toEqual(["paypal.com"]);
+    expect(savedDomains({ ...base, title: "x" })).toEqual([]);
+    // Accents and case in titles.
+    expect(loginRelated({ ...base, title: "Itaú Unibanco" }, "https://www.itau.com.br")).toBe(true);
   });
 
   it("suggests related logins without treating them as matches", () => {

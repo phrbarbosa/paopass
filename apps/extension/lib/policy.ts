@@ -104,3 +104,22 @@ export function pickFillFrame<T extends { frameId: number; hasLogin: boolean; fo
     [...frames].sort((a, b) => a.frameId - b.frameId).find((f) => f.hasLogin)
   );
 }
+
+/** What the "save or update?" offer needs from each login that matches the page. */
+export interface UpdateCandidate {
+  id: string;
+  shared: boolean;
+  username: string;
+  password?: string;
+}
+
+/**
+ * The login a submitted form would update. Logins in the user's own vault come first: a member
+ * of a shared vault can plant a login for any site there under the victim's username, and an
+ * offer that quietly picks it would move the real password into that vault. When the only match
+ * is shared, the caller names the vault in the prompt.
+ */
+export function updateTarget<T extends UpdateCandidate>(logins: T[], username: string): T | undefined {
+  const ordered = [...logins].sort((a, b) => Number(a.shared) - Number(b.shared));
+  return ordered.find((l) => l.username === username || (!username && logins.length === 1));
+}

@@ -38,8 +38,13 @@ export interface ItemSummary {
   matches: boolean;
   /** Not for this page, but its title or website looks related (a suggestion to link it). */
   related: boolean;
+  /** Name of the shared vault the item is in (undefined for the personal vault). */
+  sharedVault?: string;
   hasTotp: boolean;
 }
+
+/** Answer of `linkSite`: linked, or a confirmation to show first (another site is saved). */
+export type LinkResult = { linked: true } | { confirm: { page: string; saved: string[]; vault?: string } };
 
 export interface PendingSave {
   url: string;
@@ -47,6 +52,8 @@ export interface PendingSave {
   password: string;
   /** Existing item that matches this site + username (update instead of create). */
   existingId?: string;
+  /** Name of the shared vault that item is in: the prompt says where the password goes. */
+  vault?: string;
 }
 
 export interface ConfirmInfo {
@@ -102,7 +109,7 @@ export type PopupRequest =
   | { t: "neverPending"; tabId: number }
   | { t: "createLogin"; draft: LoginDraft }
   | { t: "updateLogin"; id: string; draft: LoginDraft }
-  | { t: "linkSite"; id: string; tabId: number }
+  | { t: "linkSite"; id: string; tabId: number; confirm?: boolean }
   | { t: "createAlias"; tabUrl?: string }
   | { t: "copy"; text: string }
   | { t: "settings" }
@@ -133,7 +140,7 @@ export const isPopupRequest = union<PopupRequest>({
   neverPending: shape({ t: lit("neverPending"), tabId }),
   createLogin: shape({ t: lit("createLogin"), draft: isDraft }),
   updateLogin: shape({ t: lit("updateLogin"), id, draft: isDraft }),
-  linkSite: shape({ t: lit("linkSite"), id, tabId }),
+  linkSite: shape({ t: lit("linkSite"), id, tabId, confirm: opt(bool) }),
   createAlias: shape({ t: lit("createAlias"), tabUrl }),
   copy: shape({ t: lit("copy"), text: str(4096, 1) }),
   settings: shape({ t: lit("settings") }),
@@ -186,7 +193,7 @@ export type InlineState =
       items: InlineItem[];
       /** E-mail field: offer "Create alias". */
       email: boolean;
-      save?: { host: string; username: string; update: boolean };
+      save?: { host: string; username: string; update: boolean; vault?: string };
     };
 
 export type SaveAction = "save" | "never" | "dismiss";

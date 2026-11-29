@@ -60,23 +60,53 @@ export function registrableDomain(u: string): string | null {
 /**
  * The distinctive part of a page's registrable domain ("intranet.example.com.br" → "example"),
  * used only to *suggest* items that may belong to the page (never to fill). Null for IPs,
- * localhost and labels too short to mean anything.
+ * localhost, labels too short to mean anything, and hosts under a free hosting suffix
+ * (github.io, netlify.app, pages.dev…), where anyone can register any name.
  */
 export function siteKeyword(page: string): string | null {
   const p = parsePage(page);
   if (!p?.domain) return null;
-  const label = parse(p.host, { allowPrivateDomains: true }).domainWithoutSuffix?.toLowerCase() ?? "";
+  const info = parse(p.host, { allowPrivateDomains: true });
+  if (info.isPrivate) return null;
+  const label = info.domainWithoutSuffix?.toLowerCase() ?? "";
   return label.length >= 3 ? label : null;
 }
 
+/** Lower-cased words without accents ("Itaú Unibanco" → ["itau", "unibanco"]). */
+function words(s: string): string[] {
+  return s
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
 /**
- * A login that doesn't match the page but looks related to it: its title, or the registrable
- * domain of one of its websites, contains the page's keyword. Shown as a suggestion the user
- * can link to the page; it is never offered for filling as is.
+ * A login that doesn't match the page but looks related to it: a word of its title is the page's
+ * keyword, or one of its websites has the same name under another suffix (example.com ↔
+ * example.app). Shown as a suggestion the user can link to the page; it is never offered for
+ * filling as is. A same-name site under another suffix is also what look-alike phishing uses, so
+ * linking such a login needs a confirmation that names both domains (`savedDomains`).
  */
 export function loginRelated(item: LoginItem, page: string): boolean {
   const k = siteKeyword(page);
   if (!k || loginMatches(item, page)) return false;
-  if (item.title.toLowerCase().includes(k)) return true;
-  return (item.urls ?? []).some((u) => (registrableDomain(u.url) ?? "").includes(k));
+  if (words(item.title).includes(k)) return true;
+  return (item.urls ?? []).some((u) => {
+    const s = parsePage(u.url);
+    if (!s?.domain) return false;
+    const info = parse(s.host, { allowPrivateDomains: true });
+    return !info.isPrivate && info.domainWithoutSuffix?.toLowerCase() === k;
+  });
+}
+
+/** The distinct registrable domains (or hosts) a login is saved for, for display. */
+export function savedDomains(item: LoginItem): string[] {
+  const out = new Set<string>();
+  for (const u of item.urls ?? []) {
+    const d = registrableDomain(u.url);
+    if (d) out.add(d);
+  }
+  return [...out];
 }

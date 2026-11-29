@@ -16,6 +16,7 @@ import {
   login,
   loginMatches,
   loginRelated,
+  savedDomains,
   parseTotp,
   randomBytes,
   registrableDomain,
@@ -45,6 +46,7 @@ import {
   type InlineRequest,
   type InlineState,
   type ItemSummary,
+  type LinkResult,
   type LoginDraft,
   type LoginResult,
   type PendingSave,
@@ -57,7 +59,15 @@ import { challengeAllowed } from "../lib/challenge.ts";
 import { displayUsername, sanitizeInstanceName } from "../lib/instance.ts";
 import { loginValues, rowText, totpCode } from "../lib/item-values.ts";
 import { makePlatform, normalizeServer } from "../lib/platform.ts";
-import { admitSubmit, allowedWith, fillDecision, fillDecisionNoSite, pickFillFrame, type FillDecision } from "../lib/policy.ts";
+import {
+  admitSubmit,
+  allowedWith,
+  fillDecision,
+  fillDecisionNoSite,
+  pickFillFrame,
+  updateTarget,
+  type FillDecision,
+} from "../lib/policy.ts";
 import { DEFAULT_SETTINGS, loadSettings, parseSettings, type Settings } from "../lib/settings.ts";
 
 /** Errors shown to the user travel as i18n keys (lib/i18n.ts). */
@@ -308,7 +318,7 @@ export default defineBackground({
       return s.items().filter((i) => !i.trashed);
     }
 
-    function summary(id: string, p: ItemPayload, tabUrl?: string): ItemSummary {
+    function summary(id: string, p: ItemPayload, tabUrl?: string, sharedVault?: string): ItemSummary {
       return {
         id,
         type: p.type,
@@ -317,6 +327,7 @@ export default defineBackground({
         matches: !!tabUrl && p.type === "login" && loginMatches(p, tabUrl),
         related: !!tabUrl && p.type === "login" && loginRelated(p, tabUrl),
         hasTotp: p.type === "login" && !!p.totp,
+        ...(sharedVault ? { sharedVault } : {}),
       };
     }
 
@@ -376,24 +387,37 @@ export default defineBackground({
       return filled ? true : fail("err.noForm");
     }
 
-    /** "Use on this site": add the tab's origin to a login (whole-domain rule), then it matches. */
-    async function linkSite(id: string, tabId: number): Promise<string> {
+    /** Name of the shared vault an item is in, or undefined for the personal vault. */
+    function sharedVaultName(s: Session, vaultId: string): string | undefined {
+      const v = s.vaults().find((x) => x.id === vaultId);
+      return v && v.kind === "shared" ? v.name : undefined;
+    }
+
+    /**
+     * "Use here": add the tab's origin to a login so it matches from now on. Only https pages. A
+     * login already saved for another site (the same name under another suffix is exactly what
+     * look-alike phishing uses) needs `confirm`, after the popup has shown both domains; it is
+     * then linked to this host only, not to the whole domain.
+     */
+    async function linkSite(id: string, tabId: number, confirm?: boolean): Promise<LinkResult> {
       const s = need();
-      const cur = s.item(id);
+      const cur = s.items().find((i) => i.id === id && !i.trashed);
       if (cur?.payload.type !== "login") return fail("err.notLogin");
       // The URL comes from the browser, not from the popup's message.
       const page = (await chrome.tabs.get(tabId).catch(() => null))?.url;
-      let origin: string | undefined;
-      try {
-        const u = page ? new URL(page) : null;
-        if (u && (u.protocol === "https:" || u.protocol === "http:")) origin = u.origin;
-      } catch {
-        origin = undefined;
-      }
+      const u = URL.canParse(page ?? "") ? new URL(page!) : null;
+      if (u?.protocol === "http:") return fail("err.linkHttp");
+      const origin = u?.protocol === "https:" ? u.origin : undefined;
       if (!origin || !page) return fail("err.notForSite");
-      if (loginMatches(cur.payload, page)) return id;
-      await s.updateItem(id, { ...cur.payload, urls: [...(cur.payload.urls ?? []), { url: origin }], updatedAt: Date.now() });
-      return id;
+      const p = cur.payload;
+      if (loginMatches(p, page)) return { linked: true };
+      const saved = savedDomains(p);
+      const vault = sharedVaultName(s, cur.vaultId);
+      if ((saved.length || vault) && !confirm)
+        return { confirm: { page: registrableDomain(page) ?? new URL(page).hostname, saved, ...(vault ? { vault } : {}) } };
+      const url: LoginUrl = saved.length ? { url: origin, match: "host" } : { url: origin };
+      await s.updateItem(id, { ...p, urls: [...(p.urls ?? []), url], updatedAt: Date.now() });
+      return { linked: true };
     }
 
     function cardValues(c: CardItem): FillValues {
@@ -545,7 +569,13 @@ export default defineBackground({
           if (s.kind === "save") {
             const p = await getPending(s.tabId);
             // The username comes from the page: shown as plain, short data.
-            if (p) state.save = { host: hostOf(p.url), username: displayUsername(p.username), update: !!p.existingId };
+            if (p)
+              state.save = {
+                host: hostOf(p.url),
+                username: displayUsername(p.username),
+                update: !!p.existingId,
+                ...(p.vault ? { vault: sanitizeInstanceName(p.vault) } : {}),
+              };
           }
           return state;
         }
@@ -817,8 +847,9 @@ export default defineBackground({
         case "list": {
           const s = need();
           const items = m.q ? s.search(m.q) : live(s);
+          const shared = new Map(s.vaults().flatMap((v) => (v.kind === "shared" ? [[v.id, v.name] as const] : [])));
           return items
-            .map((i) => summary(i.id, i.payload, m.tabUrl))
+            .map((i) => summary(i.id, i.payload, m.tabUrl, shared.get(i.vaultId)))
             .sort(
               (a, b) =>
                 Number(b.matches) - Number(a.matches) ||
@@ -838,7 +869,9 @@ export default defineBackground({
           return fillTab(m.id, m.tabId, !!m.confirm);
         case "pendingSave": {
           const p = await getPending(m.tabId);
-          return p ? ({ url: p.url, username: p.username, password: p.password, existingId: p.existingId } satisfies PendingSave) : null;
+          return p
+            ? ({ url: p.url, username: p.username, password: p.password, existingId: p.existingId, vault: p.vault } satisfies PendingSave)
+            : null;
         }
         case "dismissPending":
           await setPending(m.tabId, undefined);
@@ -850,7 +883,7 @@ export default defineBackground({
           await savePending(m.tabId);
           return true;
         case "linkSite":
-          return linkSite(m.id, m.tabId);
+          return linkSite(m.id, m.tabId, m.confirm);
         case "createAlias":
           return newAlias(need(), m.tabUrl);
         case "createLogin": {
@@ -898,13 +931,27 @@ export default defineBackground({
           submits[tabId] = admitted.times;
           await setMap("submits", submits);
           if (!admitted.ok) return false;
+          // Personal-vault logins first (`updateTarget`): a shared-vault member could plant one.
+          const kinds = new Map(session.vaults().map((v) => [v.id, v.kind]));
           const logins = live(session).filter((i) => i.payload.type === "login" && loginMatches(i.payload, url));
-          const same = logins.find((i) => {
-            const p = i.payload as LoginItem;
-            return (p.username ?? p.email ?? "") === m.username || (!m.username && logins.length === 1);
-          });
+          const target = updateTarget(
+            logins.map((i) => {
+              const p = i.payload as LoginItem;
+              return { id: i.id, shared: kinds.get(i.vaultId) === "shared", username: p.username ?? p.email ?? "", password: p.password };
+            }),
+            m.username,
+          );
+          const same = target ? logins.find((i) => i.id === target.id) : undefined;
           if (same && (same.payload as LoginItem).password === m.password) return false; // nothing new
-          await setPending(tabId, { url, username: m.username.slice(0, 256), password: m.password, existingId: same?.id, at: Date.now() });
+          const vault = same ? sharedVaultName(session, same.vaultId) : undefined;
+          await setPending(tabId, {
+            url,
+            username: m.username.slice(0, 256),
+            password: m.password,
+            existingId: same?.id,
+            ...(vault ? { vault } : {}),
+            at: Date.now(),
+          });
           await chrome.action.setBadgeBackgroundColor({ tabId, color: "#a35f00" });
           await chrome.action.setBadgeText({ tabId, text: "+" });
           // SPA logins stay on the page: ask the top frame to show the prompt now. After a

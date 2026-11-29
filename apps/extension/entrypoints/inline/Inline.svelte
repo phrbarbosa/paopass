@@ -190,6 +190,9 @@
           <b>{st.save.host}</b>{#if st.save.username}
             · <span class="data mono" title={t("inline.username")}>“{st.save.username}”</span>{/if}
         </p>
+        {#if st.save.update && st.save.vault}
+          <p class="msg"><b>{t("inline.sharedVault", { vault: st.save.vault })}</b></p>
+        {/if}
         <div class="actions">
           <button class="primary" data-opt disabled={!ready || busy} onclick={(e) => save("save", e)}>
             {st.save.update ? t("update") : t("save")}
