@@ -41,7 +41,9 @@ if (wr.preview_urls !== false) fail("wrangler.jsonc: preview_urls must be false"
 if (!/^http:\/\/localhost(:\d+)?$/.test(wr.vars?.INSTANCE_ORIGIN ?? ""))
   fail("wrangler.jsonc: INSTANCE_ORIGIN must stay the localhost dev default");
 const requiredVars = ["INSTANCE_ORIGIN", "INSTANCE_NAME", "SECURITY_CONTACT", "SESSION_MAX_DAYS", "REQUIRE_2FA"];
-const knownVars = new Set([...requiredVars, "ALIAS_DOMAIN", "ALIAS_MAX_PER_USER", "ALERT_FROM", "ATTACHMENT_QUOTA_MB"]);
+const knownVars = new Set([...requiredVars, "ALIAS_DOMAIN", "ALIAS_MAX_PER_USER", "ALERT_FROM", "ATTACHMENT_QUOTA_MB", "CHALLENGE_ORIGIN"]);
+// Bot protection is instance-specific: the committed template keeps it off.
+if ((wr.vars?.CHALLENGE_ORIGIN ?? "") !== "") fail("wrangler.jsonc: CHALLENGE_ORIGIN must stay empty (set by the setup script)");
 for (const k of requiredVars) if (!(k in (wr.vars ?? {}))) fail(`wrangler.jsonc: missing var ${k}`);
 for (const k of Object.keys(wr.vars ?? {})) if (!knownVars.has(k)) fail(`wrangler.jsonc: unexpected var "${k}"`);
 if (wr.vars?.REQUIRE_2FA !== undefined && !["true", "false"].includes(wr.vars.REQUIRE_2FA))
@@ -50,6 +52,49 @@ if (wr.vars?.SESSION_MAX_DAYS !== undefined && !(Number(wr.vars.SESSION_MAX_DAYS
   fail("wrangler.jsonc: SESSION_MAX_DAYS must be a positive number of days");
 const age = (Date.now() - Date.parse(wr.compatibility_date)) / 86_400_000;
 if (!(age <= 90)) fail(`wrangler.jsonc: compatibility_date ${wr.compatibility_date} is older than 90 days`);
+
+// 1b. The challenge Worker (Turnstile page): same rules, and it must stay binding-free.
+const chPath = "apps/challenge/wrangler.jsonc";
+const ch = JSON.parse(stripJsonc(read(chPath)));
+const chWalk = (o, path = "") => {
+  if (o && typeof o === "object")
+    for (const [k, v] of Object.entries(o)) {
+      if (k === "remote" && v === true) fail(`${chPath}: remote binding at ${path}`);
+      chWalk(v, `${path}/${k}`);
+    }
+};
+chWalk(ch);
+const chBindingKeys = [
+  "d1_databases",
+  "r2_buckets",
+  "kv_namespaces",
+  "durable_objects",
+  "services",
+  "queues",
+  "send_email",
+  "ratelimits",
+  "analytics_engine_datasets",
+  "vectorize",
+  "hyperdrive",
+  "ai",
+  "browser",
+  "assets",
+  "workflows",
+  "secrets_store_secrets",
+];
+for (const k of chBindingKeys)
+  if (ch[k] !== undefined) fail(`${chPath}: "${k}" is not allowed (the challenge Worker has no bindings or assets)`);
+if (ch.routes || ch.route) fail(`${chPath}: routes are instance-specific (use the setup script)`);
+if (ch.workers_dev !== false) fail(`${chPath}: workers_dev must be false (serve only on the custom domain)`);
+if (ch.preview_urls !== false) fail(`${chPath}: preview_urls must be false`);
+if (ch.vars?.SITE_KEY !== "1x00000000000000000000AA") fail(`${chPath}: SITE_KEY must stay Cloudflare's test key 1x00000000000000000000AA`);
+if (!/^http:\/\/localhost(:\d+)?$/.test(ch.vars?.PARENT_ORIGIN ?? "")) fail(`${chPath}: PARENT_ORIGIN must stay a localhost dev default`);
+if (!/^http:\/\/localhost(:\d+)?$/.test(ch.vars?.CHALLENGE_ORIGIN ?? ""))
+  fail(`${chPath}: CHALLENGE_ORIGIN must stay a localhost dev default`);
+for (const k of Object.keys(ch.vars ?? {}))
+  if (!["SITE_KEY", "PARENT_ORIGIN", "CHALLENGE_ORIGIN"].includes(k)) fail(`${chPath}: unexpected var "${k}"`);
+const chAge = (Date.now() - Date.parse(ch.compatibility_date)) / 86_400_000;
+if (!(chAge <= 90)) fail(`${chPath}: compatibility_date ${ch.compatibility_date} is older than 90 days`);
 
 // 2. Files that must never be tracked.
 const tracked = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" }).split("\n");

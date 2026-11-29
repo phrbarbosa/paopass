@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Bot-protection page (Cloudflare Turnstile) on an origin of its own, framed by the web vault
+  // and the extension popup, so Turnstile's script never runs in the vault's origin
+  // (docs/threat-model.md, "Bot protection"). Optional: see docs/self-host.md.
+  "name": "paopass-challenge",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-20",
+  "observability": { "enabled": true },
+  // Only the custom domain (the setup script writes it to wrangler.production.jsonc).
+  "workers_dev": false,
+  "preview_urls": false,
+  // The page's script is a file of its own, served by the Worker (no inline script under the CSP).
+  "rules": [{ "type": "Text", "globs": ["**/browser/*.js"], "fallthrough": false }],
+  "vars": {
+    // Public origin of this page. Any other Host gets 421 (a localhost origin allows any host).
+    "CHALLENGE_ORIGIN": "http://localhost:8792",
+    // Origin of the web vault: the only web page allowed to frame this page and receive tokens.
+    "PARENT_ORIGIN": "http://localhost:8787",
+    // Turnstile site key. Default: Cloudflare's test key (always passes, any hostname).
+    "SITE_KEY": "1x00000000000000000000AA",
+  },
+  // No bindings and no static assets.
+}

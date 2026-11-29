@@ -12,6 +12,7 @@ test-results/
 playwright-report/
 .output/
 apps/server/wrangler.production.jsonc
+apps/challenge/wrangler.production.jsonc
 .secrets-*.json
 .svelte-check
 reports/
