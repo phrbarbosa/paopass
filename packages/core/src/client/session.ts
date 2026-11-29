@@ -4,7 +4,7 @@
  */
 import { argon2id } from "hash-wasm";
 import { DecryptError, aad, decrypt, encrypt, importKey } from "../crypto/aead.ts";
-import { b64u, concat, fromB64u, fromUtf8, lp, randomBytes, utf8 } from "../crypto/bytes.ts";
+import { b64, b64u, concat, fromB64u, fromUtf8, lp, randomBytes, utf8 } from "../crypto/bytes.ts";
 import {
   type AccountBundle,
   type EncryptedItem,
@@ -53,7 +53,8 @@ import {
 } from "../crypto/recovery.ts";
 import { type ChainCheck, type ChainedAuditRow, verifyAuditChain } from "../crypto/audit-chain.ts";
 import type { ImportResult } from "../import/types.ts";
-import type { ExportFile } from "../import/paopass.ts";
+import { EXPORT_FILES_LIMIT, type ExportFile, type ExportedFile } from "../import/paopass.ts";
+import { toBitwardenExport } from "../import/bitwarden-export.ts";
 import { TRASHED_TAG } from "../import/protonpass.ts";
 import { type ItemPayload, searchableText } from "../items/model.ts";
 import { ATTACHMENT_ID, sanitizePayload } from "../items/sanitize.ts";
@@ -281,6 +282,18 @@ export interface IntegrityWarning {
   vaultId: string;
   itemId?: string;
   reason: "rollback" | "decrypt_failed" | "manifest_invalid" | "manifest_rollback" | "key_changed" | "owner_changed" | "vault_key_invalid";
+}
+
+/** An attachment could not be downloaded or decrypted while building an export with files. */
+export class AttachmentExportError extends Error {
+  constructor(
+    readonly itemTitle: string,
+    readonly fileName: string,
+    cause: unknown,
+  ) {
+    super(`could not export the attachment "${fileName}" of "${itemTitle}"`, { cause });
+    this.name = "AttachmentExportError";
+  }
 }
 
 function parseManifest(s: string | null): SignedManifest | null {
@@ -1406,19 +1419,70 @@ export class Session {
     await this.sync();
   }
 
-  /** Everything this account can read, decrypted, in the PaoPass export format. */
-  exportData(): ExportFile {
-    return {
+  /**
+   * Every item this account can read (trash included), decrypted, in the PaoPass export format.
+   * With `files`, the attachments are downloaded, decrypted on this device and included as
+   * `files` (crypto-spec §6); the total is capped at EXPORT_FILES_LIMIT. Not included either
+   * way: aliases' server-side settings, Sends, the activity log, devices and account settings.
+   */
+  async exportData(o: { files?: boolean; onProgress?: (done: number, total: number) => void } = {}): Promise<ExportFile> {
+    const items = this.items();
+    const data: ExportFile = {
       format: "paopass-export",
       version: 1,
       exportedAt: Date.now(),
       vaults: this.vaults().map((v) => ({
         name: v.name,
-        items: this.items()
-          .filter((i) => i.vaultId === v.id)
-          .map((i) => (i.trashed ? { ...i.payload, trashed: true } : i.payload)),
+        items: items.filter((i) => i.vaultId === v.id).map((i) => (i.trashed ? { ...i.payload, trashed: true } : i.payload)),
       })),
     };
+    if (!o.files) return data;
+    const stats = this.attachmentStats();
+    if (stats.bytes > EXPORT_FILES_LIMIT) throw new Error("attachments too large for one export");
+    const files: ExportedFile[] = [];
+    let done = 0;
+    o.onProgress?.(0, stats.bytes);
+    for (const i of items) {
+      for (const a of i.payload.attachments ?? []) {
+        let f: { name: string; mime: string; bytes: Uint8Array };
+        try {
+          f = await this.getAttachment(i.id, a.id);
+        } catch (e) {
+          // A backup that silently lacks a file is worse than no backup: stop and say which one.
+          throw new AttachmentExportError(i.payload.title, a.name, e);
+        }
+        files.push({ attachmentId: a.id, name: f.name, mime: f.mime, size: f.bytes.length, data: b64(f.bytes) });
+        done += a.size;
+        o.onProgress?.(done, stats.bytes);
+      }
+    }
+    return { ...data, files };
+  }
+
+  /** Everything this account can read as Bitwarden's unencrypted JSON (see import/bitwarden-export.ts). */
+  exportBitwarden() {
+    const names = new Map(this.vaults().map((v) => [v.id, v.name]));
+    return toBitwardenExport(
+      this.items().map((i) => ({ vaultName: names.get(i.vaultId) ?? "PaoPass", trashed: i.trashed, payload: i.payload })),
+    );
+  }
+
+  /** Attachments in everything `exportData` covers: how many, and their total plaintext size. */
+  attachmentStats(): { count: number; bytes: number } {
+    let count = 0;
+    let bytes = 0;
+    for (const i of this.items())
+      for (const a of i.payload.attachments ?? []) {
+        count++;
+        bytes += a.size;
+      }
+    return { count, bytes };
+  }
+
+  /** Whether this server stores attachments (it has an R2 bucket), from GET /instance. */
+  async attachmentsEnabled(): Promise<boolean> {
+    const r = await this.api.public<{ features?: { attachments?: unknown } }>("GET", "/instance");
+    return r.features?.attachments === true;
   }
 
   // ----- attachments -----
@@ -1804,14 +1868,23 @@ export class Session {
   /**
    * Store an import. `mode: "separate"` keeps the source's vault structure (reusing a vault of
    * ours with the same name); `"merge"` puts everything in the given vault.
+   *
+   * Attachment files the import carries are encrypted again (fresh key and id) and uploaded
+   * when this server stores attachments; otherwise, or when an upload fails (quota, size), the
+   * item is still imported and the file is counted in `filesNotRestored`. Those two counters are
+   * present only when the import carried files.
    */
   async importResult(
     r: ImportResult,
     opts: { mode: "separate" | "merge"; targetVaultId?: string; onProgress?: (done: number, total: number) => void },
-  ): Promise<{ created: number; trashed: number }> {
+  ): Promise<{ created: number; trashed: number; files?: number; filesNotRestored?: number }> {
     const total = r.vaults.reduce((n, v) => n + v.items.length, 0);
+    const withFiles = r.vaults.some((v) => v.files?.some((f) => f.length));
+    const canAttach = withFiles && (await this.attachmentsEnabled().catch(() => false));
     let done = 0;
     let trashed = 0;
+    let files = 0;
+    let filesNotRestored = 0;
     for (const v of r.vaults) {
       if (!v.items.length) continue;
       // In "separate" mode, a source vault whose name matches one of ours (e.g. Proton's
@@ -1830,14 +1903,26 @@ export class Session {
       const clean = v.items.map((i) => ({ ...i, tags: i.tags?.filter((t) => t !== TRASHED_TAG) }));
       const ids = await this.createItems(vaultId, clean, (n) => opts.onProgress?.(done + n, total));
       done += v.items.length;
-      // Items that were in the source's trash go to our trash.
       for (let k = 0; k < v.items.length; k++) {
+        for (const f of v.files?.[k] ?? []) {
+          if (!canAttach) {
+            filesNotRestored++;
+            continue;
+          }
+          try {
+            await this.addAttachment(ids[k]!, f);
+            files++;
+          } catch {
+            filesNotRestored++;
+          }
+        }
+        // Items that were in the source's trash go to our trash.
         if (v.items[k]!.tags?.includes(TRASHED_TAG)) {
           await this.trashItem(ids[k]!);
           trashed++;
         }
       }
     }
-    return { created: done, trashed };
+    return withFiles ? { created: done, trashed, files, filesNotRestored } : { created: done, trashed };
   }
 }

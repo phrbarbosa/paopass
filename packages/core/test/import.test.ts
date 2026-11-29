@@ -4,6 +4,7 @@ import { ImportError, TRASHED_TAG, importBitwardenJson, importBrowserCsv, import
 import { parseCsv } from "../src/import/csv.ts";
 import type { CardItem, IdentityItem, LoginItem, WifiItem } from "../src/items/model.ts";
 import { protonExport } from "./fixtures/protonpass-export.ts";
+import { b64, utf8 } from "../src/crypto/bytes.ts";
 
 const zip = (files: Record<string, string>) => zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, strToU8(v)])));
 
@@ -154,5 +155,74 @@ describe("PaoPass export", () => {
     const enc = await encryptExport(data, "export password", fastKdf);
     new DataView(enc.buffer).setUint32(20, 0xffffffff);
     await expect(decryptExport(enc, "export password", fastKdf)).rejects.toMatchObject({ code: "corrupt" });
+  });
+});
+
+describe("PaoPass export with attachment files (additive `files` field)", () => {
+  const fastKdf = async (pw: string, salt: Uint8Array) => hkdf(new TextEncoder().encode(pw), salt, "test");
+  const AID = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const AID2 = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
+  const bytes = Uint8Array.from({ length: 70_000 }, (_, i) => (i * 13) & 0xff);
+  const att = (id: string, name: string, size: number) => ({ id, name, size, mime: "application/pdf", key: "AAAA", chunks: 0 });
+  const data: ExportFile = {
+    format: "paopass-export",
+    version: 1,
+    exportedAt: 1,
+    vaults: [
+      {
+        name: "Personal",
+        items: [
+          { type: "note", title: "with file", createdAt: 0, updatedAt: 0, attachments: [att(AID, "scan.pdf", bytes.length)] },
+          { type: "note", title: "file missing", createdAt: 0, updatedAt: 0, attachments: [att(AID2, "gone.pdf", 3)] },
+          { type: "note", title: "plain", createdAt: 0, updatedAt: 0 },
+        ],
+      },
+    ],
+    files: [{ attachmentId: AID, name: "scan.pdf", mime: "application/pdf", size: bytes.length, data: b64(bytes) }],
+  };
+
+  it("restores the files next to their items (plaintext and PPX1) and warns about references without a file", async () => {
+    for (const file of [utf8(JSON.stringify(data)), await encryptExport(data, "export password", fastKdf)]) {
+      const r = await importFile(file, "auto", { passphrase: "export password", exportKdf: fastKdf });
+      const v = r.vaults[0]!;
+      expect(v.items.map((i) => i.title)).toEqual(["with file", "file missing", "plain"]);
+      // attachment references (and their old keys) never survive: the file is re-encrypted on upload
+      for (const i of v.items) expect(i.attachments).toBeUndefined();
+      expect(v.files).toEqual([[{ name: "scan.pdf", mime: "application/pdf", bytes }], [], []]);
+      expect(r.report.files).toEqual({ count: 1, bytes: bytes.length });
+      expect(r.report.warnings.join(" ")).toMatch(/1 attachment reference\(s\) were not imported/);
+    }
+  });
+
+  it("old exports without `files` still import, unchanged", async () => {
+    const { files: _omit, ...old } = data;
+    const r = await importFile(utf8(JSON.stringify(old)));
+    expect(r.vaults[0]!.files).toBeUndefined();
+    expect(r.report.files).toBeUndefined();
+    expect(r.report.warnings.join(" ")).toMatch(/2 attachment reference\(s\) were not imported/);
+  });
+
+  it("keeps files aligned with their items when an item before them is skipped", async () => {
+    const hostile = { ...data, vaults: [{ name: "V", items: [{ type: "teleporter" }, ...data.vaults[0]!.items] }] };
+    const r = await importFile(utf8(JSON.stringify(hostile)));
+    expect(r.vaults[0]!.items[0]!.title).toBe("with file");
+    expect(r.vaults[0]!.files![0]![0]!.bytes).toEqual(bytes);
+  });
+
+  it("drops hostile file entries (bad base64, unknown id, size mismatch, wrong types) with a warning", async () => {
+    const bad = {
+      ...data,
+      files: [
+        { attachmentId: AID, name: "scan.pdf", mime: "application/pdf", size: 3, data: "not base64!" },
+        { attachmentId: "../../x", name: "x", mime: "x", size: 1, data: "AA==" },
+        { attachmentId: AID2, name: "gone.pdf", mime: "application/pdf", size: 99, data: "AAAA" },
+        { attachmentId: AID2, name: 5, mime: null, size: "3", data: 7 },
+        null,
+      ],
+    };
+    const r = await importFile(utf8(JSON.stringify(bad)));
+    expect(r.vaults[0]!.files).toBeUndefined();
+    expect(r.report.files).toBeUndefined();
+    expect(r.report.warnings.join(" ")).toMatch(/5 file\(s\) in the export could not be read/);
   });
 });
