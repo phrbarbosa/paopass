@@ -35,6 +35,9 @@ const bindings = [
 for (const b of bindings) if (!expected.has(b)) fail(`wrangler.jsonc: unexpected binding "${b}"`);
 if (new Set(bindings).size !== bindings.length) fail("wrangler.jsonc: duplicate binding names");
 if (wr.routes) fail("wrangler.jsonc: routes are instance-specific (use the setup script)");
+// A workers.dev or preview URL bypasses the zone's WAF / rate-limiting rules.
+if (wr.workers_dev !== false) fail("wrangler.jsonc: workers_dev must be false (serve only on the custom domain)");
+if (wr.preview_urls !== false) fail("wrangler.jsonc: preview_urls must be false");
 if (!/^http:\/\/localhost(:\d+)?$/.test(wr.vars?.INSTANCE_ORIGIN ?? ""))
   fail("wrangler.jsonc: INSTANCE_ORIGIN must stay the localhost dev default");
 const requiredVars = ["INSTANCE_ORIGIN", "INSTANCE_NAME", "SECURITY_CONTACT", "SESSION_MAX_DAYS", "REQUIRE_2FA"];

@@ -68,6 +68,9 @@ cfg.vars.ALIAS_DOMAIN = aliasDomain;
 cfg.vars.INSTANCE_NAME = instanceName;
 
 cfg.routes = [{ pattern: host, custom_domain: true }];
+// Only the custom domain: workers.dev and preview URLs would bypass the zone's WAF rules.
+cfg.workers_dev = false;
+cfg.preview_urls = false;
 // Keep only the bindings PaoPass expects (older wrangler versions may have appended extra
 // auto-provisioned bindings to wrangler.jsonc).
 cfg.d1_databases = cfg.d1_databases.filter((d) => d.binding === "DB").map(({ remote: _r, ...d }) => d);

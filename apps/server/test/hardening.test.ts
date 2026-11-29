@@ -20,9 +20,10 @@ const API_HEADERS = {
   "permissions-policy": "camera=(), microphone=(), geolocation=()",
 };
 
-async function withEnv(overrides: Partial<AppEnv>, path: string, init: RequestInit = {}): Promise<Response> {
+async function withEnv(overrides: Partial<AppEnv>, path: string, init: RequestInit = {}, base?: string): Promise<Response> {
   const ctx = createExecutionContext();
-  const res = await app.fetch(new Request(`https://pass.test${path}`, init), { ...(env as unknown as AppEnv), ...overrides }, ctx);
+  const host = base ?? (overrides.INSTANCE_ORIGIN ? new URL(overrides.INSTANCE_ORIGIN).origin : "https://pass.test");
+  const res = await app.fetch(new Request(`${host}${path}`, init), { ...(env as unknown as AppEnv), ...overrides }, ctx);
   await waitOnExecutionContext(ctx);
   return res;
 }
@@ -47,6 +48,23 @@ describe("response security headers", () => {
     expect(r.status).toBe(404);
     expect(r.headers.get("strict-transport-security")).toBe("max-age=63072000; includeSubDomains; preload");
     expect(r.headers.get("x-frame-options")).toBe("DENY");
+  });
+});
+
+describe("hostname binding", () => {
+  const prod = { INSTANCE_ORIGIN: "https://pass.example" };
+  it("refuses API and well-known requests on any other hostname (workers.dev, preview URLs)", async () => {
+    for (const base of ["https://paopass.someone.workers.dev", "https://abc123-paopass.someone.workers.dev", "https://evil.example"]) {
+      for (const path of ["/api/v1/health", "/api/v1/auth/login/start", "/.well-known/security.txt"]) {
+        const r = await withEnv(prod, path, { method: path.includes("login") ? "POST" : "GET" }, base);
+        expect(r.status, `${base}${path}`).toBe(421);
+        expect(r.headers.get("x-frame-options")).toBe("DENY");
+      }
+    }
+  });
+  it("serves the instance hostname, case-insensitively", async () => {
+    expect((await withEnv(prod, "/api/v1/health", {}, "https://PASS.example")).status).toBe(200);
+    expect((await withEnv(prod, "/.well-known/security.txt")).status).toBe(200);
   });
 });
 

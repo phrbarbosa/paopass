@@ -32,6 +32,22 @@ export const configGuard: MiddlewareHandler<HonoEnv> = async (c, next) => {
   await next();
 };
 
+/**
+ * Serve only the instance's own hostname. Without this, the same Worker answering on
+ * <name>.<account>.workers.dev or a preview URL would bypass every WAF / rate-limiting rule the
+ * operator configured on the custom domain (and anything else bound to that zone).
+ */
+export function hostAllowed(env: AppEnv, url: string): boolean {
+  if (isLocalOrigin(env.INSTANCE_ORIGIN)) return true;
+  const want = originOf(env.INSTANCE_ORIGIN);
+  return !!want && new URL(url).host.toLowerCase() === new URL(want).host.toLowerCase();
+}
+
+export const hostGuard: MiddlewareHandler<HonoEnv> = async (c, next) => {
+  if (!hostAllowed(c.env, c.req.url)) throw new ApiError("misdirected", "this instance is not served on this hostname");
+  await next();
+};
+
 function originOf(s: string): string | null {
   try {
     return new URL(s).origin;

@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import type { AppEnv, HonoEnv } from "./env.ts";
 import { requireAuth } from "./lib/auth.ts";
 import { ApiError, onError } from "./lib/errors.ts";
-import { configGuard, contentTypeGuard, isAttachmentUpload, originGuard, securityHeaders } from "./lib/guards.ts";
+import { configGuard, contentTypeGuard, hostGuard, isAttachmentUpload, originGuard, securityHeaders } from "./lib/guards.ts";
 import { account } from "./routes/account.ts";
 import { accountLifecycle } from "./routes/account-lifecycle.ts";
 import { aliases, handleEmail } from "./routes/aliases.ts";
@@ -32,6 +32,7 @@ app.notFound((c) => c.json({ error: "not_found", message: "no such route" }, 404
 
 app.use("*", securityHeaders);
 app.use("/api/*", configGuard);
+app.use("*", hostGuard);
 app.use("/api/*", originGuard);
 app.use("/api/*", contentTypeGuard);
 const jsonLimit = bodyLimit({

@@ -9,6 +9,7 @@ export type ErrorCode =
   | "unauthorized"
   | "forbidden"
   | "forbidden_origin"
+  | "misdirected"
   | "twofa_required"
   | "not_found"
   | "conflict"
@@ -25,6 +26,7 @@ const STATUS: Record<ErrorCode, number> = {
   unauthorized: 401,
   forbidden: 403,
   forbidden_origin: 403,
+  misdirected: 421,
   twofa_required: 403,
   not_found: 404,
   conflict: 409,

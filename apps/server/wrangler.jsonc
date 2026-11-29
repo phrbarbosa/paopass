@@ -4,6 +4,10 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-20",
   "observability": { "enabled": true },
+  // Serve only on the custom domain (set by the setup script). A workers.dev or preview URL would
+  // bypass the zone's WAF and rate-limiting rules; the Worker also refuses other hostnames.
+  "workers_dev": false,
+  "preview_urls": false,
   // Pre-compiled wasm (OPAQUE) — see scripts/vendor-opaque.mjs
   "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": false }],
   "vars": {
