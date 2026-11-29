@@ -9,6 +9,7 @@ import { ApiError } from "../lib/errors.ts";
 import { LIMITS, enforce } from "../lib/ratelimit.ts";
 import { email, json, sha256Id, uuid } from "../lib/schema.ts";
 import { now, randomToken, sha256b64u } from "../lib/util.ts";
+import { isGuardAbort } from "../lib/account-deletion.ts";
 import { deleteAccount } from "./account-lifecycle.ts";
 import { requireFreshAuth } from "./reauth.ts";
 
@@ -81,23 +82,33 @@ async function manageable(c: Context<HonoEnv>, target: string, verb: string): Pr
   return t;
 }
 
+/** Batch guard: manageable() read the role earlier; a promotion committed since then aborts the action. */
+const roleUnchanged = (c: Context<HonoEnv>, target: string, role: string) =>
+  c.env.DB.prepare("INSERT INTO batch_guard (ok) SELECT 1 WHERE (SELECT role FROM users WHERE id = ?) IS NOT ?").bind(target, role);
+
 admin.put("/users/:id", async (c) => {
   const { userId } = c.get("auth");
   const target = v.parse(uuid, c.req.param("id"));
   const body = await json(c.req.raw, SetDisabled);
   await requireFreshAuth(c);
-  await manageable(c, target, "disable");
+  const t = await manageable(c, target, "disable");
   const ts = now();
   const db = c.env.DB;
   const event = body.disabled ? "user.disabled" : "user.enabled";
   const log = new AuditLog(c.env, c.req.raw);
   const stmts = [
+    roleUnchanged(c, target, t.role),
     db.prepare("UPDATE users SET disabled_at = ?, updated_at = ? WHERE id = ?").bind(body.disabled ? ts : null, ts, target),
     await log.stmt({ userId, event, detail: { target } }),
     await log.stmt({ userId: target, event, detail: { by: userId } }),
   ];
   if (body.disabled) stmts.push(db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(ts, target));
-  await auditBatch(c.env, stmts);
+  try {
+    await auditBatch(c.env, stmts);
+  } catch (e) {
+    if (isGuardAbort(e)) throw new ApiError("forbidden", "insufficient role");
+    throw e;
+  }
   if (body.disabled) {
     alertUser(c, { userId: target }, "account_disabled");
     disconnectSockets(c, target, { all: true });
@@ -131,8 +142,8 @@ admin.delete("/users/:id", async (c) => {
   const { userId } = c.get("auth");
   const target = v.parse(uuid, c.req.param("id"));
   await requireFreshAuth(c);
-  await manageable(c, target, "delete");
-  const owners = await deleteAccount(c.env, c.req.raw, target, userId);
+  const t = await manageable(c, target, "delete");
+  const owners = await deleteAccount(c.env, c.req.raw, target, { id: userId, guard: roleUnchanged(c, target, t.role) });
   notifyUsers(c, owners, "account-deleted");
   disconnectSockets(c, target, { all: true }, "account-deleted");
   return c.body(null, 204);

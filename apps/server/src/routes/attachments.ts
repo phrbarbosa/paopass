@@ -50,12 +50,18 @@ attachments.put("/:vid/attachments/:aid", async (c) => {
     .bind(itemId, vid)
     .first();
   if (!item) throw new ApiError("not_found", "item not found");
+  // The row reserves the space before the upload. The quota is checked again inside the insert, so
+  // parallel uploads that all passed the check above can't overshoot it together.
   const ins = await c.env.DB.prepare(
-    "INSERT OR IGNORE INTO attachments (id, vault_id, item_id, user_id, size, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    `INSERT OR IGNORE INTO attachments (id, vault_id, item_id, user_id, size, created_at)
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE (SELECT COALESCE(SUM(size), 0) FROM attachments WHERE user_id = ?4) + ?5 <= ?7`,
   )
-    .bind(aid, vid, itemId, userId, size, now())
+    .bind(aid, vid, itemId, userId, size, now(), quota)
     .run();
-  if (ins.meta.changes !== 1) throw new ApiError("conflict", "attachment id already used");
+  if (ins.meta.changes !== 1) {
+    const taken = await c.env.DB.prepare("SELECT 1 AS x FROM attachments WHERE id = ?").bind(aid).first();
+    throw taken ? new ApiError("conflict", "attachment id already used") : new ApiError("forbidden", "attachment quota exceeded");
+  }
   try {
     // Stream straight to R2; the Worker never buffers the file.
     await filesBucket(c.env)!.put(keyOf(vid, aid), c.req.raw.body, { customMetadata: { itemId } });

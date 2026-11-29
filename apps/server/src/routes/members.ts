@@ -7,6 +7,7 @@
 import { Hono, type Context } from "hono";
 import * as v from "valibot";
 import type { HonoEnv } from "../env.ts";
+import { isGuardAbort } from "../lib/account-deletion.ts";
 import { writeAudit } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { notifyUsers, notifyVault } from "../lib/notify.ts";
@@ -104,17 +105,31 @@ members.put("/:vid/members/:uid", async (c) => {
   if (uid === c.get("auth").userId) throw new ApiError("forbidden", "the owner's role can't change");
   if (body.manifestVersion !== cur.manifest_version + 1) throw new ApiError("conflict", "membership changed, sync and retry");
   const db = c.env.DB;
-  const res = await db.batch([
-    db
-      .prepare("UPDATE vaults SET manifest = ?, manifest_version = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND manifest_version = ?")
-      .bind(body.manifest, body.manifestVersion, now(), vid, cur.manifest_version),
-    db
-      .prepare(
-        "UPDATE vault_members SET role = ? WHERE vault_id = ? AND user_id = ? AND role != 'owner' AND (SELECT manifest FROM vaults WHERE id = ?) = ?",
-      )
-      .bind(body.role, vid, uid, vid, body.manifest),
-  ]);
-  if (res[0]!.meta.changes !== 1 || res[1]!.meta.changes !== 1) throw new ApiError("conflict", "membership changed or user not a member");
+  let res: D1Result[];
+  try {
+    res = await db.batch([
+      // Not a (non-owner) member: abort before the new manifest is stored, not after.
+      db
+        .prepare(
+          "INSERT INTO batch_guard (ok) SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM vault_members WHERE vault_id = ? AND user_id = ? AND role != 'owner')",
+        )
+        .bind(vid, uid),
+      db
+        .prepare(
+          "UPDATE vaults SET manifest = ?, manifest_version = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND manifest_version = ?",
+        )
+        .bind(body.manifest, body.manifestVersion, now(), vid, cur.manifest_version),
+      db
+        .prepare(
+          "UPDATE vault_members SET role = ? WHERE vault_id = ? AND user_id = ? AND role != 'owner' AND (SELECT manifest FROM vaults WHERE id = ?) = ?",
+        )
+        .bind(body.role, vid, uid, vid, body.manifest),
+    ]);
+  } catch (e) {
+    if (isGuardAbort(e)) throw new ApiError("conflict", "membership changed or user not a member");
+    throw e;
+  }
+  if (res[1]!.meta.changes !== 1 || res[2]!.meta.changes !== 1) throw new ApiError("conflict", "membership changed or user not a member");
   notifyVault(c, vid);
   return c.body(null, 204);
 });

@@ -59,14 +59,20 @@ aliases.post("/", async (c) => {
   const user = await db.prepare("SELECT email FROM users WHERE id = ?").bind(userId).first<{ email: string }>();
   for (let attempt = 0; attempt < 5; attempt++) {
     const address = newAliasAddress(domain, body.mode, body.prefix);
+    // The limit is checked again inside the insert, so parallel requests can't overshoot it.
     const r = await db
-      .prepare("INSERT OR IGNORE INTO aliases (address, user_id, destination, created_at) VALUES (?, ?, ?, ?)")
-      .bind(address, userId, user!.email, now())
+      .prepare(
+        `INSERT OR IGNORE INTO aliases (address, user_id, destination, created_at)
+         SELECT ?1, ?2, ?3, ?4 WHERE (SELECT COUNT(*) FROM aliases WHERE user_id = ?2) < ?5`,
+      )
+      .bind(address, userId, user!.email, now(), max)
       .run();
     if (r.meta.changes === 1) {
       await writeAudit(c.env, c.req.raw, { userId, event: "alias.created", detail: { address } });
       return c.json({ address, destination: user!.email, enabled: true }, 201);
     }
+    const held = await db.prepare("SELECT COUNT(*) AS n FROM aliases WHERE user_id = ?").bind(userId).first<number>("n");
+    if ((held ?? 0) >= max) throw new ApiError("forbidden", `alias limit reached (${max})`);
   }
   throw new ApiError("conflict", "could not allocate a unique alias, try again");
 });

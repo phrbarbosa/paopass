@@ -93,19 +93,30 @@ accountLifecycle.delete("/", async (c) => {
 /**
  * Shared by self-deletion and admin deletion. Leaves one minimal tombstone event in the instance
  * log (no e-mail, no device data). Returns the owners of shared vaults the user belonged to.
+ * An admin deletion passes its own batch guard (the target's role is still the one it checked).
  */
-export async function deleteAccount(env: HonoEnv["Bindings"], req: Request, userId: string, actor?: string): Promise<string[]> {
+export async function deleteAccount(
+  env: HonoEnv["Bindings"],
+  req: Request,
+  userId: string,
+  admin?: { id: string; guard: D1PreparedStatement },
+): Promise<string[]> {
   await assertDeletable(env, userId);
   const owners = await sharedVaultOwners(env, userId);
   const log = new AuditLog(env, req);
-  const stmts = deleteAccountStatements(env, userId);
+  const actor = admin?.id;
+  const stmts = [...(admin ? [admin.guard] : []), ...deleteAccountStatements(env, userId)];
   stmts.push(await log.stmt({ userId: null, event: "account.deleted", detail: { user: userId, ...(actor ? { by: actor } : {}) } }));
   if (actor) stmts.push(await log.stmt({ userId: actor, event: "admin.user_deleted", detail: { target: userId } }));
   try {
     await auditBatch(env, stmts);
   } catch (e) {
-    if (isGuardAbort(e)) throw new ApiError("owns_shared_vault", "this account owns a vault shared with others");
-    throw e;
+    if (!isGuardAbort(e)) throw e;
+    if (admin) {
+      await assertDeletable(env, userId); // the shared-vault guard fired (throws owns_shared_vault)...
+      throw new ApiError("forbidden", "insufficient role"); // ...or the role guard did
+    }
+    throw new ApiError("owns_shared_vault", "this account owns a vault shared with others");
   }
   return owners;
 }

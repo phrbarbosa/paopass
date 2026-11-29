@@ -141,10 +141,14 @@ recovery.post("/finish", async (c) => {
   const jkt = await jwkThumbprint(body.device.jwk);
   const { stmt, issued } = await newSession(c.env, { userId: user.id, deviceId, role: user.role, jwk: body.device.jwk });
   const stmts = [
-    // Single use: a concurrent finish with the same ticket finds the record already replaced.
+    // Single use: a concurrent finish with the same ticket finds the record already replaced. The
+    // ticket check above also ran on rows read earlier: a new kit or a disable since then aborts.
     db
-      .prepare("INSERT INTO batch_guard (ok) SELECT 1 WHERE (SELECT opaque_record FROM users WHERE id = ?) IS NOT ?")
-      .bind(user.id, user.opaque_record),
+      .prepare(
+        `INSERT INTO batch_guard (ok) SELECT 1 WHERE NOT EXISTS
+           (SELECT 1 FROM users WHERE id = ? AND opaque_record = ? AND recovery_verifier IS ? AND disabled_at IS NULL)`,
+      )
+      .bind(user.id, user.opaque_record, user.recovery_verifier),
     db
       .prepare(
         "UPDATE users SET opaque_record = ?, wrapped_ak = ?, wrapped_ak_recovery = ?, recovery_verifier = ?, updated_at = ? WHERE id = ?",

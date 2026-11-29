@@ -108,11 +108,13 @@ vaults.post("/:vid/items", async (c) => {
     ...body.items.map((i) =>
       db
         .prepare(
-          // Guard: a rotation that committed in between would leave this item under a retired key.
+          // Guards: a rotation that committed in between would leave this item under a retired key, and
+          // a removal or demotion that committed after the role check above must still apply.
           `INSERT INTO items (id, vault_id, rev, version, key_version, wrapped_key, content, size, created_at, updated_at)
-           SELECT ?, ?, (SELECT rev FROM vaults WHERE id = ?), ?, ?, ?, ?, ?, ?, ? WHERE (SELECT key_version FROM vaults WHERE id = ?) = ?`,
+           SELECT ?, ?, (SELECT rev FROM vaults WHERE id = ?), ?, ?, ?, ?, ?, ?, ? WHERE (SELECT key_version FROM vaults WHERE id = ?) = ?
+             AND EXISTS (SELECT 1 FROM vault_members WHERE vault_id = ? AND user_id = ? AND role IN ('owner', 'manage', 'write'))`,
         )
-        .bind(i.id, vid, vid, i.version, i.keyVersion, i.wrappedKey, i.content, i.content.length, ts, ts, vid, i.keyVersion),
+        .bind(i.id, vid, vid, i.version, i.keyVersion, i.wrappedKey, i.content, i.content.length, ts, ts, vid, i.keyVersion, vid, userId),
     ),
   ];
   let res: D1Result[];
@@ -122,7 +124,10 @@ vaults.post("/:vid/items", async (c) => {
     if (/UNIQUE|constraint/i.test(String(e))) throw new ApiError("conflict", "item id already exists");
     throw e;
   }
-  if (res.slice(1).some((r) => r.meta.changes !== 1)) throw new ApiError("conflict", "vault key was rotated, sync and retry");
+  if (res.slice(1).some((r) => r.meta.changes !== 1)) {
+    await requireVaultRole(c.env, vid, userId, "write");
+    throw new ApiError("conflict", "vault key was rotated, sync and retry");
+  }
   const rev = await db.prepare("SELECT rev FROM vaults WHERE id = ?").bind(vid).first<number>("rev");
   notifyVault(c, vid, rev ?? undefined);
   return c.json({ rev, created: body.items.length }, 201);
@@ -138,21 +143,24 @@ vaults.put("/:vid/items/:iid", async (c) => {
   if (body.keyVersion !== m.keyVersion) throw new ApiError("conflict", "vault key was rotated, sync and retry");
   const ts = now();
   const db = c.env.DB;
-  // Both statements below carry the same optimistic-concurrency condition (written out in full so
-  // that no SQL is ever built by interpolation).
+  // Both statements below carry the same optimistic-concurrency and membership condition (written
+  // out in full so that no SQL is ever built by interpolation): a removal or demotion that committed
+  // after the role check above still applies.
   const res = await db.batch([
     db.prepare("UPDATE vaults SET rev = rev + 1, updated_at = ? WHERE id = ?").bind(ts, vid),
     db
       .prepare(
         `INSERT OR IGNORE INTO item_history (item_id, version, key_version, wrapped_key, content, created_at)
-         SELECT id, version, key_version, wrapped_key, content, updated_at FROM items WHERE id = ? AND vault_id = ? AND rev = ? AND deleted_at IS NULL AND version < ? AND (SELECT key_version FROM vaults WHERE id = vault_id) = ?`,
+         SELECT id, version, key_version, wrapped_key, content, updated_at FROM items WHERE id = ? AND vault_id = ? AND rev = ? AND deleted_at IS NULL AND version < ? AND (SELECT key_version FROM vaults WHERE id = vault_id) = ?
+           AND EXISTS (SELECT 1 FROM vault_members WHERE vault_id = items.vault_id AND user_id = ? AND role IN ('owner', 'manage', 'write'))`,
       )
-      .bind(iid, vid, body.expectedRev, body.version, body.keyVersion),
+      .bind(iid, vid, body.expectedRev, body.version, body.keyVersion, userId),
     db
       .prepare(
         `UPDATE items SET rev = (SELECT rev FROM vaults WHERE id = ?), version = ?, key_version = ?, wrapped_key = ?, content = ?,
            size = ?, updated_at = ?, trashed_at = CASE WHEN ? IS NULL THEN trashed_at WHEN ? = 1 THEN COALESCE(trashed_at, ?) ELSE NULL END
-         WHERE id = ? AND vault_id = ? AND rev = ? AND deleted_at IS NULL AND version < ? AND (SELECT key_version FROM vaults WHERE id = vault_id) = ? RETURNING rev`,
+         WHERE id = ? AND vault_id = ? AND rev = ? AND deleted_at IS NULL AND version < ? AND (SELECT key_version FROM vaults WHERE id = vault_id) = ?
+           AND EXISTS (SELECT 1 FROM vault_members WHERE vault_id = items.vault_id AND user_id = ? AND role IN ('owner', 'manage', 'write')) RETURNING rev`,
       )
       .bind(
         vid,
@@ -170,6 +178,7 @@ vaults.put("/:vid/items/:iid", async (c) => {
         body.expectedRev,
         body.version,
         body.keyVersion,
+        userId,
       ),
     db
       .prepare(
@@ -180,6 +189,7 @@ vaults.put("/:vid/items/:iid", async (c) => {
   ]);
   const updated = res[2]!.results[0] as { rev: number } | undefined;
   if (!updated) {
+    await requireVaultRole(c.env, vid, userId, "write");
     const cur = await db
       .prepare("SELECT rev, version, deleted_at FROM items WHERE id = ? AND vault_id = ?")
       .bind(iid, vid)
@@ -205,13 +215,23 @@ vaults.delete("/:vid/items/:iid", async (c) => {
     db
       .prepare(
         `UPDATE items SET rev = (SELECT rev FROM vaults WHERE id = ?), wrapped_key = NULL, content = NULL, size = 0,
-           updated_at = ?, deleted_at = ? WHERE id = ? AND vault_id = ? AND rev = ? AND deleted_at IS NULL RETURNING rev`,
+           updated_at = ?, deleted_at = ? WHERE id = ? AND vault_id = ? AND rev = ? AND deleted_at IS NULL
+           AND EXISTS (SELECT 1 FROM vault_members WHERE vault_id = items.vault_id AND user_id = ? AND role IN ('owner', 'manage', 'write')) RETURNING rev`,
       )
-      .bind(vid, ts, ts, iid, vid, expectedRev),
-    db.prepare("DELETE FROM item_history WHERE item_id = ?").bind(iid),
+      .bind(vid, ts, ts, iid, vid, expectedRev, userId),
+    // Only once the item really became this request's tombstone (not on a conflict, and never for an
+    // item of another vault that happens to have this id).
+    db
+      .prepare(
+        "DELETE FROM item_history WHERE item_id = ? AND EXISTS (SELECT 1 FROM items WHERE id = ? AND vault_id = ? AND deleted_at = ?)",
+      )
+      .bind(iid, iid, vid, ts),
   ]);
   const deleted = res[1]!.results[0] as { rev: number } | undefined;
-  if (!deleted) throw new ApiError("conflict", "item changed or already deleted");
+  if (!deleted) {
+    await requireVaultRole(c.env, vid, userId, "write");
+    throw new ApiError("conflict", "item changed or already deleted");
+  }
   c.executionCtx.waitUntil(db.batch(deleteItemAttachments(c.env, vid, iid)).catch(() => {}));
   notifyVault(c, vid, deleted.rev);
   return c.json({ rev: deleted.rev });
