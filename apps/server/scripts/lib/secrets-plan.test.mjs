@@ -59,6 +59,7 @@ describe("secretsPlan", () => {
 
   it("asks for confirmation when the Worker exists without OPAQUE_SERVER_SETUP", () => {
     assert.equal(decide(ok([]), ctx), "confirm");
+    // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_secret -- secret names, not values
     assert.equal(decide(ok(["TOKEN_KEY", "TURNSTILE_SECRET"]), { ...ctx, hadProdConfig: true }), "confirm");
   });
 
