@@ -99,7 +99,7 @@ test("sign-up, cancel, sign-in and Send pass the bot check framed from the chall
   const reg = record(page, "/auth/register/start");
   await page.getByRole("tab", { name: "Create account" }).click();
   await page.getByLabel("E-mail", { exact: true }).fill(EMAIL);
-  await page.getByText("This is the first account on this server").click();
+  await page.getByLabel("This is the first account on this server").check();
   await page.getByLabel("Setup token", { exact: true }).fill("e2e-bootstrap");
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Master password", { exact: true }).fill(PASSWORD);

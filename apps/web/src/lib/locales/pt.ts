@@ -155,6 +155,7 @@ export const pt: Record<string, string> = {
   "Copy {address}": "Copiar {address}",
   Country: "País",
   "Create account": "Criar conta",
+  "Create an account": "Criar uma conta",
   "Create and copy": "Criar e copiar",
   "Create another": "Criar outro",
   "Create invite": "Criar convite",
@@ -548,6 +549,7 @@ export const pt: Record<string, string> = {
   "send.reveal": "O conteúdo será descriptografado neste navegador. Abrir conta como uma visualização.",
   Separator: "Separador",
   Server: "Servidor",
+  "Set up this server": "Configure este servidor",
   Settings: "Configurações",
   "Setup code": "Código de configuração",
   "Setup code as a QR code": "Código de configuração em QR code",
@@ -723,6 +725,10 @@ export const pt: Record<string, string> = {
   "Website {n}": "Site {n}",
   Websites: "Sites",
   "Welcome! Bring your passwords": "Boas-vindas! Traga suas senhas",
+  "welcome.setupExplain":
+    "Este servidor ainda não tem contas. Crie a conta do dono com o token de instalação mostrado no fim do script de instalação. Perdeu o token? No computador de onde você fez a instalação, rode isto para gerar outro:",
+  "welcome.signinHint":
+    "Primeira vez aqui? Sua Secret Key é criada junto com a sua conta. Quem é da família entra pelo link de convite que o administrador envia.",
   "What do you want to share?": "O que você quer compartilhar?",
   "Where to put them": "Onde colocar",
   "Where you used it": "Onde você usou",

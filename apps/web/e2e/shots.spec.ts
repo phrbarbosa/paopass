@@ -17,7 +17,7 @@ test("screenshots", async ({ browser }) => {
   await shot("01-entrar");
   await p.getByRole("tab", { name: "Criar conta" }).click();
   await p.getByLabel("E-mail", { exact: true }).fill("ana@example.com");
-  await p.getByText("Esta é a primeira conta deste servidor").click();
+  await p.getByLabel("Esta é a primeira conta deste servidor").check();
   await p.getByLabel("Token de instalação", { exact: true }).fill("e2e-bootstrap");
   await shot("02-cadastro-1");
   await p.getByRole("button", { name: "Continuar" }).click();
