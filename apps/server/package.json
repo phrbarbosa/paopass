@@ -12,10 +12,11 @@
     "types": "wrangler types",
     "typecheck": "node scripts/vendor-opaque.mjs && wrangler types && tsc --noEmit",
     "pretest": "node scripts/vendor-opaque.mjs",
-    "test": "vitest run",
+    "test": "vitest run && node --test \"scripts/lib/*.test.mjs\"",
     "gen-secrets": "node scripts/gen-secrets.mjs",
     "db:local": "wrangler d1 migrations apply paopass --local",
     "setup": "node scripts/setup.mjs",
+    "bootstrap": "node scripts/bootstrap.mjs",
     "db:migrate": "wrangler d1 migrations apply paopass --remote -c wrangler.production.jsonc"
   },
   "dependencies": {

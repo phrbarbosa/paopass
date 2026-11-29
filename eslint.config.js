@@ -49,6 +49,7 @@ export default tseslint.config(
             "scripts/*.mjs",
             "scripts/ci/*.mjs",
             "apps/*/scripts/*.mjs",
+            "apps/*/scripts/lib/*.mjs",
             "apps/web/public/*.js",
             "apps/server/vitest.config.ts",
             "apps/challenge/vitest.config.ts",
