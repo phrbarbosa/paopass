@@ -16,6 +16,9 @@ import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } 
 import { join } from "node:path";
 
 const root = new URL("../..", import.meta.url).pathname.replace(/\/$/, "");
+// The pipeline tests the PaoPass engine as shipped: an operator's own brand (branding/custom,
+// gitignored) must not change what the tests, the reproducibility check or the report see.
+process.env.PAOPASS_BRAND_DIR ??= join(root, "branding/default");
 const out = join(root, "reports");
 const logs = join(out, "logs");
 const tools = JSON.parse(readFileSync(join(root, "scripts/ci/tools.json"), "utf8"));

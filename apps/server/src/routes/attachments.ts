@@ -103,14 +103,17 @@ attachments.delete("/:vid/attachments/:aid", async (c) => {
   await requireVaultRole(c.env, vid, userId, "write");
   const db = c.env.DB;
   // Membership is re-checked inside the batch: a member removed mid-request deletes nothing.
-  const member = "EXISTS (SELECT 1 FROM vault_members WHERE vault_id = ? AND user_id = ? AND role IN ('owner', 'manage', 'write'))";
   const [, r] = await db.batch([
     db
       .prepare(
-        `INSERT OR IGNORE INTO r2_deletions (key, enqueued_at) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM attachments WHERE id = ? AND vault_id = ?) AND ${member}`,
+        "INSERT OR IGNORE INTO r2_deletions (key, enqueued_at) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM attachments WHERE id = ? AND vault_id = ?) AND EXISTS (SELECT 1 FROM vault_members WHERE vault_id = ? AND user_id = ? AND role IN ('owner', 'manage', 'write'))",
       )
       .bind(keyOf(vid, aid), now(), aid, vid, vid, userId),
-    db.prepare(`DELETE FROM attachments WHERE id = ? AND vault_id = ? AND ${member}`).bind(aid, vid, vid, userId),
+    db
+      .prepare(
+        "DELETE FROM attachments WHERE id = ? AND vault_id = ? AND EXISTS (SELECT 1 FROM vault_members WHERE vault_id = ? AND user_id = ? AND role IN ('owner', 'manage', 'write'))",
+      )
+      .bind(aid, vid, vid, userId),
   ]);
   if (r!.meta.changes !== 1) throw new ApiError("not_found", "attachment not found");
   return c.body(null, 204);

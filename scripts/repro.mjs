@@ -11,7 +11,14 @@ import { join, relative } from "node:path";
 const root = new URL("..", import.meta.url).pathname;
 const out = join(root, "reports/repro");
 const epoch = execFileSync("git", ["log", "-1", "--format=%ct"], { cwd: root, encoding: "utf8" }).trim();
-const env = { ...process.env, SOURCE_DATE_EPOCH: epoch, TZ: "UTC", LC_ALL: "C" };
+// Default brand unless one is asked for explicitly: release builds are compared as shipped.
+const env = {
+  ...process.env,
+  PAOPASS_BRAND_DIR: process.env.PAOPASS_BRAND_DIR ?? join(root, "branding/default"),
+  SOURCE_DATE_EPOCH: epoch,
+  TZ: "UTC",
+  LC_ALL: "C",
+};
 const targets = { web: "apps/web/dist", chrome: "apps/extension/.output/chrome-mv3", firefox: "apps/extension/.output/firefox-mv3" };
 
 function hashes(dir) {
