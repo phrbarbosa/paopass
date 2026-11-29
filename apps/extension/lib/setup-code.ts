@@ -12,7 +12,7 @@ export type SetupCodeRead = { code: SetupCode } | { error: Key; host?: string } 
  * code for another server is refused: the popup never switches servers silently.
  */
 export function readSetupCode(text: string, baseUrl?: string): SetupCodeRead {
-  if (!/^\s*pps1-/i.test(text)) return null;
+  if (text.trimStart().slice(0, 5).toLowerCase() !== "pps1-") return null;
   let code: SetupCode;
   try {
     code = parseSetupCode(text);
