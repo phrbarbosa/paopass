@@ -56,6 +56,7 @@ import type { ImportResult } from "../import/types.ts";
 import type { ExportFile } from "../import/paopass.ts";
 import { TRASHED_TAG } from "../import/protonpass.ts";
 import { type ItemPayload, searchableText } from "../items/model.ts";
+import { ATTACHMENT_ID, sanitizePayload } from "../items/sanitize.ts";
 import { Api, ApiError, type Tokens } from "./api.ts";
 import { type DeviceKey, generateDeviceKey, jwkThumbprint, signDeviceLogin } from "./device.ts";
 import type {
@@ -190,6 +191,16 @@ const AUDIT_MAX_PAGES = 40;
 /** The server deletes activity rows after 365 days. */
 const AUDIT_RETENTION_MS = 365 * 24 * 3600 * 1000;
 const vaultKeyName = (id: string) => `paopass:vault:${id}`;
+
+/**
+ * Attachment ids come from item payloads, which other vault members write: a crafted id such
+ * as "../../../aliases/x" would turn the request (and its signed proof) into one for another
+ * route. Only the UUIDs this client generates are accepted.
+ */
+function attachmentPath(vaultId: string, aid: string): string {
+  if (!ATTACHMENT_ID.test(aid)) throw new Error("attachment not found");
+  return `/vaults/${encodeURIComponent(vaultId)}/attachments/${aid}`;
+}
 
 // ---------- public types ----------
 
@@ -1227,7 +1238,8 @@ export class Session {
       if (cur && cur.rev === it.rev && !fromNetwork) continue;
       if (cur && cur.rev === it.rev && cur.version === it.version) continue;
       try {
-        const payload = await decryptItem<ItemPayload>(vk, this.envelope(cache.id, it));
+        // Any member with write access chooses this JSON: normalise it before anything reads it.
+        const payload = sanitizePayload(await decryptItem<unknown>(vk, this.envelope(cache.id, it)), 0);
         this.index.set(it.id, {
           id: it.id,
           vaultId: cache.id,
@@ -1410,7 +1422,7 @@ export class Session {
     const aid = crypto.randomUUID();
     const fk = randomBytes(32);
     const blob = await encryptFile(fk, aid, file.bytes);
-    await this.api.binary("PUT", `/vaults/${cur.vaultId}/attachments/${aid}`, blob, { "X-Item-Id": itemId });
+    await this.api.binary("PUT", attachmentPath(cur.vaultId, aid), blob, { "X-Item-Id": itemId });
     const att: Attachment = {
       id: aid,
       name: file.name.slice(0, 255),
@@ -1429,15 +1441,16 @@ export class Session {
     const cur = this.index.get(itemId);
     const att = cur?.payload.attachments?.find((a) => a.id === aid);
     if (!cur || !att) throw new Error("attachment not found");
-    const blob = await this.api.binary("GET", `/vaults/${cur.vaultId}/attachments/${aid}`);
+    const blob = await this.api.binary("GET", attachmentPath(cur.vaultId, aid));
     return { name: att.name, mime: att.mime, bytes: await decryptFile(fromB64u(att.key), aid, blob) };
   }
 
   async removeAttachment(itemId: string, aid: string): Promise<void> {
     const cur = this.index.get(itemId);
     if (!cur) throw new Error("item not found");
+    const path = attachmentPath(cur.vaultId, aid);
     await this.updateItem(itemId, { ...cur.payload, attachments: (cur.payload.attachments ?? []).filter((a) => a.id !== aid) });
-    await this.api.request("DELETE", `/vaults/${cur.vaultId}/attachments/${aid}`).catch(() => {});
+    await this.api.request("DELETE", path).catch(() => {});
   }
 
   // ----- send -----
