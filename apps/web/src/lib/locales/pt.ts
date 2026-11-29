@@ -29,7 +29,7 @@ export const pt: Record<string, string> = {
     "Uma frase com 4–5 palavras sem relação entre si é forte e fácil de lembrar.",
   About: "Sobre",
   "about.license": "Software livre sob a licença AGPL-3.0.",
-  "about.verify": "Cada versão publica o hash de cada arquivo; compare com o desta instância em",
+  "about.verify": "Para conferir o código deste cofre, compare estes hashes de arquivo com um build seu do mesmo commit (pnpm run repro):",
   Access: "Acesso",
   "Access for {email}": "Acesso de {email}",
   "Access updated": "Acesso atualizado",

@@ -55,16 +55,16 @@ offset on every element (`packages/ui/src/base.css`).
 Defined in `apps/web/src/screens/items/Items.svelte` and `ItemDetail.svelte`; listed in the in-app sheet (<kbd>?</kbd> or the keyboard icon).
 Single-key shortcuts are ignored while focus is in an input, textarea, select or `contenteditable`.
 
-| Keys                                          | Action                                      | Notes                                                          |
-| --------------------------------------------- | ------------------------------------------- | -------------------------------------------------------------- |
-| <kbd>/</kbd> or <kbd>Ctrl</kbd>+<kbd>K</kbd>  | Focus search (Ctrl K also selects the text) | Ctrl K works while typing; <kbd>⌘</kbd> on macOS               |
-| <kbd>↑</kbd> <kbd>↓</kbd>                     | Move through the item list                  | Only while focus is in the list; scrolls the row into view     |
-| <kbd>Enter</kbd>                              | Open the focused item                       | Native link behaviour                                          |
-| <kbd>N</kbd>                                  | New item (login by default)                 | Not in Trash                                                   |
-| <kbd>E</kbd>                                  | Edit the open item                          | Not for read-only or trashed items, not while a dialog is open |
-| <kbd>Esc</kbd>                                | Close the detail pane / cancel the editor   | Editor asks before discarding changes                          |
-| <kbd>?</kbd>                                  | Show the shortcut sheet                     |                                                                |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> | Lock now                                    | Conflicts with the extension's autofill command (see gaps)     |
+| Keys                                         | Action                                      | Notes                                                                              |
+| -------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------- |
+| <kbd>/</kbd> or <kbd>Ctrl</kbd>+<kbd>K</kbd> | Focus search (Ctrl K also selects the text) | Ctrl K works while typing; <kbd>⌘</kbd> on macOS                                   |
+| <kbd>↑</kbd> <kbd>↓</kbd>                    | Move through the item list                  | Only while focus is in the list; scrolls the row into view                         |
+| <kbd>Enter</kbd>                             | Open the focused item                       | Native link behaviour                                                              |
+| <kbd>N</kbd>                                 | New item (login by default)                 | Not in Trash                                                                       |
+| <kbd>E</kbd>                                 | Edit the open item                          | Not for read-only or trashed items, not while a dialog is open                     |
+| <kbd>Esc</kbd>                               | Close the detail pane / cancel the editor   | Editor asks before discarding changes                                              |
+| <kbd>?</kbd>                                 | Show the shortcut sheet                     |                                                                                    |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd>  | Lock now                                    | Doesn't collide with the extension's <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> |
 
 ### Widgets
 
@@ -154,7 +154,6 @@ e2e in `apps/web/e2e-ext/` tests autofill, not accessibility).
 | Focus is not returned when a `Dialog` is closed by its parent (e.g. **Cancel** in "Move to another vault") or when `ConfirmHost` unmounts after a button press; focus falls to `<body>` | `packages/ui/src/components/Dialog.svelte:39`, `ConfirmHost.svelte:26` | 2.4.3                  |
 | Closing the mobile drawer doesn't return focus to the **More** button                                                                                                                   | `apps/web/src/layout/Shell.svelte:33–52`                               | 2.4.3                  |
 | Toasts (including **Undo**) disappear after 4–8 s and don't pause on hover/focus                                                                                                        | `packages/ui/src/toast.svelte.ts:25`                                   | 2.2.1                  |
-| <kbd>Ctrl Shift L</kbd> (Lock now) is captured by the extension's autofill command                                                                                                      | `Items.svelte:148`, `apps/extension/wxt.config.ts:51`                  | 2.1.4                  |
 | Every alias row's switch is named "Active", with nothing identifying the alias                                                                                                          | `apps/web/src/screens/Aliases.svelte:133`                              | 2.4.6                  |
 | The generator's output is `aria-live="polite"`: dragging the length slider announces a new password per step                                                                            | `apps/web/src/components/GeneratorPanel.svelte:56`                     | —                      |
 | Bottom-nav labels are 0.7 rem (11.2 px)                                                                                                                                                 | `apps/web/src/layout/BottomNav.svelte:44`                              | — (legibility)         |

@@ -12,13 +12,13 @@ cryptographic constructions are specified in [crypto-spec.md](crypto-spec.md).
 
 ## Actors and trust
 
-| Actor                                        | Trusted for                                           | Not trusted for                            |
-| -------------------------------------------- | ----------------------------------------------------- | ------------------------------------------ |
-| Your device + browser + extension store      | everything (if they are compromised, so is the vault) | —                                          |
-| The PaoPass server (Worker) and its operator | availability, storing data, routing alias mail        | confidentiality or integrity of vault data |
-| Cloudflare (TLS termination, D1, R2, logs)   | availability                                          | confidentiality or integrity of vault data |
-| Other members of your instance               | what you explicitly share with them                   | anything else                              |
-| Network attacker                             | nothing                                               | —                                          |
+| Actor                                                   | Trusted for                                                                   | Not trusted for                                                                                        |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Your device, browser, and whoever builds your extension | everything (if they are compromised, so is the vault)                         | —                                                                                                      |
+| The PaoPass server (Worker) and its operator            | availability, storing data, routing alias mail; **the code of the web vault** | confidentiality or integrity of vault data in the extension, or in a web vault that served honest code |
+| Cloudflare (TLS termination, D1, R2, logs)              | availability; **the code of the web vault** (it serves it)                    | confidentiality or integrity of vault data, as for the server                                          |
+| Other members of your instance                          | what you explicitly share with them                                           | anything else                                                                                          |
+| Network attacker                                        | nothing                                                                       | —                                                                                                      |
 
 ## Attacks and mitigations
 
@@ -27,7 +27,9 @@ cryptographic constructions are specified in [crypto-spec.md](crypto-spec.md).
 - Items, item keys, vault keys and private keys are ciphertext.
 - The OPAQUE registration record plus every wrapped key depend on the master password **and**
   the 128-bit Secret Key (crypto-spec §3.3). An offline guessing attack must guess both; the
-  Secret Key alone is 2^128 work. **This is the main improvement over SRP/PBKDF2-hash designs.**
+  Secret Key alone is 2^128 work. This two-secret design comes from 1Password (which pairs it
+  with SRP); designs that derive everything from the password alone (Bitwarden's PBKDF2/Argon2
+  hash, plain SRP) can be attacked offline with password guesses.
 - What leaks: e-mail addresses, number/size/timestamps of items, which users share which
   vaults, alias addresses and destination e-mails, IP addresses in the audit log.
 
@@ -60,11 +62,28 @@ PGP-compressed data) and refuse archives with more than 100 000 entries. Tested 
 
 ### Malicious web-vault JavaScript
 
-The web vault is served by the same server it talks to. A compromised server could ship JS
-that exfiltrates secrets after you unlock. This is inherent to every web-based vault.
-Mitigations: the browser extension contains the full client and is signed by the browser
-store, not served by your server; strict CSP. Reproducible builds with published hashes are planned for 1.0.
-Recommendation: unlock in the extension; treat the web vault as convenience.
+The web vault is served by the same server it talks to, through Cloudflare. Whoever controls the
+Worker, the Cloudflare account or Cloudflare's edge can change the code you run and read
+everything you unlock in it: the master password, the Secret Key and the vault. This is inherent
+to every web-based vault, and on phones the web vault is the only client. Cloudflare's edge does
+rewrite pages when some zone features are on (for example "JavaScript detections"); the vault's
+CSP blocks such scripts and `pnpm run audit:prod` reports them.
+
+Mitigations:
+
+- The browser extension carries the whole client and never loads code from your server. Today
+  there is no store listing: the operator builds it from this repository, or has Mozilla sign it
+  as an unlisted add-on, so you trust whoever builds it for your family as you trust the
+  operator.
+- Strict CSP with Trusted Types and no inline script; the service worker only caches same-origin
+  assets listed in a manifest of hashes produced by the build.
+- Builds are reproducible: CI builds twice from clean and compares every file
+  (`pnpm run repro`). Settings → About shows the commit the vault was built from and links
+  `build-info.json`, which lists the files with their hashes, to compare with your own build of
+  the same commit. Published hashes for tagged releases start with the first release.
+
+Recommendation: unlock in the extension on computers; treat the web vault as a convenience, and
+know that on a phone you trust your server and Cloudflare for the code.
 
 ### Stolen session token / refresh token
 
@@ -125,6 +144,14 @@ only into frames whose origin matches the saved URL by registrable domain (Publi
 List incl. private suffixes), never from https to http. Look-alikes such as
 `example.com.evil.io` or `evil-example.com` do not match (tested). See "Browser extension"
 below for frames embedded by other sites and invisible fields.
+
+When nothing matches, the popup may suggest logins whose title or saved site has the same name
+as the page (`example.com` ↔ `example.app`): that is also what a look-alike phishing domain looks
+like. A suggestion is never filled. Linking it to the page ("Use here") is refused on http pages,
+and for a login saved for another site, or kept in a shared vault, it first shows both domains
+and asks; the link then covers that host only. Pages on free hosting suffixes (`github.io`,
+`netlify.app`, `pages.dev`…) get no suggestions at all. Tested in `packages/core/test/match.test.ts`
+and `apps/web/e2e-ext/extension.spec.ts`.
 
 ### Browser extension: hostile web pages
 
@@ -306,13 +333,30 @@ cron, which also deletes orphaned objects. Deleting an account removes all of it
 and leaves one tombstone event (user id only) in the instance log; it is refused while the account
 owns a vault shared with others.
 
+## Network calls
+
+What a PaoPass client connects to. There is no analytics, telemetry or crash reporting; the web
+vault's `connect-src` (in `apps/web/public/_headers`) allows only the instance itself and the
+breach-check API.
+
+| Destination                                  | When                                                                                              | What is sent                                                                                                  | Can you avoid it?                                                                                         |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Your instance                                | always                                                                                            | encrypted data and the metadata listed above                                                                  | no                                                                                                        |
+| `api.pwnedpasswords.com` (Have I Been Pwned) | web vault only: choosing a master password (when you leave the field) and Password health → Check | the first 5 hex characters of the password's SHA-1, with padded responses (k-anonymity)                       | Password health: don't run it. The master-password check runs on its own; sign-up still works if it fails |
+| The bot-check origin (Cloudflare Turnstile)  | only if the operator turned bot protection on: sign-in, sign-up, recovery and opening a Send      | what Turnstile collects to tell people from bots (see [Bot protection](#bot-protection-cloudflare-turnstile)) | operator's choice                                                                                         |
+
+The extension connects only to your instance.
+
 ## Review log
 
-- 2026-11-28 internal adversarial review (independent agent, code-read): found and fixed a
+Every review below was done by AI agents run by the maintainer, each starting from a clean
+context. They are not independent in the audit sense and do not replace an external audit.
+
+- 2026-11-28 internal adversarial review (an AI agent, code-read): found and fixed a
   vault-key substitution by a malicious server (critical), owner signing unverified manifests
   (high), recovery-kit takeover from a stolen logged-in device and item-key reuse after member
   removal (medium), plus proof/body binding, batch races and a 2FA skip via public device keys
-  (low). A second independent pass verified the fixes and found remaining gaps (personal vault
+  (low). A second pass, from a clean context, verified the fixes and found remaining gaps (personal vault
   relabeled as shared, owner key rollback, trust pins reset on re-login, new vaults unpinned,
   unsafe fallbacks, and a rotation race that could clobber a concurrent edit); all fixed with
   regression tests. This is not a substitute for an external audit.
@@ -322,7 +366,7 @@ owns a vault shared with others.
   ceiling behaved differently for unknown e-mails), 500s on malformed OPAQUE messages and proofs,
   limiter calls spent on requests that could be refused for free, and a possible alias mail loop.
   Regression tests in `apps/server/test/preauth-abuse.test.ts`.
-- 2026-11-29 internal white-box penetration test, four independent reviewers plus an external
+- 2026-11-29 internal white-box penetration test, four separate AI-agent reviews plus an external
   check of a production instance — see [security/pentest-2026-11-29.md](security/pentest-2026-11-29.md):
   authorization matrix of every route and actor (item history wiped through another vault,
   admins cancelling the owner's admin invites, deleted attachments still served), check-then-act
@@ -345,8 +389,9 @@ owns a vault shared with others.
   versions are pinned on that device across re-logins.
 
 - Offline guessing against a stolen device's local unlock copy (see above).
-- A member who leaves (or whose account is deleted) keeps whatever they already decrypted;
-  the owner should rotate the vault key and change those passwords.
+- A member who leaves keeps whatever they already decrypted. Removing a member rotates the vault
+  key automatically. When a member's account is deleted instead, the key is not rotated (there is
+  no manual "replace vault key" action yet): change the passwords they could see.
 - Rate limits live in Durable Objects and a per-colo Workers rate limiter; a distributed attacker
   with many /64s is slowed per network, not stopped. Optional bot protection (Turnstile) keeps
   scripts from spending Durable Object and D1 quota on the unauthenticated endpoints, not from

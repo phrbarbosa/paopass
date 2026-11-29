@@ -44,8 +44,9 @@ Items that were in Proton's trash land in PaoPass's trash.
 - **Proton aliases keep working only while your Proton account exists.** They are imported
   as alias items so you have the list; for each one, switch the site to a PaoPass alias (or
   your real address) before closing the Proton account.
-- **Attachments**: detected and counted; they will be imported once attachment storage is
-  enabled.
+- **Attachments are not imported yet**: they are detected and counted. Download them from
+  Proton Pass and add them to the items by hand (item → Attachments) before you close your
+  Proton account.
 
 ## Suggested cut-over
 

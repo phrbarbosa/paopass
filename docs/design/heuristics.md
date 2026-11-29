@@ -77,9 +77,8 @@ relative to `apps/web/src/` unless they start with `apps/` or `packages/`.
 
 **Gaps**
 
-- <kbd>Ctrl Shift L</kbd> means **Lock now** in the web vault (`screens/items/Items.svelte:148`) and **Autofill** in the extension
-  (`apps/extension/wxt.config.ts:51`); browser commands take precedence, so the vault shortcut silently does something else when
-  the extension is installed.
+- ~~<kbd>Ctrl Shift L</kbd> meant both Lock now and the extension's Autofill.~~ Fixed: **Lock now** is
+  <kbd>Ctrl Alt L</kbd> (`screens/items/Items.svelte`).
 - Three "pick one" card grids are `role="radio"` buttons without roving focus or arrow keys (item type in `ItemEditor.svelte:204`,
   theme in `settings/Appearance.svelte:20`, source in `Import.svelte:122`), while `Segmented` implements the full pattern.
 - The extension popup is hand-styled (`popup.css`, `lib/tokens.css`) rather than built from `packages/ui`; its generator, theme
@@ -145,7 +144,7 @@ relative to `apps/web/src/` unless they start with `apps/` or `packages/`.
 - The extension popup creates and edits **logins only**; cards are read-only, other types say "Open the web vault to see this
   item."
 - No QR scanning where `BarcodeDetector` is missing (desktop Windows/Linux, Firefox, Safari); the setup code must be pasted
-  (`canScanQr()` in `lib/platform.ts`). The popup has no setup-code path at all.
+  (`canScanQr()` in `lib/platform.ts`). The extension popup accepts a pasted setup code.
 - No bulk actions (multi-select move / delete).
 
 ## 8. Aesthetic and minimalist design
@@ -179,7 +178,7 @@ relative to `apps/web/src/` unless they start with `apps/` or `packages/`.
 
 **Gaps**
 
-- From **Unlock** there is no route to the Recovery Kit (`screens/auth/Unlock.svelte:76`); the only exit forgets the device.
+- ~~From **Unlock** there was no route to the Recovery Kit.~~ Fixed: **Forgot your master password?** (`screens/auth/Unlock.svelte`).
 - `friendlyError()` falls back to the raw server message for unmapped `ApiError`s.
 
 ## 10. Help and documentation

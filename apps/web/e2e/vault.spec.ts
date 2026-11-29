@@ -188,6 +188,11 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await page.getByRole("button", { name: "More actions" }).click();
   await page.getByRole("menuitem", { name: "Move to Trash" }).click();
   await page.getByRole("button", { name: "Undo" }).click();
+  await sidebar(page)
+    .getByRole("link", { name: /^Trash/ })
+    .click();
+  await audit(page, "trash-empty");
+  await sidebar(page).getByRole("link", { name: "All items" }).click();
   await openItem(page, "bank", /My Bank/);
 
   // ---- deep link survives a reload (and the lock that comes with it)
@@ -244,6 +249,7 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
 
   // ---- encrypted export
   await page.getByRole("link", { name: /^Import & export/ }).click();
+  await audit(page, "settings-data");
   await page.getByLabel("Password for the export file", { exact: true }).fill("export-password-1");
   const dl = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download encrypted export" }).click();
@@ -258,7 +264,11 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await stepUp(page);
   const inviteLink = (await page.getByTestId("invite-link").innerText()).trim();
   expect(inviteLink).toContain("#invite=");
+  // The admin is told that alerts and aliases need the address verified in Email Routing.
+  await expect(page.getByTestId("invite-mail-hint")).toContainText("kid@example.com");
   await audit(page, "settings-family");
+  await page.getByRole("link", { name: /^About/ }).click();
+  await audit(page, "settings-about");
 
   // ---- the invited kid signs up from the link
   const kidCtx = await browser.newContext();
@@ -271,6 +281,7 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await waitVault(kid);
   await sidebar(kid).getByRole("link", { name: "Settings" }).click();
   await kid.getByRole("link", { name: /^Account/ }).click();
+  await audit(kid, "settings-account");
   const kidSafety = (await kid.getByTestId("my-safety-number").innerText()).trim();
   expect(kidSafety).toMatch(/^\d{5}( \d{5}){7}$/);
 

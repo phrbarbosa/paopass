@@ -162,9 +162,12 @@ phrbarbosa/paopass`). This is GitHub-hosted provenance in the style of SLSA Buil
    not claim Level 3.
 5. `gh release create --verify-tag` publishes the artifacts.
 
-**Gaps**: the release workflow does not run the security pipeline itself or require the tagged
-commit to have passed CI; extension packages are not yet signed by the browser stores; there is no
-in-browser verification of the web-vault bundle.
+The release workflow runs the full security pipeline (`pnpm run ci:full`) and the
+reproducibility check before it packages anything, so a tag that fails them produces no release.
+
+**Gaps**: no release has been tagged yet; extension packages are not signed by the browser stores
+(operators build them, or sign the Firefox build as unlisted); there is no in-browser verification
+of the web-vault bundle (Settings → About links the build's file hashes to compare by hand).
 
 ## 9. Branch protection (to configure once the repository is public)
 

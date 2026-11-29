@@ -16,12 +16,21 @@ pnpm install
 pnpm --filter @paopass/server run setup
 ```
 
-The script asks for:
+The script asks, in this order:
 
 - **Vault domain**, e.g. `pass.example.com`. The Worker is attached to it as a custom domain.
 - **Alias domain**, e.g. `alias.example.com` (optional; empty disables aliases).
+- **Sender for security alerts** (`ALERT_FROM`), e.g. `alerts@example.com`, on a domain with
+  Email Routing. Without it nobody is told about new sign-ins, a used Recovery Kit or a stolen
+  session.
+- **Security contact** (`SECURITY_CONTACT`): an e-mail or URL published in
+  `/.well-known/security.txt`.
 - **D1 database name** (default `paopass`).
 - **Bot protection** (optional, Cloudflare Turnstile): see [step 7](#7-bot-protection-optional).
+- **Name and brand color** shown to your users (optional; Enter keeps PaoPass).
+- After the deploy, with an alias domain: whether to configure **Email Routing** now, your
+  **e-mail** (the owner's login; alias mail and alerts go there), and whether to publish
+  `security@<your domain>` as the security contact ([step 4](#4-e-mail-aliases-optional)).
 
 It then creates the database, applies migrations, generates and uploads the secrets
 (`OPAQUE_SERVER_SETUP`, `TOKEN_KEY`, `BOOTSTRAP_TOKEN`), builds the web vault and deploys.
@@ -122,7 +131,8 @@ server reports attachments as disabled. Per-user quota: `ATTACHMENT_QUOTA_MB` (d
 
 ## 6. Browser extension
 
-Until the extension is published in the stores, build and load it unpacked:
+There is no store listing yet. You build the extension from this repository and install it on
+each computer (it never loads code from your server, which is why it is the safer client):
 
 ```sh
 pnpm --filter @paopass/extension build
@@ -144,9 +154,16 @@ pnpm --filter @paopass/extension build
      `about:addons` → gear icon → **Install Add-on From File…** and pick the `.xpi` it prints.
      Every new upload needs a new `version` in `apps/extension/package.json`.
 
-Open the popup, enter `https://pass.example.com`, then log in with e-mail, master password and
-Secret Key (or a `PPS1-` setup code from Settings → Add a device in the web vault). Shortcut:
-**Ctrl+Shift+L** fills the login for the current site.
+Open the popup and enter `https://pass.example.com`, then log in with e-mail, master password and
+Secret Key. Faster: paste a `PPS1-` setup code (web vault → Settings → Security → Add a device)
+in the server field or the Secret Key field; it fills in the server, e-mail and Secret Key, and
+you type only the master password. Shortcut: **Ctrl+Shift+L** fills the login for the current
+site.
+
+**Updating it**: the extension doesn't update itself. After each update of this repository,
+build again and, on every computer, click **Reload** in `chrome://extensions`, or (Firefox)
+bump `version`, sign again and install the new `.xpi`. The popup says so when your server needs
+a newer extension.
 
 If the popup says it **can't see the site**, the browser hasn't granted access to websites
 (Firefox lets you withhold it): click **Allow access to websites** in the popup, or turn on
@@ -156,8 +173,9 @@ extension can't suggest or fill logins.
 A login's website applies to **the whole domain and every subdomain** by default: one saved
 for `intranet.example.com` is also offered on `mail.example.com` and `example.com`. In the
 editor, **Applies to** narrows it to one address, a URL prefix or one exact page. When nothing
-is saved for the open page, the popup suggests logins whose title or website looks related;
-**Use here** adds the page to that login.
+is saved for the open page, the popup suggests logins with the same name; **Use here** adds the
+page to that login. If that login is saved for another site, the popup first shows both
+addresses and asks, because fake sites copy the names of real ones: check the address bar.
 
 ## 7. Bot protection (optional)
 
@@ -226,15 +244,18 @@ Good to know:
 
 Vars in `wrangler.production.jsonc`:
 
-| Var                | Default                                  | Meaning                                                                                                                                                   |
-| ------------------ | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `INSTANCE_NAME`    | `PaoPass`                                | Shown in `/api/v1/instance`, alert e-mails and as WebAuthn RP name.                                                                                       |
-| `ALERT_FROM`       | empty (alerts off)                       | Sender of security alerts; a domain with Email Routing. **Set it.**                                                                                       |
-| `SECURITY_CONTACT` | the project's GitHub security advisories | `Contact:` of `/.well-known/security.txt` (URL or e-mail). Set your own: the project can't act on your instance, and a private repository is unreachable. |
-| `SESSION_MAX_DAYS` | `90`                                     | Absolute session lifetime; sessions also end after 14 days unused.                                                                                        |
-| `REQUIRE_2FA`      | `false`                                  | `true`: accounts without TOTP or a security key can only read data.                                                                                       |
-| `INSTANCE_ORIGIN`  | set by the setup script                  | Must be `https://…` (the API refuses to run otherwise, but localhost).                                                                                    |
-| `CHALLENGE_ORIGIN` | empty (bot protection off)               | Origin of the Turnstile check page, e.g. `https://verify.example.com`, with the secret `TURNSTILE_SECRET`. Set by the setup script (step 7).              |
+| Var                   | Default                                  | Meaning                                                                                                                                                   |
+| --------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INSTANCE_NAME`       | `PaoPass`                                | Shown in `/api/v1/instance`, alert e-mails and as WebAuthn RP name.                                                                                       |
+| `ALERT_FROM`          | empty (alerts off)                       | Sender of security alerts; a domain with Email Routing. **Set it.**                                                                                       |
+| `SECURITY_CONTACT`    | the project's GitHub security advisories | `Contact:` of `/.well-known/security.txt` (URL or e-mail). Set your own: the project can't act on your instance, and a private repository is unreachable. |
+| `SESSION_MAX_DAYS`    | `90`                                     | Absolute session lifetime; sessions also end after 14 days unused.                                                                                        |
+| `REQUIRE_2FA`         | `false`                                  | `true`: accounts without TOTP or a security key can only read data.                                                                                       |
+| `INSTANCE_ORIGIN`     | set by the setup script                  | Must be `https://…` (the API refuses to run otherwise, but localhost).                                                                                    |
+| `CHALLENGE_ORIGIN`    | empty (bot protection off)               | Origin of the Turnstile check page, e.g. `https://verify.example.com`, with the secret `TURNSTILE_SECRET`. Set by the setup script (step 7).              |
+| `ALIAS_DOMAIN`        | set by the setup script                  | Domain of the e-mail aliases; empty disables them.                                                                                                        |
+| `ALIAS_MAX_PER_USER`  | `500`                                    | Aliases each person can create.                                                                                                                           |
+| `ATTACHMENT_QUOTA_MB` | `1024`                                   | Attachment storage per person, in MB (R2's free tier is 10 GB in total).                                                                                  |
 
 Rotating `TOKEN_KEY`: set the old value as the secret `TOKEN_KEY_PREVIOUS`, put a new
 `TOKEN_KEY`, deploy, and delete `TOKEN_KEY_PREVIOUS` only after the daily cron has logged
@@ -251,14 +272,34 @@ pnpm --filter @paopass/server run deploy
 
 With bot protection on, `run deploy` deploys the challenge Worker first and builds the vault with
 its origin (from `wrangler.production.jsonc`), so the vault's CSP always allows the check page.
+Migrations only add tables and columns; your data stays. Then update the extension on each
+computer ([step 6](#6-browser-extension)).
 
 ## Backups
 
-- D1 **Time Travel** keeps 7 days of point-in-time history on the free plan:
+- D1 **Time Travel** keeps 7 days of point-in-time history on the free plan (run from
+  `apps/server`; replace `paopass` if you chose another database name):
   `npx wrangler d1 time-travel restore paopass --timestamp <ISO time> -c wrangler.production.jsonc`.
-- Off-site copy (contains only ciphertext and metadata):
-  `npx wrangler d1 export paopass --remote --output paopass-$(date +%F).sql -c wrangler.production.jsonc`.
-- Each user can also export their own vault from the client.
+- Off-site copy: `pnpm run backup` writes an encrypted copy of the database; copy the attachment
+  bucket (R2) as well, and keep the instance secrets file offline. Procedures and restore drills:
+  [backup-restore.md](security/backup-restore.md).
+- Each person can export their own vault (Settings → Import & export), which decrypts without
+  any server.
+
+## Family continuity
+
+The instance depends on one person's Cloudflare account, domain and laptop. Before the family
+relies on it:
+
+1. Make a second trusted adult an **Administrator** in PaoPass and a member of the Cloudflare
+   account.
+2. Turn on **auto-renew** for the domain.
+3. Keep `instance-secrets-<host>.json` and `wrangler.production.jsonc` offline, with the
+   family's important papers.
+4. Once a year, have everyone export their vault and check that it opens.
+
+If you invite people outside your household, you hold their e-mail, IP addresses and activity
+log as a data controller (LGPD/GDPR); tell them, and delete accounts you no longer need.
 
 ## Free-tier limits that matter
 
@@ -285,12 +326,12 @@ no Durable Object or D1 request at all, but each one is still a Worker request.
 
 Cloudflare dashboard → your zone → **Security → WAF → Rate limiting rules → Create rule**:
 
-| Field                      | Value                                                                                                                               |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| If incoming requests match | URI Path **starts with** (or **contains**) `/api/v1/auth/` (and Hostname equals your instance host, if the zone serves other sites) |
-| With the same              | IP (the only characteristic on the free plan)                                                                                       |
-| When rate exceeds          | **20 requests per 10 seconds** (the free plan's only period)                                                                        |
-| Then                       | **Block** for 10 seconds (the free plan's only duration)                                                                            |
+| Field                      | Value                                                                                                                                                                                            |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| If incoming requests match | URI Path **starts with** (or **contains**) `/api/v1/auth/` (the Free plan offers only Path, so the rule covers every hostname of the zone; on paid plans add Hostname equals your instance host) |
+| With the same              | IP (the only characteristic on the free plan)                                                                                                                                                    |
+| When rate exceeds          | **20 requests per 10 seconds** (the free plan's only period)                                                                                                                                     |
+| Then                       | **Block** for 10 seconds (the free plan's only duration)                                                                                                                                         |
 
 Why these numbers: a sign-in is 2–3 requests (start, finish, maybe the second factor), and each
 device refreshes its session through `/api/v1/auth/refresh` about every 5 minutes, so even a
@@ -328,8 +369,9 @@ It writes `reports/prod-audit-<host>.md` (gitignored). Run it after every change
 
 ## Troubleshooting
 
-- **"invalid credentials" on a new device**: check the Secret Key (from the Emergency Kit or
-  Settings on a logged-in device). The checksum catches most typos.
+- **"E-mail, master password or Secret Key is incorrect" on a new device**: check the Secret Key
+  (from the Emergency Kit, or a setup code from Settings → Security → Add a device on a logged-in
+  device). The checksum catches most typos.
 - **Session ended**: the device was revoked, the account disabled, or a refresh token was
   reused (possible theft); log in again.
 - **Aliases bounce**: the destination e-mail isn't verified in Email Routing, or the catch-all

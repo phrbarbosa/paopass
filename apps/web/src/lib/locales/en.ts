@@ -5,7 +5,7 @@ export const en: Record<string, string> = {
   "2fa.recovery": "Keep these recovery codes somewhere safe. Each one works once if you lose your phone.",
   "2fa.scan": "Open your authenticator app (Google Authenticator, Aegis, 2FAS, Authy…), scan the code and type the 6 digits it shows.",
   "about.license": "Free software under the AGPL-3.0 license.",
-  "about.verify": "Every release publishes the hash of each file; compare them with this instance's",
+  "about.verify": "To check this vault's code, compare these file hashes with your own build of the same commit (pnpm run repro):",
   "account.deleteWarn":
     "Your items, aliases, Sends and attachments are deleted from this server. Vaults shared with you stay with their owners. You'll be signed out everywhere.",
   "activity.chainBroken":

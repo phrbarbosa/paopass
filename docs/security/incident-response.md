@@ -104,7 +104,7 @@ statements above.
 
 ### A user's account or device is compromised
 
-1. In the web vault, the user (or you) revokes the device: Settings → Devices → revoke (needs the
+1. In the web vault, the user (or you) revokes the device: Settings → Security → Devices → revoke (needs the
    master password). If the user can't, disable the account: Settings → Family & invites → Disable
    (admins and owner; step-up required). This ends all its sessions immediately.
 2. SQL fallback (e.g. the owner account itself, which no one can disable through the UI):

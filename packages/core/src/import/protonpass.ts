@@ -133,7 +133,10 @@ function fromJson(data: Json, opts: ProtonImportOptions, attachmentFiles: number
     );
   }
   const files = Math.max(attachmentFiles, filesReferenced);
-  if (files) warnings.push(`${files} attachment(s) found. Attachments are imported once file storage (R2) is enabled for this instance.`);
+  if (files)
+    warnings.push(
+      `${files} attachment(s) found. PaoPass does not import attachments yet: download them from Proton Pass and add them to the items by hand.`,
+    );
   return finalize("protonpass", vaults, warnings, trashed);
 }
 

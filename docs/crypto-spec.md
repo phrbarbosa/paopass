@@ -17,8 +17,10 @@ alters bytes on the wire or at rest MUST bump the relevant version byte/label.
 - **Harvest-now-decrypt-later**: all key transport between users is hybrid post-quantum
   (X-Wing = ML-KEM-768 + X25519). Symmetric primitives are 256-bit.
 - **Out of scope**: compromised client device/OS/browser, malicious browser extensions with full
-  page access, a malicious web-vault JS bundle served by a compromised server (mitigated by the
-  store-signed extension being the recommended client; reproducible builds are planned).
+  page access, a malicious web-vault JS bundle served by a compromised server or by Cloudflare
+  (mitigated by the browser extension, which never loads code from the server and is the
+  recommended client on computers; builds are reproducible, so a served bundle can be compared
+  with your own build of the same commit). See threat-model.md, "Malicious web-vault JavaScript".
 
 ## 1. Primitives
 
@@ -95,8 +97,10 @@ secret: they would have to guess 128 random bits in addition to the password.
 
 The OPAQUE `userIdentifier` is the immutable user id (UUID), not the e-mail, so e-mail changes
 do not invalidate the registration record. Client and server identifiers are bound
-(`identifiers = { client: user_id, server: <instance origin> }`) so a record cannot be replayed
-against another PaoPass instance.
+(`identifiers = { client: user_id, server: <instance origin> }`). The client takes the server
+identifier from the server's `login/start` answer and does not compare it with the URL it
+connected to; a record is still useless on another instance, which lacks this instance's
+`OPAQUE_SERVER_SETUP`.
 
 ### 3.4 Key Encryption Key (KEK)
 
@@ -343,7 +347,9 @@ auth   = HKDF(M, info="paopass/v1/send-auth");  server stores SHA-256(auth)
 
 Opening is a POST that must present `auth`; only then is a view counted, so someone who only
 knows the id (or a link-preview bot doing GETs) can neither read nor burn the link, and a wrong
-password costs nothing. Views and expiry are enforced by the server.
+password costs no view. Ten wrong keys or passwords within an hour lock the Send for an hour
+(`apps/server/src/lib/ratelimit.ts`); bot protection, when on, keeps scripts from doing that.
+Views and expiry are enforced by the server.
 
 ## 8. Known limitations (documented on purpose)
 

@@ -23,9 +23,9 @@ Instances that run older code are out of scope for reports that are already fixe
 
 Report privately through GitHub Security Advisories:
 <https://github.com/phrbarbosa/paopass/security/advisories/new> (repository → Security → Report a
-vulnerability). There is no security e-mail address. If you can't use GitHub, open an issue that
-says only "please contact me about a security issue", without details, and we will arrange a
-private channel.
+vulnerability). There is no security e-mail address. If you can't use private advisories, open a
+public issue that says only "please contact me about a security issue", without details, and we
+will arrange a private channel.
 
 Please include:
 
