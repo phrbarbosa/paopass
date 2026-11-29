@@ -122,4 +122,9 @@ ${badges.join("\n")}
 const re = /<!-- security-report:start -->[\s\S]*<!-- security-report:end -->/;
 if (!re.test(readme)) throw new Error("README.md has no <!-- security-report:start/end --> markers");
 writeFileSync(readmePath, readme.replace(re, block));
+// Same formatting as the rest of the repository, so the pre-commit check passes as generated.
+execFileSync("npx", ["prettier", "--write", "--log-level", "warn", readmePath, join(root, "docs/security/report.md")], {
+  cwd: root,
+  stdio: "inherit",
+});
 console.log(`report: docs/security/report.md + README badges (${badges.length}) from ${summary.mode} run at ${short}`);
