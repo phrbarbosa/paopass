@@ -25,6 +25,8 @@ The script asks for:
 
 It then creates the database, applies migrations, generates and uploads the secrets
 (`OPAQUE_SERVER_SETUP`, `TOKEN_KEY`, `BOOTSTRAP_TOKEN`), builds the web vault and deploys.
+With an alias domain it then offers to configure Email Routing ([step 4](#4-e-mail-aliases-optional)).
+Last, it prints the setup token for [step 2](#2-create-the-owner-account).
 The generated `apps/server/wrangler.production.jsonc` is gitignored: it is your instance config.
 
 > **Never rotate `OPAQUE_SERVER_SETUP`.** Every account's login depends on it. Back it up in
@@ -32,13 +34,32 @@ The generated `apps/server/wrangler.production.jsonc` is gitignored: it is your 
 
 ## 2. Create the owner account
 
-Open `https://pass.example.com` → **Create account** → tick _First account on this server_ →
-paste the bootstrap token printed by the setup script. Download the **Emergency Kit** and keep
-it safe. Then delete the bootstrap secret:
+The setup script ends by printing the **setup token** (the `BOOTSTRAP_TOKEN` secret) and saves
+it to `~/paopass-setup-token-pass.example.com.txt`, readable only by you.
+
+Open `https://pass.example.com`. A new server (setup token set, no account yet) opens on
+**Create account** with _This is the first account on this server_ already ticked: enter your
+e-mail, paste the setup token, choose a master password. Your **Secret Key** is created at this
+step: download the **Emergency Kit** and keep it safe. Then delete the token and its file:
 
 ```sh
-cd apps/server && npx wrangler secret delete BOOTSTRAP_TOKEN -c wrangler.production.jsonc
+pnpm --filter @paopass/server run bootstrap --done
 ```
+
+(It also deletes them by itself if you run `run bootstrap` once the owner exists.)
+
+### If you lost the setup token
+
+Secrets can't be read back from Cloudflare, but you don't need the old token. As long as nobody
+has signed up, make a new one:
+
+```sh
+pnpm --filter @paopass/server run bootstrap
+```
+
+It checks that the database has no accounts, uploads a fresh `BOOTSTRAP_TOKEN` (the old one stops
+working) and saves it to `~/paopass-setup-token-<vault host>.txt`. It doesn't print the token.
+Once the server has an account, the token is refused anyway: new people join with an invite.
 
 ## 3. Invite your family
 
@@ -48,13 +69,43 @@ disable an account (all its sessions end immediately).
 
 ## 4. E-mail aliases (optional)
 
-In the Cloudflare dashboard, on the zone of your alias domain:
+Aliases need Cloudflare Email Routing on the alias domain. After the deploy, the setup script
+offers to configure it for you through the Cloudflare API, with the credentials of
+`wrangler login`:
 
-1. **Email → Email Routing → Enable** for `alias.example.com` (Cloudflare adds the MX and SPF
-   records).
+1. **Routing DNS** for `alias.example.com` (a subdomain, or the zone itself): Cloudflare adds the
+   MX, SPF and DKIM records. Skipped when the domain already receives mail; MX records of
+   another mail provider are left alone.
+2. **Catch-all rule** of the zone → **Send to a Worker** `paopass`. If the catch-all is already
+   active with another action (forward, drop, another Worker), the script shows it and asks
+   before replacing it. Your existing literal rules (e.g. `hello@example.com` → your inbox) are
+   untouched and keep priority over the catch-all; the Worker refuses every address outside
+   `ALIAS_DOMAIN`, so other unknown addresses of the zone bounce as before.
+3. **Your destination address** (the owner's login e-mail): added if missing. Cloudflare e-mails
+   it a verification link; click it, since Cloudflare only forwards to verified destinations.
+4. **`security@example.com`** forwarding to that address, published as `SECURITY_CONTACT` in
+   `/.well-known/security.txt`, when you didn't give a contact of your own. Offered only when the
+   zone already receives mail through Email Routing.
+
+To do it by hand instead, in the Cloudflare dashboard, on the zone of your alias domain:
+
+1. **Email → Email Routing → Enable** for `alias.example.com` (Cloudflare adds the MX, SPF and
+   DKIM records). For a subdomain this is **Email Routing → Settings → Subdomains**. The API
+   equivalent is `POST /zones/{zone_id}/email/routing/dns` with `{"name":"alias.example.com"}`;
+   `wrangler email routing` commands only work on whole zones.
 2. **Routing rules → Catch-all address → Edit**: action **Send to a Worker**, worker `paopass`.
+   (`wrangler email routing rules update catch-all` refuses the Worker action; use the dashboard
+   or `PUT /zones/{zone_id}/email/routing/rules/catch_all`.)
 3. **Destination addresses**: add every member's login e-mail and have each person click the
    verification link. Cloudflare only forwards to verified destinations.
+
+Family members' addresses are always added by hand (step 3), when you invite them.
+
+**Alerts in spam?** Security alerts are sent from `ALERT_FROM`. If that address is on a
+subdomain without a DKIM key while the parent domain's DMARC record requires strict alignment
+(`adkim=s` or `aspf=s`), receivers may file alerts as spam. The setup script checks this over
+DNS and warns. Fix it by enabling Email Routing on that subdomain (Cloudflare publishes its DKIM
+key) or by relaxing the parent's DMARC to `adkim=r; aspf=r`.
 
 Aliases are created in the web vault (**E-mail aliases**) or from the extension popup
 (**New alias**, named after the current site). Disabling an alias makes senders get a bounce.
