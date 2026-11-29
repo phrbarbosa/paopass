@@ -54,7 +54,9 @@ cryptographic constructions are specified in [crypto-spec.md](crypto-spec.md).
 - Cannot silently add itself (or anyone) to a shared vault: vault keys are only sealed to
   members of an owner-signed, hash-chained manifest (crypto-spec §4.4), verified by every
   member after each sync; public keys are self-signed, pinned on first use, and shown as safety
-  numbers that the owner compares before sharing.
+  numbers: the owner compares them before sharing, and a member confirms the owner's before
+  saving into a vault someone else shared (an invite link carries the inviter's number, so a new
+  member starts with the inviter confirmed).
 - **Can**: delete data, withhold updates (freeze a client on an old state), deny service,
   serve a malicious web vault (see below), and observe metadata.
 
