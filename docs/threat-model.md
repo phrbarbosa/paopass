@@ -227,7 +227,9 @@ data is gone — deliberately.
 
 ### Alias abuse
 
-Unknown, disabled or suspended aliases are rejected at SMTP time; nothing is stored.
+Unknown, disabled or suspended aliases are rejected at SMTP time; nothing is stored. Mail is
+never forwarded to an address on the alias domain, and invites for such addresses are refused,
+so aliases can't forward to each other in a loop.
 
 ### Tampering with the activity log
 
@@ -254,6 +256,12 @@ owns a vault shared with others.
   relabeled as shared, owner key rollback, trust pins reset on re-login, new vaults unpinned,
   unsafe fallbacks, and a rotation race that could clobber a concurrent edit); all fixed with
   regression tests. This is not a substitute for an external audit.
+- 2026-11-29 internal pre-auth review (white-box, external attacker who knows only the
+  hostname): found and fixed three account-enumeration oracles in login (the sealed login/start
+  ticket was longer for real accounts; a replayed login/finish ticket and the per-account failure
+  ceiling behaved differently for unknown e-mails), 500s on malformed OPAQUE messages and proofs,
+  limiter calls spent on requests that could be refused for free, and a possible alias mail loop.
+  Regression tests in `apps/server/test/preauth-abuse.test.ts`.
 
 ## Known limitations
 
