@@ -349,7 +349,15 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await expect(verify.getByTestId("owner-safety-number")).toHaveText(ownerSafety);
   await audit(kid, "verify-owner");
   await expect(verify.getByRole("button", { name: "Confirm", exact: true })).toBeDisabled();
-  await verify.getByLabel("We compared these numbers in person or on a call").check();
+  // A mismatch is a way out of the dialog too, with what to do about it.
+  await verify.getByRole("button", { name: "They don't match", exact: true }).click();
+  await expect(verify.getByRole("alert")).toHaveText(
+    `Don't save anything in this vault. Tell ${EMAIL} and whoever runs your server: the server may have been changed.`,
+  );
+  await audit(kid, "verify-owner-mismatch");
+  await expect(verify.getByRole("button", { name: "Confirm", exact: true })).toBeDisabled();
+  // The checkbox attests what the owner's side attests when sharing: the numbers are the same.
+  await verify.getByLabel("The numbers match").check();
   await verify.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(kid.getByText("Verified. You can save in this vault now.")).toBeVisible();
   await expect(kid.getByTestId("unverified-banner")).toHaveCount(0);

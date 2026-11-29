@@ -45,6 +45,7 @@ export const en: Record<string, string> = {
     "Keep this page somewhere safe: printed, or in a place only you can open. With your master password it is the only way to sign in on a new device.",
   "kit.recoveryNote": "Resets a forgotten master password. Works once; keep it apart from this kit if you can.",
   "kit.whereToKeep": "Printed in a drawer, in a safe, or in a file only you can open. Not in an e-mail to yourself.",
+  "owner.mismatch": "Don't save anything in this vault. Tell {email} and whoever runs your server: the server may have been changed.",
   "passkey.reference": "Reference only: create a new passkey on this site",
   "recover.explain":
     "Use the recovery key (PPR1-…) from your Recovery Kit. You'll choose a new master password and get a new Secret Key; your other devices will be signed out. Your data stays intact.",
