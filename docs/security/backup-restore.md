@@ -113,7 +113,7 @@ Use Time Travel to a timestamp just before the mistake. Then [after any restore]
 4. Load the export (it contains the schema and the `d1_migrations` table):
    `npx wrangler d1 execute paopass-restore --remote --file backups/paopass-<timestamp>.sql.ppb.sql -c wrangler.production.jsonc`.
 5. Apply any newer migrations: `npx wrangler d1 migrations apply paopass-restore --remote -c wrangler.production.jsonc`
-   (the `db:migrate` package script assumes the name `paopass`).
+   (or `pnpm --filter @paopass/server run db:migrate`, which targets the `DB` binding).
 6. Restore R2 if needed (`rclone copy ./backups/files-<date> paopass-r2:paopass-files` with a
    read-write token).
 7. Deploy: `pnpm --filter @paopass/server run deploy`.
@@ -121,9 +121,20 @@ Use Time Travel to a timestamp just before the mistake. Then [after any restore]
 ### C. Cloudflare account lost (rebuild elsewhere)
 
 You need: the D1 backup and its passphrase, the R2 copy, the offline copy of
-`OPAQUE_SERVER_SETUP` (and `TOKEN_KEY`), and the **same domain** moved to the new account. Run the
-setup script on the new account, upload the saved secrets with `wrangler secret bulk`, then follow
-B from step 2. Without `OPAQUE_SERVER_SETUP`, users must recover with their Recovery Kits (the
+`OPAQUE_SERVER_SETUP` (and `TOKEN_KEY`), and the **same domain** moved to the new account.
+Upload the saved secrets **before** running the setup script: setup only generates secrets when
+`OPAQUE_SERVER_SETUP` is missing, and generated ones would lock every restored account out. From
+`apps/server`, logged in to the new account (`npx wrangler login`), with the saved
+`instance-secrets-<host>.json` (values go through stdin, never the command line; wrangler creates
+the Worker if needed):
+
+```sh
+node -p 'require("/path/to/instance-secrets-<host>.json").OPAQUE_SERVER_SETUP' | npx wrangler secret put OPAQUE_SERVER_SETUP
+node -p 'require("/path/to/instance-secrets-<host>.json").TOKEN_KEY' | npx wrangler secret put TOKEN_KEY
+```
+
+Then run the setup script (it reports "Secrets already exist; keeping them") and follow B from
+step 2. Without `OPAQUE_SERVER_SETUP`, users must recover with their Recovery Kits (the
 recovery flow re-registers under the new setup) or start new accounts from their own exports.
 
 ## After any restore

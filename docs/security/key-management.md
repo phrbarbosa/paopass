@@ -33,26 +33,15 @@ again. Keep an offline copy of anything you may need to restore.
 
 ### OPAQUE_SERVER_SETUP
 
-| Aspect       | Detail                                                                                                                                                                                                                                                                                                                                                                             |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Purpose      | The server's long-term OPAQUE state (OPRF seed and AKE key pair). Every registration record and every user's export key, hence their KEK and wrapped Account Key, depend on it. Also derives the key for decoy user ids (`apps/server/src/lib/tokens.ts`, `decoyKey`).                                                                                                             |
-| Generation   | `opaque.server.createSetup()` in `apps/server/scripts/gen-secrets.mjs`, called by the setup script.                                                                                                                                                                                                                                                                                |
-| Storage      | Worker secret. The config guard refuses to serve the API if it is shorter than 100 characters (`apps/server/src/lib/config.ts`).                                                                                                                                                                                                                                                   |
-| Rotation     | **Not possible.** A new setup changes every OPRF output, so no existing password works and no KEK can be re-derived: nobody can log in, re-authenticate, change their password or create a Recovery Kit. The setup script refuses to replace an existing one.                                                                                                                      |
-| Backup       | Required, offline. **Gap**: `apps/server/scripts/setup.mjs` (secret generation block) writes the generated secrets to a temporary file, uploads them and deletes the file without showing `OPAQUE_SERVER_SETUP` to the operator, so the advice in `docs/self-host.md` to back it up can't be followed. Workaround: generate the secrets yourself before running the setup (below). |
-| If lost      | Users with a **Recovery Kit** can recover: the recovery flow re-registers under whatever setup is current (`apps/server/src/routes/recovery.ts`). Users without one can still unlock trusted devices **offline** and export their vault, then re-import into a new account. Existing sessions keep working until they expire (they depend on `TOKEN_KEY`, not on this secret).     |
-| If disclosed | An attacker who also has the database can run offline guesses against registration records **only if they also know the user's 128-bit Secret Key** (2SKD). With a TLS man-in-the-middle position they could impersonate the server in OPAQUE. Decoy ids become computable, enabling account enumeration. Treat as serious but not as vault compromise.                            |
-
-Keeping a copy: right after the setup script finishes, **before anyone creates an account**,
-replace the secrets it generated with ones you have saved. Nothing depends on them yet, so this is
-safe at that moment and only then.
-
-```sh
-cd apps/server
-node scripts/gen-secrets.mjs --json > /secure/offline/paopass-secrets.json   # store offline (password manager, encrypted USB)
-npx wrangler secret bulk /secure/offline/paopass-secrets.json -c wrangler.production.jsonc
-# the bootstrap token to use is now the BOOTSTRAP_TOKEN in that file, not the one the setup printed
-```
+| Aspect       | Detail                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Purpose      | The server's long-term OPAQUE state (OPRF seed and AKE key pair). Every registration record and every user's export key, hence their KEK and wrapped Account Key, depend on it. Also derives the key for decoy user ids (`apps/server/src/lib/tokens.ts`, `decoyKey`).                                                                                                                                        |
+| Generation   | `opaque.server.createSetup()` in `apps/server/scripts/gen-secrets.mjs`, called by the setup script.                                                                                                                                                                                                                                                                                                           |
+| Storage      | Worker secret. The config guard refuses to serve the API if it is shorter than 100 characters (`apps/server/src/lib/config.ts`).                                                                                                                                                                                                                                                                              |
+| Rotation     | **Not possible.** A new setup changes every OPRF output, so no existing password works and no KEK can be re-derived: nobody can log in, re-authenticate, change their password or create a Recovery Kit. The setup script refuses to replace an existing one.                                                                                                                                                 |
+| Backup       | Required, offline. On a first deploy the setup script writes `OPAQUE_SERVER_SETUP` and `TOKEN_KEY` to `apps/server/instance-secrets-<host>.json` (mode 600, gitignored) **before** uploading them. Move that file offline (another password manager, an encrypted USB stick) and delete it from the computer: it is the only copy. Setup never overwrites it and refuses to generate secrets while it exists. |
+| If lost      | Users with a **Recovery Kit** can recover: the recovery flow re-registers under whatever setup is current (`apps/server/src/routes/recovery.ts`). Users without one can still unlock trusted devices **offline** and export their vault, then re-import into a new account. Existing sessions keep working until they expire (they depend on `TOKEN_KEY`, not on this secret).                                |
+| If disclosed | An attacker who also has the database can run offline guesses against registration records **only if they also know the user's 128-bit Secret Key** (2SKD). With a TLS man-in-the-middle position they could impersonate the server in OPAQUE. Decoy ids become computable, enabling account enumeration. Treat as serious but not as vault compromise.                                                       |
 
 On an instance that already has users, the value can't be recovered from Cloudflare; the only
 option is to keep the deployment's secret untouched.
@@ -75,8 +64,10 @@ cd apps/server
 npx wrangler secret put TOKEN_KEY_PREVIOUS -c wrangler.production.jsonc   # paste the CURRENT TOKEN_KEY
 node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"))'   # new value; store it offline
 npx wrangler secret put TOKEN_KEY -c wrangler.production.jsonc            # paste the new value
-# wait: access tokens last 5 min, tickets ≤ 15 min; TOTP seeds are re-sealed under the new key when each
-# 2FA user next passes a TOTP check on a new device
+# wait for the daily cron to re-seal every TOTP seed under the new key: delete TOKEN_KEY_PREVIOUS only
+# after a pass that STARTED after the line above logs (npx wrangler tail, or the Workers logs)
+#   totp re-seal: N re-sealed, 0 unreadable with either key; pass complete
+# see "TOTP seeds during a rotation" below; deleting it earlier breaks 2FA for un-resealed accounts
 npx wrangler secret delete TOKEN_KEY_PREVIOUS -c wrangler.production.jsonc
 ```
 

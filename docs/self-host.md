@@ -30,7 +30,9 @@ Last, it prints the setup token for [step 2](#2-create-the-owner-account).
 The generated `apps/server/wrangler.production.jsonc` is gitignored: it is your instance config.
 
 > **Never rotate `OPAQUE_SERVER_SETUP`.** Every account's login depends on it. Back it up in
-> a safe place (it is not needed to decrypt anything, only to log in).
+> a safe place (it is not needed to decrypt anything, only to log in). Setup saves it, with
+> `TOKEN_KEY`, to `apps/server/instance-secrets-<host>.json` (readable only by you, gitignored):
+> move that file to offline storage and delete it from this computer.
 
 ## 2. Create the owner account
 
