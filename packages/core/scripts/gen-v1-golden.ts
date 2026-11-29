@@ -51,10 +51,12 @@ const pkgVersion = (name: string) =>
 const attachmentPlaintext = (n: number) => Uint8Array.from({ length: n }, (_, i) => (i * 7 + 3) & 0xff);
 
 await opaque.ready;
+// nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_username
 const userId = "00000000-0000-4000-8000-00000000a11c";
 const serverIdentifier = "https://pass.example";
 const identifiers = { client: userId, server: serverIdentifier };
 // "ﬁ" (U+FB01) and a decomposed "é" check the NFKC normalisation of §3.1.
+// nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_password
 const masterPassword = "golden ﬁxture password é";
 
 // §3.2 / §3.3
@@ -144,6 +146,7 @@ const manifest: Manifest = {
 const signed = signManifest(manifest, account.signSk);
 
 // §6 export
+// nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_password
 const exportPassword = "golden \uFB01 export password"; // NFKC: "ﬁ" → "fi"
 const exportData: ExportFile = {
   format: "paopass-export",
@@ -168,6 +171,7 @@ const setupCode = formatSetupCode(setup);
 // §7 Send
 const sendPayload = { text: "golden send text", title: "Golden" };
 const send = await sealSend(sendPayload);
+// nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_password
 const sendPassword = "golden \uFB01 send password";
 const sendPw = await sealSend(sendPayload, sendPassword);
 

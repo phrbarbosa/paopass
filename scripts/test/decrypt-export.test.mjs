@@ -13,6 +13,7 @@ import { aad, decryptPpx, parseHeader } from "../decrypt-export.mjs";
 const here = new URL(".", import.meta.url).pathname;
 const script = join(here, "../decrypt-export.mjs");
 const fixture = readFileSync(join(here, "fixtures/export-v1-files.ppx"));
+// nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_password
 const PASSWORD = "ﬁxture export password";
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 const pdf = Uint8Array.from({ length: 70_000 }, (_, i) => (i * 13 + 5) & 0xff);
