@@ -19,6 +19,7 @@ const Create = v.strictObject({
 });
 /** sendAuth() output: exactly 32 bytes. */
 const Open = v.strictObject({ auth: v.pipe(b64u(43), v.length(43)) });
+const MAX_ACTIVE_SENDS = 200;
 
 /** Authenticated management. */
 export const sends = new Hono<HonoEnv>();
@@ -27,19 +28,28 @@ sends.post("/", async (c) => {
   const { userId } = c.get("auth");
   const body = await json(c.req.raw, Create);
   await enforce(c.env, "send:create", userId, LIMITS.sendCreate, { req: c.req.raw, userId });
-  const n = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM sends WHERE user_id = ? AND expires_at > ?")
-    .bind(userId, now())
-    .first<number>("n");
-  if ((n ?? 0) >= 200) throw new ApiError("forbidden", "too many active sends");
   const id = body.id;
   const ts = now();
+  // The limit on active Sends is checked inside the insert, so parallel requests can't overshoot it.
   const ins = await c.env.DB.prepare(
-    "INSERT INTO sends (id, user_id, ciphertext, auth_hash, password_salt, max_views, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    `INSERT INTO sends (id, user_id, ciphertext, auth_hash, password_salt, max_views, expires_at, created_at)
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE (SELECT COUNT(*) FROM sends WHERE user_id = ?2 AND expires_at > ?8) < ?9`,
   )
-    .bind(id, userId, body.ciphertext, body.authHash, body.passwordSalt ?? null, body.maxViews, ts + body.expiresInHours * 3600_000, ts)
+    .bind(
+      id,
+      userId,
+      body.ciphertext,
+      body.authHash,
+      body.passwordSalt ?? null,
+      body.maxViews,
+      ts + body.expiresInHours * 3600_000,
+      ts,
+      MAX_ACTIVE_SENDS,
+    )
     .run()
     .catch(() => null);
   if (!ins) throw new ApiError("conflict", "id already used");
+  if (ins.meta.changes !== 1) throw new ApiError("forbidden", "too many active sends");
   await writeAudit(c.env, c.req.raw, { userId, event: "send.created", detail: { maxViews: body.maxViews, hours: body.expiresInHours } });
   return c.json({ id, expiresAt: ts + body.expiresInHours * 3600_000 }, 201);
 });

@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import * as v from "valibot";
 import { concat, equalBytes, lp, verifyPublicKeys } from "@paopass/core";
 import type { AppEnv, HonoEnv } from "../env.ts";
+import { isGuardAbort } from "../lib/account-deletion.ts";
 import { requireAuth } from "../lib/auth.ts";
 import { auditBatch, AuditLog, auditStmt, writeAudit } from "../lib/audit.ts";
 import { requireTwoFactor, sessionMaxMs } from "../lib/config.ts";
@@ -430,7 +431,7 @@ interface UserRow {
 
 async function completeLogin(
   c: Context<HonoEnv>,
-  user: UserRow,
+  user: UserRow & { opaque_record: string },
   device: { name: string; jwk: { kty: "EC"; crv: "P-256"; x: string; y: string }; jkt: string },
   existingId: string | undefined,
 ) {
@@ -438,7 +439,17 @@ async function completeLogin(
   const ts = now();
   const deviceId = existingId ?? crypto.randomUUID();
   const log = new AuditLog(c.env, c.req.raw);
-  const stmts: D1PreparedStatement[] = [];
+  const stmts: D1PreparedStatement[] = [
+    // The checks above ran on rows read earlier. A password change, a recovery, disabling the account
+    // or revoking this device that committed since then must not be followed by a fresh session.
+    db
+      .prepare(
+        `INSERT INTO batch_guard (ok) SELECT 1
+         WHERE NOT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND opaque_record = ?2 AND disabled_at IS NULL)
+            OR EXISTS (SELECT 1 FROM devices WHERE user_id = ?1 AND jkt = ?3 AND revoked_at IS NOT NULL)`,
+      )
+      .bind(user.id, user.opaque_record, device.jkt),
+  ];
   if (existingId) {
     stmts.push(db.prepare("UPDATE devices SET last_seen_at = ?, name = ? WHERE id = ?").bind(ts, device.name, deviceId));
   } else {
@@ -451,7 +462,12 @@ async function completeLogin(
   }
   const { stmt, issued } = await newSession(c.env, { userId: user.id, deviceId, role: user.role, jwk: device.jwk });
   stmts.push(stmt, await log.stmt({ userId: user.id, event: "login.success", deviceId }));
-  await auditBatch(c.env, stmts);
+  try {
+    await auditBatch(c.env, stmts);
+  } catch (e) {
+    if (isGuardAbort(e)) throw new ApiError("unauthorized", "invalid credentials");
+    throw e;
+  }
   const ip = ipKey(c.req.raw);
   await trustPair(c.env, "login:backoff", ip && `${user.email}|${ip}`);
   if (!existingId) {

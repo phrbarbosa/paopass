@@ -16,6 +16,7 @@ import {
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
 import type { AppEnv, HonoEnv } from "../env.ts";
+import { isGuardAbort } from "../lib/account-deletion.ts";
 import { alertUser } from "../lib/alerts.ts";
 import { auditBatch, auditStmt, writeAudit } from "../lib/audit.ts";
 import { instanceName } from "../lib/config.ts";
@@ -190,6 +191,10 @@ webauthn.post("/register/finish", async (c) => {
   const cred = info.credential;
   try {
     await auditBatch(c.env, [
+      // Checked at start too, but several ceremonies can be open at once: the cap holds here.
+      c.env.DB.prepare(
+        "INSERT INTO batch_guard (ok) SELECT 1 WHERE (SELECT COUNT(*) FROM webauthn_credentials WHERE user_id = ?) >= ?",
+      ).bind(userId, MAX_CREDENTIALS),
       c.env.DB.prepare(
         `INSERT INTO webauthn_credentials (id, user_id, name, public_key, counter, transports, backed_up, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -205,7 +210,8 @@ webauthn.post("/register/finish", async (c) => {
       ),
       await auditStmt(c.env, c.req.raw, { userId, event: "webauthn.added", deviceId, detail: { name: body.name } }),
     ]);
-  } catch {
+  } catch (e) {
+    if (isGuardAbort(e)) throw new ApiError("forbidden", `at most ${MAX_CREDENTIALS} security keys per account`);
     throw new ApiError("conflict", "this security key is already registered");
   }
   return c.json({ id: cred.id, name: body.name }, 201);
