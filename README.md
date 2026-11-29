@@ -97,7 +97,8 @@ Standards mapping (alignment, not certification): [ISO/IEC 27001:2022 Annex A st
 applicability](docs/security/soa.md) · [OWASP ASVS 5.0](docs/security/asvs.md) ·
 [NIST SP 800-63B](docs/security/nist-800-63b.md) · [OWASP Top 10:2025](docs/security/owasp-top10-2025.md) ·
 [threat model](docs/threat-model.md) · [crypto spec](docs/crypto-spec.md) ·
-[secure development lifecycle](docs/security/sdlc.md).
+[secure development lifecycle](docs/security/sdlc.md) ·
+[internal penetration test](docs/security/pentest-2026-11-29.md).
 
 ## What's inside
 

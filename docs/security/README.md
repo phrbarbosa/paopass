@@ -34,6 +34,7 @@ a shared vault. The full design is in [crypto-spec.md](../crypto-spec.md) and th
 | [nist-800-63b.md](nist-800-63b.md)                                         | NIST SP 800-63B authenticator mapping and the assurance level we would claim (conservatively).     |
 | [owasp-top10-2025.md](owasp-top10-2025.md)                                 | OWASP Top 10:2025 categories mapped to mitigations and evidence.                                   |
 | [risk-register.md](risk-register.md)                                       | 20 risks with likelihood, impact, treatment, residual risk and owner.                              |
+| [pentest-2026-11-29.md](pentest-2026-11-29.md)                             | Internal white-box penetration test: findings, fixes, regression tests, production check.          |
 | [assets.md](assets.md)                                                     | Information asset inventory: what data exists, where, classification, encryption, retention.       |
 | [key-management.md](key-management.md)                                     | Every secret and key: purpose, generation, storage, rotation, compromise impact.                   |
 | [incident-response.md](incident-response.md)                               | Operator runbook: detection, triage, containment commands, notification, review.                   |

@@ -322,6 +322,17 @@ owns a vault shared with others.
   ceiling behaved differently for unknown e-mails), 500s on malformed OPAQUE messages and proofs,
   limiter calls spent on requests that could be refused for free, and a possible alias mail loop.
   Regression tests in `apps/server/test/preauth-abuse.test.ts`.
+- 2026-11-29 internal white-box penetration test, four independent reviewers plus an external
+  check of a production instance — see [security/pentest-2026-11-29.md](security/pentest-2026-11-29.md):
+  authorization matrix of every route and actor (item history wiped through another vault,
+  admins cancelling the owner's admin invites, deleted attachments still served), check-then-act
+  races (a login in flight surviving a password change or recovery, quotas and caps overshot by
+  parallel requests, writes by members removed mid-request), hostile vault members and import
+  files (attachment-id path traversal turning "remove attachment" into a signed request against
+  another API route, unvalidated decrypted payloads breaking every client, ZIP/PGP bombs), and
+  deployment (Worker reachable on other hostnames, setup not asking for an alert sender or a
+  security contact). All fixed with regression tests; Turnstile added for the endpoints that can
+  only be protected by a bot check.
 
 ## Known limitations
 
