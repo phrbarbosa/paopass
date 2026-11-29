@@ -80,11 +80,40 @@ export interface LimitAudit {
   userId: string | null;
 }
 
-async function refuse(env: AppEnv, name: string, r: LimitResult, audit: LimitAudit | undefined): Promise<never> {
+const tooMany = (retryAfter: number) => new ApiError("rate_limited", "too many attempts, try again later", { retryAfter });
+
+/**
+ * Refusals a limiter already gave, per key, until they run out. A flood against a key that is
+ * refused anyway is answered from this isolate's memory instead of spending a Durable Object
+ * request per attempt (the free tier's scarcest quota, see risk R13). It only repeats a refusal
+ * the limiter gave, and forgets it a second early, so it never refuses what the limiter would allow.
+ */
+const refusals = new Map<string, number>();
+const REFUSALS_MAX = 4096;
+
+function remembered(key: string): void {
+  const until = refusals.get(key);
+  if (until === undefined) return;
+  const left = until - Date.now();
+  if (left <= 0) {
+    refusals.delete(key);
+    return;
+  }
+  throw tooMany(Math.ceil(left / 1000) + 1);
+}
+
+function remember(key: string, retryAfterS: number): void {
+  if (retryAfterS <= 1) return;
+  if (refusals.size >= REFUSALS_MAX) refusals.delete(refusals.keys().next().value!);
+  refusals.set(key, Date.now() + (retryAfterS - 1) * 1000);
+}
+
+async function refuse(env: AppEnv, name: string, key: string | null, r: LimitResult, audit: LimitAudit | undefined): Promise<never> {
+  if (key !== null) remember(key, r.retryAfterS);
   if (r.first && audit) {
     await writeAudit(env, audit.req, { userId: audit.userId, event: "ratelimit.hit", detail: { limit: name } }).catch(() => {});
   }
-  throw new ApiError("rate_limited", "too many attempts, try again later", { retryAfter: r.retryAfterS });
+  throw tooMany(r.retryAfterS);
 }
 
 /**
@@ -100,9 +129,11 @@ export async function enforce(
   jti?: string,
 ): Promise<void> {
   if (subject === null) return;
-  const r = await stub(env, `${name}:${subject}`).hit(rule.limit, rule.windowMs, { lockMs: rule.lockMs, jti });
+  const key = `${name}:${subject}`;
+  remembered(key);
+  const r = await stub(env, key).hit(rule.limit, rule.windowMs, { lockMs: rule.lockMs, jti });
   if (r.replayed) throw new ApiError("unauthorized", "invalid or expired ticket");
-  if (!r.allowed) await refuse(env, name, r, audit);
+  if (!r.allowed) await refuse(env, name, key, r, audit);
 }
 
 /** Like enforce, but only failures count: a locked key refuses even a correct attempt (no oracle). */
@@ -114,22 +145,28 @@ export async function enforceFailures(
   failed: boolean,
   audit?: LimitAudit,
 ): Promise<void> {
-  const r = await stub(env, `${name}:${subject}`).hit(rule.limit, rule.windowMs, { lockMs: rule.lockMs, count: failed });
-  if (!r.allowed) await refuse(env, name, r, audit);
+  const key = `${name}:${subject}`;
+  remembered(key);
+  const r = await stub(env, key).hit(rule.limit, rule.windowMs, { lockMs: rule.lockMs, count: failed });
+  if (!r.allowed) await refuse(env, name, key, r, audit);
 }
 
 /** Login backoff per (e-mail, IP/64); says whether the pair is trusted (signed in recently). */
 export async function enforceBackoff(env: AppEnv, name: string, subject: string | null, audit?: LimitAudit): Promise<{ trusted: boolean }> {
   if (subject === null) return { trusted: false };
   const b = LOGIN_BACKOFF;
-  const r = await stub(env, `${name}:${subject}`).backoff(b.freeAttempts, b.baseMs, b.maxMs, b.idleResetMs);
-  if (!r.allowed) await refuse(env, name, r, audit);
+  const key = `${name}:${subject}`;
+  remembered(key);
+  const r = await stub(env, key).backoff(b.freeAttempts, b.baseMs, b.maxMs, b.idleResetMs);
+  if (!r.allowed) await refuse(env, name, key, r, audit);
   return { trusted: r.trusted };
 }
 
 /** Successful sign-in: clears the pair's backoff and trusts it for LOGIN_TRUST_MS. */
 export async function trustPair(env: AppEnv, name: string, subject: string | null): Promise<void> {
-  if (subject !== null) await stub(env, `${name}:${subject}`).trust(Date.now() + LOGIN_TRUST_MS);
+  if (subject === null) return;
+  refusals.delete(`${name}:${subject}`);
+  await stub(env, `${name}:${subject}`).trust(Date.now() + LOGIN_TRUST_MS);
 }
 
 export async function isTrustedPair(env: AppEnv, name: string, subject: string | null): Promise<boolean> {
@@ -151,7 +188,8 @@ export async function beginLogin(
   const rule = LIMITS.loginFailures;
   const r = await stub(env, `login:user:${userId}`).loginAttempt(jti, exp, rule.limit, rule.windowMs, trusted);
   if (r.replayed) throw new ApiError("unauthorized", "invalid or expired ticket");
-  if (!r.allowed) await refuse(env, "login:user", r, audit);
+  // Not remembered: the ceiling waives trusted tickets, so a refusal here is not a refusal for all.
+  if (!r.allowed) await refuse(env, "login:user", null, r, audit);
 }
 
 /** Counts a failed login; only the first failure of a window gets its own activity row. */

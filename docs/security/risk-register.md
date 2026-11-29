@@ -54,4 +54,14 @@ the setup script prints or exports it, operators should generate the secrets the
 **R13 (quota exhaustion)**: rate limiting itself uses Durable Object requests, which count
 against the free daily allowance; a sustained unauthenticated flood can make the instance
 unavailable for the rest of the UTC day even though every request is refused. Trusted devices
-continue to unlock and read offline.
+continue to unlock and read offline. Since the 2026-11-29 pre-auth review, a key a limiter already
+refused is refused from the isolate's memory (no further DO call until its window ends), malformed
+or forged pre-auth requests are refused before any limiter call, and a device's routine
+`/auth/refresh` costs no DO call, so signed-in devices stay online even with the DO quota gone.
+Still open: `POST /auth/login/start` costs 2 DO requests, a D1 read and an OPAQUE evaluation, and
+`POST /auth/recover/start` 2 DO requests, for anyone; the free WAF rule (20 requests / 10 s per
+IP) still lets one IP send about 170,000 requests a day, more than the 100,000 Worker requests
+the free plan has. Those two endpoints, plus `POST /public/sends/:id/open` (anyone who has a Send's
+id can lock it for an hour), are the targets for a Turnstile challenge. Inbound alias mail
+(1 Worker run and 1 D1 read per message, to any address on the alias domain) can't be challenged
+or limited by the Worker.

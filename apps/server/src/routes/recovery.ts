@@ -11,7 +11,7 @@ import { isGuardAbort } from "../lib/account-deletion.ts";
 import { auditBatch, auditStmt } from "../lib/audit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { alertUser } from "../lib/alerts.ts";
-import { opaqueServer } from "../lib/opaque.ts";
+import { opaqueInput, opaqueServer } from "../lib/opaque.ts";
 import { requireFreshAuth } from "./reauth.ts";
 import { LIMITS, enforce, enforceFailures, ipKey, isTrustedPair } from "../lib/ratelimit.ts";
 import { b64u, deviceName, email, json, p256Jwk } from "../lib/schema.ts";
@@ -21,7 +21,8 @@ import { credentialsTag, openTicket, sealTicket } from "../lib/tokens.ts";
 import { fromB64u, jwkThumbprint, now, sha256b64u, utf8 } from "../lib/util.ts";
 
 const SetRecovery = v.strictObject({ wrappedAkRecovery: b64u(200), verifier: b64u(43) });
-const Start = v.strictObject({ email, recoveryAuth: b64u(43), registrationRequest: b64u(200) });
+/** recoveryAuth is HKDF(RK, "recovery-auth"): exactly 32 bytes. */
+const Start = v.strictObject({ email, recoveryAuth: v.pipe(b64u(43), v.length(43)), registrationRequest: b64u(200) });
 const Finish = v.strictObject({
   ticket: b64u(2000),
   registrationRecord: b64u(400),
@@ -93,11 +94,9 @@ recovery.post("/start", async (c) => {
   }
   if (!ok || !u) throw new ApiError("unauthorized", "invalid recovery key");
   const { o, setup } = await opaqueServer(c.env);
-  const { registrationResponse } = o.createRegistrationResponse({
-    serverSetup: setup,
-    userIdentifier: u.id,
-    registrationRequest: body.registrationRequest,
-  });
+  const { registrationResponse } = opaqueInput(() =>
+    o.createRegistrationResponse({ serverSetup: setup, userIdentifier: u.id, registrationRequest: body.registrationRequest }),
+  );
   const rh = await credentialsTag(u.opaque_record, u.recovery_verifier);
   const ticket = await sealTicket(c.env, "recover", { uid: u.id, rh } satisfies RecoverTicket, 10 * 60_000);
   return c.json({
@@ -110,9 +109,10 @@ recovery.post("/start", async (c) => {
 });
 
 recovery.post("/finish", async (c) => {
-  await enforce(c.env, "recover-finish:ip", ipKey(c.req.raw), LIMITS.registerIp, { req: c.req.raw, userId: null });
   const body = await json(c.req.raw, Finish);
+  // A forged ticket fails here, before it can cost a limiter call.
   const t = await openTicket<RecoverTicket>(c.env, "recover", body.ticket);
+  await enforce(c.env, "recover-finish:ip", ipKey(c.req.raw), LIMITS.registerIp, { req: c.req.raw, userId: null });
   const user = await c.env.DB.prepare(
     `SELECT id, email, role, opaque_record, recovery_verifier, wrapped_private_keys, enc_pk, sign_pk, self_sig
      FROM users WHERE id = ? AND disabled_at IS NULL`,

@@ -10,6 +10,7 @@ import { LIMITS, enforce } from "../lib/ratelimit.ts";
 import { email, json, sha256Id, uuid } from "../lib/schema.ts";
 import { now, randomToken, sha256b64u } from "../lib/util.ts";
 import { deleteAccount } from "./account-lifecycle.ts";
+import { onAliasDomain } from "./aliases.ts";
 import { requireFreshAuth } from "./reauth.ts";
 
 const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
@@ -26,6 +27,8 @@ admin.post("/invites", async (c) => {
   await requireFreshAuth(c);
   await enforce(c.env, "invite:create", userId, LIMITS.inviteCreate, { req: c.req.raw, userId });
   if (body.role === "admin" && role !== "owner") throw new ApiError("forbidden", "only the owner can invite admins");
+  // Aliases forward to the account e-mail; one on the alias domain would loop back to us.
+  if (onAliasDomain(c.env, body.email)) throw new ApiError("bad_request", "the e-mail can't be on the alias domain");
   const exists = await c.env.DB.prepare("SELECT 1 AS x FROM users WHERE email = ?").bind(body.email).first();
   if (exists) throw new ApiError("conflict", "e-mail already registered");
   const code = randomToken(18);

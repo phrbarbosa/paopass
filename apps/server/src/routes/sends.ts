@@ -17,7 +17,8 @@ const Create = v.strictObject({
   maxViews: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100)),
   expiresInHours: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(24 * 30)),
 });
-const Open = v.strictObject({ auth: b64u(43) });
+/** sendAuth() output: exactly 32 bytes. */
+const Open = v.strictObject({ auth: v.pipe(b64u(43), v.length(43)) });
 
 /** Authenticated management. */
 export const sends = new Hono<HonoEnv>();
