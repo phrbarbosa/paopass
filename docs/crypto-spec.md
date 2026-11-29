@@ -41,9 +41,10 @@ Binary values are encoded as unpadded base64url (RFC 4648 §5) in JSON. Text is 
 ### 1.1 Review status of the implementations
 
 Read from each package's README in `node_modules` at the pinned version (2026-11-29). The
-versions of `@serenity-kit/opaque` and `@noble/post-quantum` are pinned exactly (no caret) and
-every stored format has frozen vectors (`packages/core/test/fixtures/v1-golden.json`), so an
-upgrade that changes bytes fails a test before it can strand production data.
+versions of `@serenity-kit/opaque`, `@noble/post-quantum`, `@noble/curves`, `@noble/hashes` and
+`hash-wasm` are pinned exactly (no caret) and every stored format has frozen vectors
+(`packages/core/test/fixtures/v1-golden.json`), so an upgrade that changes bytes fails a test
+before it can strand production data.
 
 | Library                            | Version | Review status                                                                                                                                                                                                                                                                                                                   |
 | ---------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
