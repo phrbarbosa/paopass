@@ -123,4 +123,15 @@ describe("hostile shared-vault member", () => {
     expect(aliases.map((a) => a.address)).toContain(address);
     expect(victim.item(id)?.payload.attachments ?? []).toEqual([]);
   });
+
+  it("a vault shared by a hostile owner can't break the vault list with a non-text name", async () => {
+    const { victim, mallory } = await family();
+    const theirs = await mallory.createVault({ evil: true } as unknown as string);
+    const fp = (await mallory.directory()).find((u) => u.id === victim.userId)!.fingerprint;
+    await mallory.shareVault(theirs, victim.userId, "read", fp);
+    await victim.sync();
+    const vaults = victim.vaults();
+    expect(vaults.find((v) => v.id === theirs)?.name).toBe("(unreadable)");
+    for (const v of vaults) expect(typeof v.name).toBe("string");
+  });
 });

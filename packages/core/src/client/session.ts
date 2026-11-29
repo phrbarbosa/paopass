@@ -1227,7 +1227,9 @@ export class Session {
     this.untrusted.delete(cache.id);
     this.vaultKeys.set(cache.id, vk);
     try {
-      this.vaultNames.set(cache.id, (await decryptMeta(vk, cache.meta)).name);
+      // The owner of a shared vault writes its meta: only a string is a name.
+      const name: unknown = (await decryptMeta(vk, cache.meta)).name;
+      this.vaultNames.set(cache.id, typeof name === "string" ? name : "(unreadable)");
     } catch {
       this.vaultNames.set(cache.id, "(unreadable)");
     }
