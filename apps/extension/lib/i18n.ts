@@ -204,6 +204,8 @@ const en = {
   "err.badLogin": "Wrong e-mail, password or Secret Key.",
   "err.wrongMaster": "Wrong master password.",
   "err.personalVault": "Your personal vault failed verification. Open the web vault and check Settings → Activity.",
+  "err.vaultUnverified":
+    "This login is in a shared vault you haven't verified yet. Open the web vault and compare safety numbers with the person who shared that vault.",
   "err.notLogin": "This item is not a login.",
   "err.noTotp": "This login has no one-time code.",
   "err.nothingToSave": "Nothing to save.",
@@ -416,6 +418,8 @@ const ptBR: Record<Key, string> = {
   "err.badLogin": "E-mail, senha ou Secret Key incorretos.",
   "err.wrongMaster": "Senha mestra incorreta.",
   "err.personalVault": "Seu cofre pessoal falhou na verificação. Abra o cofre web e veja Configurações → Atividade.",
+  "err.vaultUnverified":
+    "Este login está num cofre compartilhado que você ainda não verificou. Abra o cofre web e compare os números de segurança com quem compartilhou esse cofre.",
   "err.notLogin": "Este item não é um login.",
   "err.noTotp": "Este login não tem código de uso único.",
   "err.nothingToSave": "Nada para salvar.",
