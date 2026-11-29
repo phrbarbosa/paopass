@@ -258,12 +258,15 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await stepUp(page);
   const inviteLink = (await page.getByTestId("invite-link").innerText()).trim();
   expect(inviteLink).toContain("#invite=");
+  // the link carries the inviter's safety number, so the new member's device can confirm them
+  expect(inviteLink).toMatch(/&fp=\d{40}$/);
   await audit(page, "settings-family");
 
-  // ---- the invited kid signs up from the link
+  // ---- the invited kid signs up from the code without that number (typed by hand), so the kid's
+  // device has to verify the owner by comparing safety numbers before saving into her vault
   const kidCtx = await browser.newContext();
   const kid = await newPage(kidCtx);
-  await kid.goto(inviteLink.replace(/^https?:\/\/[^/]+/, ""));
+  await kid.goto(inviteLink.replace(/^https?:\/\/[^/]+/, "").replace(/&fp=\d+$/, ""));
   await expect(kid.getByLabel("Invite code", { exact: true })).not.toHaveValue("");
   await signup(kid, { password: KID_PASSWORD });
   await kid.getByLabel("I saved my Secret Key somewhere safe").check();
@@ -294,6 +297,44 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await sidebar(kid).getByRole("link", { name: "All items" }).click();
   await kid.getByLabel("Search", { exact: true }).fill("bank");
   await expect(kid.getByRole("link", { name: /My Bank/ })).toBeVisible();
+
+  // ---- the owner isn't verified on the kid's device: the vault reads fine, but saving there is refused
+  await sidebar(kid)
+    .getByRole("link", { name: /^Família/ })
+    .click();
+  const banner = kid.getByTestId("unverified-banner").filter({ visible: true });
+  await expect(banner).toContainText(`Shared by ${EMAIL} — not verified yet. Compare safety numbers with them to save here.`);
+  await audit(kid, "vault-unverified");
+  await kid.getByRole("button", { name: "New", exact: true }).click();
+  await expect(kid.getByLabel("Vault", { exact: true }).locator("option", { hasText: "Família" })).toHaveCount(0);
+  await kid.getByRole("button", { name: "Cancel", exact: true }).first().click();
+  await kid.getByRole("dialog", { name: "Discard your changes?" }).getByRole("button", { name: "Discard" }).click(); // the blank form
+  await kid.getByRole("link", { name: /My Bank/ }).click();
+  await expect(kid.getByRole("heading", { level: 2, name: /My Bank/ })).toBeVisible();
+  await expect(kid.getByText("Not verified", { exact: true })).toBeVisible();
+  await expect(kid.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+  await kid.keyboard.press("e"); // the edit shortcut does nothing either
+  await expect(kid.getByRole("button", { name: "Save" })).toHaveCount(0);
+
+  // ---- the kid compares the owner's number (she reads hers in Settings → Account) and confirms
+  await sidebar(page).getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("link", { name: /^Account/ }).click();
+  const ownerSafety = (await page.getByTestId("my-safety-number").innerText()).trim();
+  expect(inviteLink).toContain(`&fp=${ownerSafety.replace(/ /g, "")}`);
+  await kid.getByRole("button", { name: "Compare safety numbers" }).click();
+  const verify = kid.getByRole("dialog", { name: `Verify ${EMAIL}` });
+  await expect(verify.getByTestId("owner-safety-number")).toHaveText(ownerSafety);
+  await audit(kid, "verify-owner");
+  await expect(verify.getByRole("button", { name: "Confirm", exact: true })).toBeDisabled();
+  await verify.getByLabel("We compared these numbers in person or on a call").check();
+  await verify.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect(kid.getByText("Verified. You can save in this vault now.")).toBeVisible();
+  await expect(kid.getByTestId("unverified-banner")).toHaveCount(0);
+  await kid.getByRole("button", { name: "Edit", exact: true }).click();
+  await kid.getByLabel("Folder", { exact: true }).fill("Bills");
+  await kid.getByRole("button", { name: "Save" }).first().click();
+  await expect(kid.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+  await expect(kid.getByText("Bills", { exact: true }).first()).toBeVisible();
   await kidCtx.close();
   await ctx2.close();
 

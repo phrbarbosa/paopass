@@ -32,6 +32,7 @@ export function friendlyError(e: unknown): string {
     if (m.includes("quota")) return t("You've reached your storage limit.");
     if (e.code === "payload_too_large") return t("That file is too large.");
     if (e.code === "conflict") return t("This changed on another device. Your view was refreshed; please try again.");
+    if (e.code === "vault_unverified") return t("Compare safety numbers with the person who shared this vault before saving in it.");
     if (e.code === "forbidden") return t("You don't have permission to do that.");
     if (e.code === "not_found") return t("It no longer exists. It may have been deleted on another device.");
     if (e.code === "unauthorized") return t("Please confirm your master password and try again.");

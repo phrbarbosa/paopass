@@ -1,16 +1,16 @@
 <script lang="ts">
   import { withMasterPassword } from "../lib/reauth.ts";
-  import type { DirectoryUser, ManifestMember } from "@paopass/core";
+  import type { DirectoryUser, VaultMember } from "@paopass/core";
   import { confirmAction } from "@paopass/ui";
   import Avatar from "@paopass/ui/components/Avatar.svelte";
   import Badge from "@paopass/ui/components/Badge.svelte";
   import Button from "@paopass/ui/components/Button.svelte";
-  import Checkbox from "@paopass/ui/components/Checkbox.svelte";
   import EmptyState from "@paopass/ui/components/EmptyState.svelte";
   import IconButton from "@paopass/ui/components/IconButton.svelte";
   import Section from "@paopass/ui/components/Section.svelte";
   import Select from "@paopass/ui/components/Select.svelte";
   import Skeleton from "@paopass/ui/components/Skeleton.svelte";
+  import SafetyCompare from "../components/SafetyCompare.svelte";
   import { app } from "../lib/app.svelte.ts";
   import { friendlyError, run } from "../lib/errors.ts";
   import { t } from "../lib/i18n.svelte.ts";
@@ -23,7 +23,7 @@
     return s.vaults().find((v) => v.id === vaultId);
   });
   const isOwner = $derived(vault?.ownerId === s.userId);
-  let members = $state<(ManifestMember & { email: string })[] | null>(null);
+  let members = $state<VaultMember[] | null>(null);
   let people = $state<DirectoryUser[]>([]);
   let pick = $state("");
   let role = $state<"write" | "read">("write");
@@ -84,7 +84,14 @@
     if (done) void navigate("/items", { replace: true });
   }
 
-  async function remove(m: ManifestMember & { email: string }) {
+  // The number passed is the one shown on screen. shareVault only re-checks it against a fresh copy
+  // of the same server directory (it catches keys changing in between, not a substituted key):
+  // what defeats a server that substitutes keys is the person comparing it with the member.
+  function share(u: DirectoryUser) {
+    return act(() => s.shareVault(vaultId, u.id, role, u.fingerprint), t("Shared with {email}", { email: u.email }));
+  }
+
+  async function remove(m: VaultMember) {
     const ok = await confirmAction({
       title: t("Remove {email}?", { email: m.email }),
       message: t("share.removeWarn", { email: m.email }),
@@ -121,6 +128,7 @@
                 <div class="grow">
                   <div class="row">
                     <strong class="truncate">{m.email}</strong>{#if m.userId === s.userId}<Badge>{t("You")}</Badge>{/if}
+                    {#if m.keysChanged}<Badge tone="warn">{t("Keys changed")}</Badge>{/if}
                   </div>
                   <p class="mono xsmall muted">{pretty(m.fingerprint)}</p>
                 </div>
@@ -165,20 +173,9 @@
             />
           </div>
           {#if chosen}
-            <div class="verify">
-              <p class="small"><strong>{t("Check it's really them.")}</strong> {t("share.compare", { email: chosen.email })}</p>
-              <p class="secret-code" data-testid="safety-number">{pretty(chosen.fingerprint)}</p>
-              <Checkbox label={t("share.compared")} bind:checked={compared} />
-            </div>
+            <SafetyCompare email={chosen.email} fingerprint={chosen.fingerprint} label={t("share.compared")} bind:compared />
             <div>
-              <Button
-                variant="primary"
-                icon="share"
-                loading={busy}
-                disabled={!compared}
-                onclick={() =>
-                  act(() => s.shareVault(vaultId, chosen.id, role, chosen.fingerprint), t("Shared with {email}", { email: chosen.email }))}
-              >
+              <Button variant="primary" icon="share" loading={busy} disabled={!compared} onclick={() => share(chosen)}>
                 {t("Share")}
               </Button>
             </div>
@@ -199,14 +196,6 @@
     display: grid;
     grid-template-columns: 2fr 1fr;
     gap: var(--sp-3);
-  }
-  .verify {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-3);
-    padding: var(--sp-4);
-    border-radius: var(--radius);
-    background: var(--surface-2);
   }
   .member :global(.field) {
     width: 9rem;

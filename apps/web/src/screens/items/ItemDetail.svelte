@@ -13,6 +13,7 @@
   import Select from "@paopass/ui/components/Select.svelte";
   import Spinner from "@paopass/ui/components/Spinner.svelte";
   import Totp from "../../components/Totp.svelte";
+  import VerifyOwner from "../../components/VerifyOwner.svelte";
   import { app } from "../../lib/app.svelte.ts";
   import { copy, download } from "../../lib/clipboard.ts";
   import { run } from "../../lib/errors.ts";
@@ -23,6 +24,7 @@
   let {
     item,
     readonly,
+    unverified = false,
     base,
     vaults,
     ontrash,
@@ -30,6 +32,8 @@
   }: {
     item: DecryptedItem;
     readonly: boolean;
+    /** In a shared vault whose owner isn't verified on this device (read-only until they are). */
+    unverified?: boolean;
     base: string;
     vaults: { id: string; name: string }[];
     ontrash: () => void;
@@ -211,7 +215,7 @@
       <p class="meta">
         <span>{typeLabel(p.type)}</span><span aria-hidden="true">·</span><span><Icon name="folder" size={14} />{vaultName}</span>
         {#if p.folder}<span aria-hidden="true">·</span><span>{p.folder}</span>{/if}
-        {#if readonly}<Badge>{t("Read only")}</Badge>{/if}
+        {#if unverified}<Badge tone="warn">{t("Not verified")}</Badge>{:else if readonly}<Badge>{t("Read only")}</Badge>{/if}
         {#if item.trashed}<Badge tone="warn">{t("In Trash")}</Badge>{/if}
       </p>
     </div>
@@ -229,6 +233,8 @@
       {#if !readonly}<Menu items={menu} />{/if}
     </div>
   </header>
+
+  {#if unverified}<VerifyOwner vaultId={item.vaultId} />{/if}
 
   {#if weak || reusedCount}
     <div class="alerts">

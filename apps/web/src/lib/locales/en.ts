@@ -21,7 +21,7 @@ export const en: Record<string, string> = {
     "Download a copy of everything you can read. The encrypted file can be imported into any PaoPass server with the password you choose.",
   "export.plainWarn": "The JSON file will contain all your passwords in plain text. Anyone who gets the file can read them.",
   "fingerprint.explain":
-    "When someone shares a vault with you, they compare this number with you (in person or on a call) to be sure it's really you.",
+    "Whoever shares a vault with you, or gets one from you, compares this number with you (in person or on a call) to be sure it's really you.",
   "generator.explain": "Random passwords and passphrases are created on this device. Nothing is sent anywhere.",
   "health.breachExplain":
     "Compares your passwords with Have I Been Pwned using k-anonymity: only the first 5 characters of each password's SHA-1 hash leave this device.",
@@ -74,6 +74,7 @@ export const en: Record<string, string> = {
     "We'll create a Secret Key on this device and mix it into your encryption. Even if someone stole the server's database and guessed your master password, they couldn't open your vault without it. You'll save it in an Emergency Kit on the next screen.",
   "vault.deleteWarn": "All items in this vault are deleted for everyone who has access. This can't be undone.",
   "vault.newExplain": "Use separate vaults to share with different people (e.g. Family, Work).",
+  "vault.unverified": "Shared by {email} — not verified yet. Compare safety numbers with them to save here.",
   "webauthn.explain":
     "A security key (YubiKey, Titan) or a passkey on your phone or computer can replace the 6-digit code when a new device signs in. It can't be phished.",
   "welcome.setupExplain":
