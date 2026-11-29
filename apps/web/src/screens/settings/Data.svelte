@@ -1,22 +1,60 @@
 <script lang="ts">
   import brand from "virtual:brand";
-  import { encryptExport } from "@paopass/core";
+  import { AttachmentExportError, EXPORT_FILES_LIMIT, encryptExport, type ExportFile } from "@paopass/core";
   import { confirmAction } from "@paopass/ui";
   import Button from "@paopass/ui/components/Button.svelte";
+  import Checkbox from "@paopass/ui/components/Checkbox.svelte";
   import SecretField from "@paopass/ui/components/SecretField.svelte";
   import Section from "@paopass/ui/components/Section.svelte";
   import { app } from "../../lib/app.svelte.ts";
   import { download } from "../../lib/clipboard.ts";
   import { friendlyError } from "../../lib/errors.ts";
-  import { t } from "../../lib/i18n.svelte.ts";
+  import { t, tn } from "../../lib/i18n.svelte.ts";
+  import { fmtSize } from "../../lib/items.ts";
   import { navigate } from "../../lib/router.svelte.ts";
 
   const s = $derived(app.session!);
+  const stats = $derived.by(() => {
+    void app.rev;
+    return s.attachmentStats();
+  });
+  const tooBig = $derived(stats.bytes > EXPORT_FILES_LIMIT);
+  // On by default when there is something to include (and it fits in one export).
+  let includeFiles = $state(true);
+  const withFiles = $derived(includeFiles && stats.count > 0 && !tooBig);
   let exportPw = $state("");
   let exporting = $state(false);
+  let progress = $state<{ done: number; total: number } | null>(null);
   let error = $state("");
   const stamp = () => new Date().toISOString().slice(0, 10);
   const base = brand.shortName.toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+
+  const filesLabel = $derived(
+    t("Include attachment files ({files}, {size})", {
+      files: tn(stats.count, "{n} file", "{n} files"),
+      size: fmtSize(stats.bytes),
+    }),
+  );
+  const filesHint = $derived(
+    tooBig
+      ? t("export.filesTooBig", { limit: fmtSize(EXPORT_FILES_LIMIT) })
+      : t("Files are downloaded and decrypted on this device, then go inside the export file."),
+  );
+
+  /** Builds the export; with files, downloads and decrypts every attachment first. */
+  async function build(): Promise<ExportFile> {
+    progress = withFiles ? { done: 0, total: stats.bytes } : null;
+    try {
+      return await s.exportData({ files: withFiles, onProgress: (done, total) => (progress = { done, total }) });
+    } catch (e) {
+      if (e instanceof AttachmentExportError)
+        throw new Error(t("export.fileFailed", { file: e.fileName, item: e.itemTitle }), { cause: e });
+      throw e;
+    } finally {
+      progress = null;
+    }
+  }
+  const message = (e: unknown) => (e instanceof Error && e.cause instanceof AttachmentExportError ? e.message : friendlyError(e));
 
   async function encrypted(e: SubmitEvent) {
     e.preventDefault();
@@ -24,10 +62,10 @@
     exporting = true;
     error = "";
     try {
-      download((await encryptExport(s.exportData(), exportPw)) as Uint8Array<ArrayBuffer>, `${base}-export-${stamp()}.ppx`);
+      download((await encryptExport(await build(), exportPw)) as Uint8Array<ArrayBuffer>, `${base}-export-${stamp()}.ppx`);
       exportPw = "";
     } catch (err) {
-      error = friendlyError(err);
+      error = message(err);
     } finally {
       exporting = false;
     }
@@ -39,7 +77,33 @@
       confirmLabel: t("Download anyway"),
       danger: true,
     });
-    if (ok) download(JSON.stringify(s.exportData(), null, 2), `${base}-export-${stamp()}.json`, "application/json");
+    if (!ok) return;
+    exporting = true;
+    error = "";
+    try {
+      download(JSON.stringify(await build(), null, 2), `${base}-export-${stamp()}.json`, "application/json");
+    } catch (err) {
+      error = message(err);
+    } finally {
+      exporting = false;
+    }
+  }
+  async function bitwarden() {
+    const { data, summary } = s.exportBitwarden();
+    const left = [
+      summary.trashed ? tn(summary.trashed, "{n} item in the Trash", "{n} items in the Trash") : "",
+      summary.attachments ? tn(summary.attachments, "{n} attachment file", "{n} attachment files") : "",
+      summary.passkeys ? tn(summary.passkeys, "{n} passkey", "{n} passkeys") : "",
+    ].filter(Boolean);
+    const ok = await confirmAction({
+      title: t("Download without encryption?"),
+      message: [t("export.bitwardenWarn"), left.length ? t("Not included: {list}.", { list: left.join(", ") }) : ""]
+        .filter(Boolean)
+        .join(" "),
+      confirmLabel: t("Download anyway"),
+      danger: true,
+    });
+    if (ok) download(JSON.stringify(data, null, 2), `${base}-bitwarden-${stamp()}.json`, "application/json");
   }
 </script>
 
@@ -48,6 +112,9 @@
 </Section>
 
 <Section title={t("Export")} icon="download" description={t("export.explain")}>
+  {#if stats.count}
+    <Checkbox label={filesLabel} bind:checked={includeFiles} disabled={tooBig || exporting} hint={filesHint} />
+  {/if}
   <form class="row" onsubmit={encrypted}>
     <SecretField
       label={t("Password for the export file")}
@@ -60,7 +127,20 @@
     />
     <Button variant="primary" type="submit" icon="download" loading={exporting}>{t("Download encrypted export")}</Button>
   </form>
-  <div><Button variant="danger-ghost" onclick={plain}>{t("Download unencrypted JSON")}</Button></div>
+  {#if progress}
+    <div class="stack-sm" role="status">
+      <progress max={progress.total} value={progress.done}></progress>
+      <span class="muted small">
+        {t("Downloading attachments: {done} of {total}…", { done: fmtSize(progress.done), total: fmtSize(progress.total) })}
+      </span>
+    </div>
+  {/if}
+  <div><Button variant="danger-ghost" onclick={plain} disabled={exporting}>{t("Download unencrypted JSON")}</Button></div>
+  <p class="muted small">{t("export.offline")}</p>
+</Section>
+
+<Section title={t("Export for another password manager")} icon="download" description={t("export.otherExplain")}>
+  <div><Button variant="danger-ghost" onclick={bitwarden}>{t("Download Bitwarden-compatible JSON (unencrypted)")}</Button></div>
 </Section>
 
 <style>
@@ -69,5 +149,9 @@
   }
   form.row > :global(.field) {
     flex: 1 1 16rem;
+  }
+  progress {
+    width: 100%;
+    accent-color: var(--accent);
   }
 </style>

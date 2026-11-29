@@ -242,14 +242,27 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await stepUp(page, "Sign out device");
   await expect(section(page, "Signed-in devices").getByRole("button", { name: "Sign out", exact: true })).toHaveCount(0);
 
-  // ---- encrypted export
+  // ---- encrypted export, with the attachment files (on by default when there are any)
   await page.getByRole("link", { name: /^Import & export/ }).click();
+  const withFiles = page.getByLabel(/^Include attachment files \(1 file, 14 B\)/);
+  await expect(withFiles).toBeChecked();
+  await audit(page, "settings-data");
   await page.getByLabel("Password for the export file", { exact: true }).fill("export-password-1");
   const dl = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download encrypted export" }).click();
   const file = await dl;
   expect(file.suggestedFilename()).toMatch(/^paopass-export-\d{4}-\d{2}-\d{2}\.ppx$/);
-  expect((await readFile(await file.path())).subarray(0, 4).toString()).toBe("PPX1");
+  const ppx = await readFile(await file.path());
+  expect(ppx.subarray(0, 4).toString()).toBe("PPX1");
+
+  // ---- export for another password manager (Bitwarden JSON), behind the same danger confirmation
+  await page.getByRole("button", { name: "Download Bitwarden-compatible JSON (unencrypted)" }).click();
+  await expect(page.getByRole("dialog").getByText(/Not included: .*1 attachment file/)).toBeVisible();
+  const bwDl = page.waitForEvent("download");
+  await page.getByRole("dialog").getByRole("button", { name: "Download anyway" }).click();
+  const bw = JSON.parse((await readFile(await (await bwDl).path())).toString()) as { encrypted: boolean; items: { name: string }[] };
+  expect(bw.encrypted).toBe(false);
+  expect(bw.items.map((i) => i.name)).toContain("Example Forum");
 
   // ---- invite flow
   await page.getByRole("link", { name: /^Family & invites/ }).click();
@@ -296,6 +309,37 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await expect(kid.getByRole("link", { name: /My Bank/ })).toBeVisible();
   await kidCtx.close();
   await ctx2.close();
+
+  // ---- the encrypted export restores into a brand-new account, attachment included
+  await sidebar(page).getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("link", { name: /^Family & invites/ }).click();
+  await page.getByLabel("Their e-mail", { exact: true }).fill("fresh@example.com");
+  await page.getByRole("button", { name: "Create invite" }).click();
+  await stepUp(page);
+  const freshLink = (await page.getByTestId("invite-link").innerText()).trim();
+  const freshCtx = await browser.newContext();
+  const fresh = await newPage(freshCtx);
+  await fresh.goto(freshLink.replace(/^https?:\/\/[^/]+/, ""));
+  await signup(fresh, { password: "fresh master password 789" });
+  await fresh.getByLabel("I saved my Secret Key somewhere safe").check();
+  await fresh.getByRole("button", { name: "Continue" }).click();
+  await expect(fresh.getByRole("heading", { name: "Welcome! Bring your passwords" })).toBeVisible({ timeout: 60_000 });
+  await fresh.locator('input[type="file"]').setInputFiles({ name: "export.ppx", mimeType: "application/octet-stream", buffer: ppx });
+  await fresh.getByLabel("Export passphrase", { exact: true }).fill("export-password-1");
+  await fresh.getByRole("button", { name: "Open file" }).click();
+  await expect(fresh.getByText(/1 attachment file\(s\) \(14 B\) will be encrypted again/)).toBeVisible({ timeout: 60_000 });
+  await fresh.getByRole("button", { name: /^Import \d+ items?$/ }).click();
+  await expect(fresh.getByRole("heading", { name: "Import finished" })).toBeVisible({ timeout: 60_000 });
+  await expect(fresh.getByText(/1 attachment file restored\./)).toBeVisible();
+  await fresh.getByRole("button", { name: "See my items" }).click();
+  await openItem(fresh, "forum", /Example Forum/);
+  await expect(fresh.getByText("recovery-codes.txt", { exact: true })).toBeVisible();
+  const restored = fresh.waitForEvent("download");
+  await fresh.getByRole("button", { name: "Download", exact: true }).click();
+  const restoredFile = await restored;
+  expect(restoredFile.suggestedFilename()).toBe("recovery-codes.txt");
+  expect((await readFile(await restoredFile.path())).toString()).toBe("code-1\ncode-2\n");
+  await freshCtx.close();
 
   // ---- two-factor: enable, then a new device must provide a code
   await sidebar(page).getByRole("link", { name: "Settings" }).click();

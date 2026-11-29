@@ -38,8 +38,6 @@ export const pt: Record<string, string> = {
   "Account deleted": "Conta excluída",
   "Account disabled": "Conta desativada",
   "Account enabled": "Conta reativada",
-  "account.deleteWarn":
-    "Seus itens, aliases, Sends e anexos são apagados deste servidor. Cofres compartilhados com você continuam com os donos. Você será desconectado de todos os dispositivos.",
   "Active links": "Links ativos",
   "Active: {address}": "Ativo: {address}",
   Activity: "Atividade",
@@ -199,8 +197,6 @@ export const pt: Record<string, string> = {
   "Delete “{name}”?": "Excluir “{name}”?",
   "Delete “{title}” forever?": "Excluir “{title}” para sempre?",
   Deleted: "Excluído",
-  "Deletes your items, aliases, Sends and attachments from this server. This can't be undone.":
-    "Apaga seus itens, aliases, Sends e anexos deste servidor. Não dá para desfazer.",
   Destination: "Destino",
   "Device signed out": "Dispositivo desconectado",
   Disable: "Desativar",
@@ -254,8 +250,6 @@ export const pt: Record<string, string> = {
   "Expiry year": "Ano de validade",
   Export: "Exportar",
   "Export passphrase": "Frase-senha da exportação",
-  "export.explain":
-    "Baixe uma cópia de tudo o que você pode ler. O arquivo criptografado pode ser importado em qualquer servidor PaoPass com a senha que você escolher.",
   "export.plainWarn": "O arquivo JSON terá todas as suas senhas em texto puro. Qualquer pessoa com o arquivo consegue lê-las.",
   "Failed sign-in attempt": "Tentativa de entrada falhou",
   Fair: "Razoável",
@@ -820,4 +814,43 @@ export const pt: Record<string, string> = {
   "The security check can't be verified right now. Try again in a moment.":
     "Não foi possível confirmar a verificação de segurança agora. Tente de novo em instantes.",
   "Complete the security check to continue.": "Conclua a verificação de segurança para continuar.",
+  "account.deleteExplain":
+    "Apaga seus itens, aliases, Sends e anexos deste servidor. Não dá para desfazer. Exporte antes (Importar e exportar) deixando marcado “Incluir arquivos anexos”: os anexos só vêm numa exportação feita assim.",
+  "account.deleteWarn":
+    "Seus itens, aliases, Sends e anexos são apagados deste servidor. Cofres compartilhados com você continuam com os donos. Você será desconectado de todos os dispositivos. Se ainda não exportou, exporte antes com “Incluir arquivos anexos” marcado.",
+  "export.explain":
+    "Baixa todos os itens que você pode ler, dos seus cofres e dos compartilhados, inclusive a Lixeira, com campos personalizados, códigos TOTP e passkeys. Os arquivos anexos entram quando a opção abaixo está marcada. Não entram: Sends, o registro de atividades, os dispositivos conectados e as configurações da conta (os aliases vêm como itens, mas o encaminhamento para se este servidor deixar de existir). O arquivo criptografado abre em qualquer servidor PaoPass com a senha que você escolher.",
+  "export.filesTooBig": "Seus anexos passam dos {limit} que cabem numa exportação. Baixe-os em cada item; a exportação leva todo o resto.",
+  "export.fileFailed":
+    "Não deu para baixar “{file}” de “{item}”, então nenhuma exportação foi feita. Tente de novo ou desmarque “Incluir arquivos anexos”.",
+  "export.offline":
+    "Uma exportação criptografada também abre sem nenhum servidor PaoPass, com a ferramenta offline decrypt-export do código-fonte (docs/crypto-spec.md §6).",
+  "export.otherExplain":
+    "JSON compatível com o Bitwarden, que Bitwarden, Vaultwarden, Proton Pass e KeePassXC conseguem importar. Cada cofre vira uma pasta. O arquivo não é criptografado e não leva anexos, Lixeira nem passkeys.",
+  "export.bitwardenWarn":
+    "O arquivo JSON terá todas as suas senhas em texto puro. Qualquer pessoa com o arquivo consegue lê-las. Importe logo e depois apague o arquivo.",
+  "import.filesWillUpload": "{n} arquivo(s) anexo(s) ({size}) serão criptografados de novo e enviados junto com os itens.",
+  "import.filesNoStorage":
+    "Este servidor não guarda anexos: os {n} arquivo(s) ({size}) desta exportação não serão importados. Os itens, sim. Guarde o arquivo de exportação para recuperar os anexos.",
+  "import.filesNotRestoredOne":
+    "{n} arquivo anexo não pôde ser restaurado (este servidor não guarda arquivos ou o limite de espaço acabou). Guarde o arquivo de exportação.",
+  "import.filesNotRestored":
+    "{n} arquivos anexos não puderam ser restaurados (este servidor não guarda arquivos ou o limite de espaço acabou). Guarde o arquivo de exportação.",
+  "Include attachment files ({files}, {size})": "Incluir arquivos anexos ({files}, {size})",
+  "{n} file": "{n} arquivo",
+  "{n} files": "{n} arquivos",
+  "Files are downloaded and decrypted on this device, then go inside the export file.":
+    "Os arquivos são baixados e descriptografados neste aparelho e vão dentro do arquivo de exportação.",
+  "Downloading attachments: {done} of {total}…": "Baixando anexos: {done} de {total}…",
+  "Export for another password manager": "Exportar para outro gerenciador de senhas",
+  "Download Bitwarden-compatible JSON (unencrypted)": "Baixar JSON compatível com Bitwarden (sem criptografia)",
+  "Not included: {list}.": "Não incluído: {list}.",
+  "{n} item in the Trash": "{n} item na Lixeira",
+  "{n} items in the Trash": "{n} itens na Lixeira",
+  "{n} attachment file": "{n} arquivo anexo",
+  "{n} attachment files": "{n} arquivos anexos",
+  "{n} passkey": "{n} passkey",
+  "{n} passkeys": "{n} passkeys",
+  "{n} attachment file restored.": "{n} arquivo anexo restaurado.",
+  "{n} attachment files restored.": "{n} arquivos anexos restaurados.",
 };

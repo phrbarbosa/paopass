@@ -11,7 +11,7 @@
   import { app } from "../lib/app.svelte.ts";
   import { friendlyError } from "../lib/errors.ts";
   import { t, tn } from "../lib/i18n.svelte.ts";
-  import { typeLabel } from "../lib/items.ts";
+  import { fmtSize, typeLabel } from "../lib/items.ts";
   import { decryptPgp } from "../lib/platform.ts";
   import { navigate, route } from "../lib/router.svelte.ts";
 
@@ -34,7 +34,9 @@
   let mode = $state<"separate" | "merge">("separate");
   let target = $state(app.session?.personalVaultId ?? "");
   let progress = $state(0);
-  let done = $state<{ created: number; trashed: number } | null>(null);
+  let done = $state<{ created: number; trashed: number; files?: number; filesNotRestored?: number } | null>(null);
+  /** Whether this server stores attachments; asked only when the file carries some. */
+  let canAttach = $state<boolean | null>(null);
   let dragging = $state(false);
   const total = $derived(result?.report.items ?? 0);
   const vaults = $derived.by(() => {
@@ -57,6 +59,7 @@
     busy = true;
     try {
       result = await importFile(bytes, "auto", { decryptPgp, passphrase: passphrase || undefined });
+      canAttach = result.report.files ? await app.session!.attachmentsEnabled().catch(() => false) : null;
     } catch (e) {
       if (e instanceof ImportError && (e.code === "encrypted" || e.code === "bad_password")) {
         needsPass = true;
@@ -104,7 +107,13 @@
       <p>
         {tn(done.created, "{n} item imported.", "{n} items imported.")}{#if done.trashed}
           {tn(done.trashed, "{n} went to Trash, as in the original.", "{n} went to Trash, as in the original.")}{/if}
+        {#if done.files}{tn(done.files, "{n} attachment file restored.", "{n} attachment files restored.")}{/if}
       </p>
+      {#if done.filesNotRestored}
+        <p class="tip" role="alert">
+          <Icon name="warning" size={16} />{tn(done.filesNotRestored, "import.filesNotRestoredOne", "import.filesNotRestored")}
+        </p>
+      {/if}
       <p class="tip"><Icon name="warning" size={16} />{t("import.deleteFile")}</p>
       <div class="row">
         <Button variant="primary" onclick={() => navigate("/items")}>{t("See my items")}</Button><Button
@@ -173,6 +182,14 @@
         <div class="row">
           {#each Object.entries(result.report.byType) as [ty, n] (ty)}<Badge>{typeLabel(ty as ItemType)}: {n}</Badge>{/each}
         </div>
+        {#if result.report.files}
+          <p class="small" class:tip={canAttach === false}>
+            {#if canAttach === false}<Icon name="warning" size={16} />{/if}
+            {canAttach === false
+              ? t("import.filesNoStorage", { n: result.report.files.count, size: fmtSize(result.report.files.bytes) })
+              : t("import.filesWillUpload", { n: result.report.files.count, size: fmtSize(result.report.files.bytes) })}
+          </p>
+        {/if}
         {#if result.report.warnings.length}
           <details class="warns">
             <summary>{tn(result.report.warnings.length, "{n} note about this import", "{n} notes about this import")}</summary>
