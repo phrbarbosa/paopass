@@ -13,6 +13,7 @@
   import { app, enterVault, plat } from "../../lib/app.svelte.ts";
   import { friendlyError } from "../../lib/errors.ts";
   import { t } from "../../lib/i18n.svelte.ts";
+  import { awaitingOwner } from "../../lib/instance.ts";
   import { canScanQr, deviceName } from "../../lib/platform.ts";
   import AuthLayout from "./AuthLayout.svelte";
 
@@ -116,8 +117,18 @@
   // ---------------------------------------------------------------- create account
   let step = $state(1);
   let invite = $state(q.get("invite") ?? "");
-  let useBootstrap = $state(!q.get("invite") && false);
+  let useBootstrap = $state(false);
   let bootstrap = $state("");
+  // A fresh server (setup token configured, no account yet) opens on "Create account", ready for
+  // the setup token, unless the person already started typing or switched screens.
+  let setupMode = $state(false);
+  if (!q.get("invite"))
+    void awaitingOwner(plat.baseUrl).then((yes) => {
+      if (!yes) return;
+      setupMode = true;
+      if (!invite) useBootstrap = true;
+      if (tab === "login" && !recovering && !needCode && !email && !password && !secretKey) tab = "signup";
+    });
   let newPassword = $state("");
   let confirmPw = $state("");
   let breached = $state<number | null>(null);
@@ -289,6 +300,10 @@
                 {/if}
               </div>
             {/if}
+            <p class="small muted first-time">
+              {t("welcome.signinHint")}
+              <button type="button" class="linkish inline" onclick={() => (tab = "signup")}>{t("Create an account")}</button>
+            </p>
           </form>
         {:else}
           <form class="stack" onsubmit={nextStep}>
@@ -304,6 +319,16 @@
 
             {#if step === 1}
               <h1>{t("Create your account")}</h1>
+              {#if setupMode && useBootstrap}
+                <div class="explain" role="note">
+                  <Icon name="info" size={22} />
+                  <div class="stack-sm">
+                    <p><strong>{t("Set up this server")}</strong></p>
+                    <p>{t("welcome.setupExplain")}</p>
+                    <code class="cmd">pnpm --filter @paopass/server run bootstrap</code>
+                  </div>
+                </div>
+              {/if}
               <TextField label={t("E-mail")} type="email" bind:value={email} autocomplete="username" required />
               {#if useBootstrap}
                 <SecretField
@@ -380,6 +405,23 @@
     font-size: var(--fs-sm);
     padding: var(--sp-2);
     align-self: center;
+  }
+  .linkish.inline {
+    display: inline;
+    padding: 0;
+  }
+  .first-time {
+    margin: 0;
+    padding-top: var(--sp-3);
+    border-top: 1px solid var(--border);
+    text-align: center;
+  }
+  .cmd {
+    display: block;
+    font-family: var(--mono);
+    font-size: var(--fs-xs);
+    overflow-wrap: anywhere;
+    user-select: all;
   }
   .alt {
     display: flex;

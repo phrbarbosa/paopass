@@ -218,6 +218,8 @@ describe("public instance endpoints", () => {
       version: expect.stringMatching(/^\d+\.\d+\.\d+$/),
       features: { aliases: true, attachments: true, sends: true, webauthn: true, require2fa: false },
       minClient: expect.stringMatching(/^\d+\.\d+\.\d+$/),
+      // Covered in instance-setup.test.ts (depends on whether this file's owner exists yet).
+      setup: expect.any(Boolean),
     });
     const custom = await withEnv({ INSTANCE_NAME: "Família", REQUIRE_2FA: "true", ALIAS_DOMAIN: "" }, "/api/v1/instance");
     expect(await custom.json()).toMatchObject({ name: "Família", features: { aliases: false, require2fa: true } });

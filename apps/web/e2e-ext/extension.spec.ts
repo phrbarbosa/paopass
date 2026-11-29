@@ -137,7 +137,7 @@ test("extension logs in, fills only matching sites, and offers to save new login
   await web.route("https://api.pwnedpasswords.com/**", (r) => r.fulfill({ status: 200, contentType: "text/plain", body: "" }));
   await web.getByRole("tab", { name: "Create account" }).click();
   await web.getByLabel("E-mail", { exact: true }).fill(EMAIL);
-  await web.getByText("This is the first account on this server").click();
+  await web.getByLabel("This is the first account on this server").check();
   await web.getByLabel("Setup token", { exact: true }).fill("e2e-bootstrap");
   await web.getByRole("button", { name: "Continue" }).click();
   await web.getByLabel("Master password", { exact: true }).fill(PASSWORD);

@@ -34,7 +34,7 @@ const section = (p: Page, title: string) => p.locator("section", { has: p.getByR
 async function signup(p: Page, o: { email?: string; password: string; bootstrap?: string }) {
   if (o.email) await p.getByLabel("E-mail", { exact: true }).fill(o.email);
   if (o.bootstrap) {
-    await p.getByText("This is the first account on this server").click();
+    await p.getByLabel("This is the first account on this server").check();
     await p.getByLabel("Setup token", { exact: true }).fill(o.bootstrap);
   }
   await p.getByRole("button", { name: "Continue" }).click();
@@ -90,11 +90,20 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   const csp = watchCsp(page);
   const errors = watchErrors(page);
   await page.goto("/");
+
+  // ---- a fresh server (setup token set, no account) opens on Create account, first-account ticked
+  await expect(page.getByRole("tab", { name: "Create account" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByLabel("This is the first account on this server")).toBeChecked();
+  await expect(page.getByText("Set up this server")).toBeVisible();
+  await expect(page.getByText("pnpm --filter @paopass/server run bootstrap")).toBeVisible();
+  await audit(page, "sign-up-account");
+  // Sign in explains where the Secret Key comes from and leads back to Create account.
+  await page.getByRole("tab", { name: "Sign in" }).click();
+  await expect(page.getByText(/Your Secret Key is created together with your account/)).toBeVisible();
   await audit(page, "welcome-sign-in");
+  await page.getByRole("button", { name: "Create an account" }).click();
 
   // ---- create the owner account (3-step sign-up) with the setup token
-  await page.getByRole("tab", { name: "Create account" }).click();
-  await audit(page, "sign-up-account");
   await signup(page, { email: EMAIL, password: PASSWORD, bootstrap: "e2e-bootstrap" });
 
   // ---- Emergency Kit with Secret Key and Recovery Key (created at sign-up)

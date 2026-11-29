@@ -129,8 +129,10 @@ npx wrangler login
 pnpm --filter @paopass/server run setup     # interactive: domain, D1, secrets, deploy
 ```
 
-Open `https://<your domain>`, choose **Create account**, tick _This is the first account on this
-server_, paste the setup token, and save the **Emergency Kit**. Invite your family from
+Open `https://<your domain>`: a new server opens on **Create account** with _This is the first
+account on this server_ ticked. Paste the setup token (printed at the end of the setup and saved
+to `~/paopass-setup-token-<your domain>.txt`; `run bootstrap` makes a new one), save the
+**Emergency Kit**, then run `pnpm --filter @paopass/server run bootstrap --done`. Invite your family from
 **Settings → Family & invites**. Full guide: [docs/self-host.md](docs/self-host.md). Migrating
 from Proton Pass: [docs/migrate-proton.md](docs/migrate-proton.md). Backups:
 [docs/security/backup-restore.md](docs/security/backup-restore.md) (`pnpm run backup`).

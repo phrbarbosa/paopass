@@ -11,7 +11,10 @@
 //   5. optional bot protection (Cloudflare Turnstile): uploads TURNSTILE_SECRET from stdin and
 //      writes apps/challenge/wrangler.production.jsonc (gitignored) for the challenge Worker
 //   6. builds the web vault and deploys the Worker(s) on your custom domain(s) (scripts/deploy.mjs)
-//   7. prints the bootstrap token you use once to create the owner account
+//   7. optional: configures Email Routing through the Cloudflare API (routing DNS for the alias
+//      domain, catch-all → Worker, your destination address, a security@ forward)
+//   8. prints the setup token you use once to create the owner account and saves it to
+//      ~/paopass-setup-token-<host>.txt (`run bootstrap --done` deletes both after sign-up)
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,6 +23,18 @@ import { createInterface } from "node:readline/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseJsonc } from "../../../scripts/jsonc.mjs";
+import {
+  CfApiError,
+  catchAllPlan,
+  cfApi,
+  describeRule,
+  dmarcWarning,
+  emailRouting,
+  findZone,
+  routedByCloudflare,
+  ruleFor,
+} from "./lib/email-routing.mjs";
+import { saveSetupToken, signUpSteps } from "./lib/setup-token.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -66,9 +81,7 @@ const aliasDomain = (
   await ask("Domain for e-mail aliases (empty to disable), e.g. alias.example.com", prev.vars?.ALIAS_DOMAIN ?? "")
 ).toLowerCase();
 if (aliasDomain && !(await hasMx(aliasDomain)))
-  console.log(
-    `⚠ ${aliasDomain} has no MX records yet: enable Email Routing on it (catch-all → Send to Worker), or aliases won't receive mail.`,
-  );
+  console.log(`⚠ ${aliasDomain} has no MX records yet: after the deploy, setup offers to enable Email Routing on it for you.`);
 console.log("\nSecurity alerts (new device, stolen-token reuse, password/2FA changes) are e-mailed to the account owner.");
 const alertFrom = (
   await ask("Sender address for security alerts, on a domain with Email Routing (empty disables alerts)", prev.vars?.ALERT_FROM ?? "")
@@ -80,7 +93,12 @@ else if (!(await hasMx(alertFrom.split("@")[1])))
 const contact = (
   await ask("Security contact for this instance (e-mail or URL, published in /.well-known/security.txt)", prev.vars?.SECURITY_CONTACT ?? "")
 ).trim();
-if (!contact) console.log("⚠ No contact: security.txt points to the PaoPass project, which can't act on your instance.");
+const DEFAULT_CONTACT = parseJsonc(readFileSync(join(root, "wrangler.jsonc"), "utf8")).vars.SECURITY_CONTACT;
+const defaultContact = !contact || contact === DEFAULT_CONTACT;
+if (defaultContact)
+  console.log(
+    `⚠ No contact of your own: security.txt points to the PaoPass project, which can't act on your instance.${aliasDomain ? " Setup can create security@ for you later." : ""}`,
+  );
 const dbName = await ask("D1 database name", prev.d1_databases?.[0]?.database_name ?? "paopass");
 
 // Bot protection (optional): Cloudflare Turnstile on its own hostname (apps/challenge).
@@ -214,6 +232,7 @@ wr(["d1", "migrations", "apply", dbName, "--remote", "-c", "wrangler.production.
 
 const existing = wr(["secret", "list", "-c", "wrangler.production.jsonc"], { capture: true, allowFail: true });
 let bootstrap = "";
+let tokenFile = "";
 if (!existing.includes("OPAQUE_SERVER_SETUP")) {
   execFileSync("node", [join(here, "vendor-opaque.mjs")], { stdio: "inherit" });
   const out = execFileSync("node", [join(here, "gen-secrets.mjs"), "--json"], { cwd: root, encoding: "utf8" });
@@ -226,6 +245,8 @@ if (!existing.includes("OPAQUE_SERVER_SETUP")) {
   } finally {
     rmSync(tmp, { force: true });
   }
+  // The token is printed at the very end, in a long output: keep it in a file too, until sign-up.
+  tokenFile = saveSetupToken(host, bootstrap);
   // Cloudflare secrets can't be read back. Without OPAQUE_SERVER_SETUP nobody can log in again
   // (e.g. after re-creating the Worker), and TOKEN_KEY is needed to rotate keys without breaking
   // two-factor. Keep a copy offline (docs/security/key-management.md).
@@ -267,14 +288,148 @@ if (challenge) {
   console.log(`  cd apps/challenge && npx wrangler delete -c wrangler.production.jsonc`);
   console.log(`  cd apps/server && npx wrangler secret delete TURNSTILE_SECRET -c wrangler.production.jsonc`);
 }
-if (bootstrap) {
-  console.log(`\nBootstrap token (use it ONCE to create the owner account, then delete it):\n\n    ${bootstrap}\n`);
-  console.log(`Afterwards: npx wrangler secret delete BOOTSTRAP_TOKEN -c wrangler.production.jsonc`);
-}
-if (aliasDomain) {
+// ---------------------------------------------------------------- e-mail (Email Routing)
+const yes = (s) => s.toLowerCase().startsWith("y");
+const workerName = cfg.name;
+/** Domains whose routing DNS this run enabled (Cloudflare publishes MX, SPF and DKIM there). */
+const enabledDns = new Set();
+
+function manualEmailSteps() {
   console.log(`\nE-mail aliases: in the Cloudflare dashboard → ${aliasDomain.split(".").slice(-2).join(".")} → Email → Email Routing:`);
-  console.log(`  1. enable Email Routing for ${aliasDomain} (adds MX/SPF records)`);
-  console.log(`  2. Routing rules → Catch-all → Action "Send to a Worker" → paopass`);
+  console.log(`  1. enable Email Routing for ${aliasDomain} (adds MX/SPF/DKIM records)`);
+  console.log(`  2. Routing rules → Catch-all → Action "Send to a Worker" → ${workerName}`);
   console.log(`  3. Destination addresses → add and verify every family member's e-mail`);
+  return "";
+}
+
+/** `wrangler auth token --json`, captured and never printed. */
+function wranglerAuth() {
+  const r = spawnSync("npx", ["wrangler", "auth", "token", "--json"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  if (r.status !== 0) return null;
+  try {
+    return JSON.parse(r.stdout.slice(r.stdout.indexOf("{")));
+  } catch {
+    return null;
+  }
+}
+
+/** Returns the security contact to publish when one was created here, else "". */
+async function configureEmail() {
+  console.log(`
+Aliases at ${aliasDomain} need Cloudflare Email Routing: routing turned on for that domain, the
+zone's catch-all rule sending to the Worker "${workerName}" (it refuses every address outside
+${aliasDomain}), and each member's login e-mail as a verified destination.`);
+  if (!yes(await ask("Configure Email Routing automatically now? (y/n)", "y"))) return manualEmailSteps();
+  const auth = wranglerAuth();
+  if (!auth) {
+    console.log("⚠ Could not read wrangler's credentials (npx wrangler login).");
+    return manualEmailSteps();
+  }
+  const api = cfApi(auth);
+  const zone = await findZone(api, aliasDomain);
+  if (!zone) {
+    console.log(`⚠ ${aliasDomain} isn't on a zone of this Cloudflare account.`);
+    return manualEmailSteps();
+  }
+  const er = emailRouting(api, { zoneId: zone.id, accountId: zone.accountId });
+
+  // 1. Routing DNS for the alias domain (a subdomain, or the zone itself).
+  const mx = await routedByCloudflare(aliasDomain);
+  if (mx.cloudflare) console.log(`✔ Email Routing already receives mail for ${aliasDomain}.`);
+  else if (mx.any)
+    console.log(`⚠ ${aliasDomain} has MX records of another mail provider; leaving them alone (aliases need Email Routing there).`);
+  else {
+    await er.enableDns(aliasDomain);
+    enabledDns.add(aliasDomain);
+    console.log(`✔ Enabled Email Routing for ${aliasDomain} (Cloudflare adds its MX, SPF and DKIM records).`);
+  }
+
+  // 2. The zone's catch-all rule → the Worker. Literal rules (e.g. hello@${zone.name}) still win.
+  const rule = await er.catchAll(); // unreadable → stop: never overwrite a rule we could not see
+  const plan = catchAllPlan(rule, workerName);
+  if (plan === "ok") console.log(`✔ The catch-all rule of ${zone.name} already sends to the Worker ${workerName}.`);
+  else {
+    let go = plan === "set";
+    if (plan === "ask") {
+      console.log(`\nThe catch-all rule of ${zone.name} is currently ${describeRule(rule)}.`);
+      console.log(
+        `Aliases need it to send to the Worker ${workerName}; mail to other unknown addresses of ${zone.name} would then be refused.`,
+      );
+      go = yes(await ask(`Replace it with "Send to Worker ${workerName}"? (y/n)`, "n"));
+    }
+    if (go) {
+      await er.setCatchAllWorker(workerName);
+      console.log(`✔ Catch-all of ${zone.name} → Worker ${workerName}.`);
+    } else console.log(`⚠ Kept it. Aliases won't receive mail until the catch-all sends to the Worker ${workerName}.`);
+  }
+
+  // 3. The owner's destination address (Cloudflare only forwards to verified addresses).
+  const owner = (await ask("Your e-mail (the login of the owner account you'll create; alias mail and alerts go there)", "")).trim();
+  if (!EMAIL.test(owner)) {
+    console.log("Skipped. Add destination addresses later: Email Routing → Destination addresses.");
+    return "";
+  }
+  const addresses = await er.addresses();
+  const found = addresses.find((a) => a.email?.toLowerCase() === owner.toLowerCase());
+  if (!found) {
+    await er.createAddress(owner);
+    console.log(`✔ Added ${owner} as a destination. Cloudflare just e-mailed it a verification link: click it.`);
+  } else if (!found.verified)
+    console.log(`⚠ ${owner} is a destination but not verified yet: click the link in Cloudflare's e-mail (the dashboard can resend it).`);
+  else console.log(`✔ ${owner} is a verified destination.`);
+  console.log("  Family members: add and verify each login e-mail too (Email Routing → Destination addresses).");
+
+  // 4. security@ for security.txt, unless the operator already gave a contact of their own.
+  if (!defaultContact) return "";
+  const apexRouted = (await routedByCloudflare(zone.name)).cloudflare || enabledDns.has(zone.name);
+  if (!apexRouted) {
+    console.log(`\n${zone.name} doesn't receive mail through Email Routing, so setup can't create security@${zone.name} there.`);
+    return "";
+  }
+  const address = `security@${zone.name}`;
+  const existing = ruleFor(await er.rules(), address);
+  if (existing) {
+    console.log(`\n${address} already has a rule (${describeRule(existing)}).`);
+    return yes(await ask(`Publish ${address} as this instance's security contact? (y/n)`, "y")) ? address : "";
+  }
+  if (!yes(await ask(`\nCreate ${address} → ${owner} and publish it as this instance's security contact? (y/n)`, "y"))) return "";
+  await er.createForward(address, owner);
+  console.log(`✔ ${address} forwards to ${owner} (once ${owner} is verified).`);
+  return address;
+}
+
+let newContact = "";
+if (aliasDomain) {
+  try {
+    newContact = await configureEmail();
+  } catch (e) {
+    console.log(`\n⚠ ${e instanceof CfApiError ? e.message : `Email Routing setup failed: ${e?.message ?? e}`}`);
+    if (e instanceof CfApiError && (e.status === 401 || e.status === 403))
+      console.log("  Your wrangler login may lack Email Routing permissions. Finish it in the dashboard:");
+    manualEmailSteps();
+  }
+}
+if (newContact) {
+  // A var: one more (quick) deploy of the already built Worker publishes it in security.txt.
+  cfg.vars.SECURITY_CONTACT = newContact;
+  writeFileSync(prodCfg, JSON.stringify(cfg, null, 2));
+  wr(["deploy", "-c", "wrangler.production.jsonc"]);
+  console.log(`✔ security.txt now lists mailto:${newContact}`);
+}
+
+// Alerts from a subdomain without DKIM fail strict DMARC alignment of the parent: spam folder.
+const alertDomain = alertFrom.split("@")[1];
+if (alertDomain && !enabledDns.has(alertDomain)) {
+  const w = await dmarcWarning(alertDomain);
+  if (w) console.log(`\n⚠ ${w}`);
+}
+
+if (bootstrap) {
+  console.log(`\nSetup token (use it ONCE to create the owner account):\n\n    ${bootstrap}\n`);
+  console.log(`Also saved to ${tokenFile} (readable only by you). On the vault:`);
+  for (const [i, s] of signUpSteps(host).entries()) console.log(`  ${i + 1}. ${s}`);
+  console.log("Lost it before signing up? pnpm --filter @paopass/server run bootstrap   (makes a new one)");
+} else {
+  console.log("\nNo owner account yet, or lost the setup token? pnpm --filter @paopass/server run bootstrap");
 }
 rl.close();

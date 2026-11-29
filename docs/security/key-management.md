@@ -133,13 +133,14 @@ requests) instead of a clear `misconfigured` error. Delete it when the rotation 
 
 ### BOOTSTRAP_TOKEN
 
-| Aspect                        | Detail                                                                                                                                                                 |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Purpose                       | Lets the very first account register as owner.                                                                                                                         |
-| Generation                    | 18 random bytes, base64url; printed once by the setup script.                                                                                                          |
-| Use                           | Accepted only while the `users` table is empty; the owner insert is conditional on that, so a race can't create two owners (test "bootstraps the owner exactly once"). |
-| Rotation                      | Not needed: delete it after the owner account exists (`npx wrangler secret delete BOOTSTRAP_TOKEN -c wrangler.production.jsonc`). Empty or absent means disabled.      |
-| If disclosed before first use | Someone else can become owner. You would notice (your own bootstrap fails). Delete the database contents and start again.                                              |
+| Aspect                        | Detail                                                                                                                                                                       |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Purpose                       | Lets the very first account register as owner.                                                                                                                               |
+| Generation                    | 18 random bytes, base64url; printed once by the setup script and kept in `~/paopass-setup-token-<host>.txt` (mode 0600) until sign-up. `run bootstrap` makes a new one.      |
+| Disclosure of its existence   | While it is set and no account exists, `GET /api/v1/instance` answers `setup: true` (so the vault opens on Create account). It never reveals the token itself.               |
+| Use                           | Accepted only while the `users` table is empty; the owner insert is conditional on that, so a race can't create two owners (test "bootstraps the owner exactly once").       |
+| Rotation                      | Not needed: delete it after the owner account exists (`pnpm --filter @paopass/server run bootstrap --done` deletes the secret and the file). Empty or absent means disabled. |
+| If disclosed before first use | Someone else can become owner. You would notice (your own bootstrap fails). Delete the database contents and start again.                                                    |
 
 ### Invite codes
 

@@ -76,4 +76,8 @@ export const en: Record<string, string> = {
   "vault.newExplain": "Use separate vaults to share with different people (e.g. Family, Work).",
   "webauthn.explain":
     "A security key (YubiKey, Titan) or a passkey on your phone or computer can replace the 6-digit code when a new device signs in. It can't be phished.",
+  "welcome.setupExplain":
+    "This server has no accounts yet. Create the owner account with the setup token printed at the end of the setup script. Lost it? On the computer you deployed from, run this to get a new one:",
+  "welcome.signinHint":
+    "First time here? Your Secret Key is created together with your account. Family members join through the invite link the administrator sends them.",
 };

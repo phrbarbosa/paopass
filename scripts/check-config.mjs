@@ -103,6 +103,7 @@ const forbidden = [
   /wrangler\.production\.jsonc$/,
   /(^|\/)\.secrets-.*\.json$/,
   /instance-secrets-.*\.json$/,
+  /paopass-setup-token-.*\.txt$/,
   /(^|\/)\.env(\..+)?$/,
   /\.pem$/,
   /\.p12$/,
