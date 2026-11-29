@@ -11,6 +11,7 @@
     "zip": "wxt zip && wxt zip -b firefox --mv3",
     "sign:firefox": "node scripts/sign-firefox.mjs",
     "typecheck": "wxt prepare && node -e \"require('fs').rmSync('.svelte-check',{recursive:true,force:true})\" && svelte-check --tsgo --tsconfig ./tsconfig.json",
+    "pretest": "wxt prepare",
     "test": "vitest run"
   },
   "devDependencies": {
