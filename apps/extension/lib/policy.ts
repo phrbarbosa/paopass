@@ -77,6 +77,44 @@ export function allowedWith(d: FillDecision, confirmed: boolean): boolean {
   return d.allow || (confirmed && "confirm" in d);
 }
 
+/** What "Use here" does with the tab's page (see `linkPlan`). */
+export type LinkPlan =
+  | { error: "err.linkHttp" | "err.notForSite" | "err.expired" }
+  | { linked: true }
+  | { confirm: { page: string; origin: string; saved: string[]; vault?: string } }
+  | { add: { url: string; match: "host" } };
+
+/**
+ * "Use here": add the tab's origin to a login so it matches from now on. Only https pages, and
+ * never silently: the popup first shows the page's domain (and the domains already saved, or that
+ * none is), because the same name under another suffix is exactly what look-alike phishing uses.
+ * The confirmation carries the origin it was shown for; if the tab is somewhere else by the time
+ * it comes back, nothing is linked. A link always covers this host only, never the whole domain.
+ */
+export function linkPlan(o: {
+  /** The tab's URL, from the browser. */
+  pageUrl: string | undefined;
+  /** The login already matches the page. */
+  matches: boolean;
+  /** Domains the login is saved for (`savedDomains`). */
+  saved: string[];
+  /** Name of the shared vault the login is in. */
+  vault?: string;
+  /** Origin the person confirmed, as returned in `confirm.origin`. */
+  confirmOrigin?: string;
+}): LinkPlan {
+  const u = parse(o.pageUrl);
+  if (u?.protocol === "http:") return { error: "err.linkHttp" };
+  if (u?.protocol !== "https:") return { error: "err.notForSite" };
+  if (o.matches) return { linked: true };
+  if (o.confirmOrigin === undefined)
+    return {
+      confirm: { page: siteOf(u.href) ?? u.hostname, origin: u.origin, saved: o.saved, ...(o.vault ? { vault: o.vault } : {}) },
+    };
+  if (o.confirmOrigin !== u.origin) return { error: "err.expired" };
+  return { add: { url: u.origin, match: "host" } };
+}
+
 /** Submitted logins considered per tab and minute (each one is compared with the vault). */
 export const SUBMITS_PER_MINUTE = 3;
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allowedWith, fillDecision, fillDecisionNoSite, isLocalHost, sameSite, updateTarget } from "../lib/policy.ts";
+import { allowedWith, fillDecision, fillDecisionNoSite, isLocalHost, linkPlan, sameSite, updateTarget } from "../lib/policy.ts";
 
 const top = (frameUrl: string, matches = true) => fillDecision({ frameUrl, topUrl: frameUrl, isTop: true, matches });
 const sub = (frameUrl: string, topUrl: string | undefined, matches = true) => fillDecision({ frameUrl, topUrl, isTop: false, matches });
@@ -82,5 +82,38 @@ describe("updateTarget", () => {
     expect(updateTarget([planted], "bob@example.com")).toBeUndefined();
     expect(updateTarget([planted], "")?.id).toBe("planted");
     expect(updateTarget([planted, personal], "")).toBeUndefined();
+  });
+});
+
+describe("linkPlan (\u201cUse here\u201d)", () => {
+  const base = { matches: false, saved: [] as string[] };
+  it("always asks first, also for a login with no saved website", () => {
+    expect(linkPlan({ ...base, pageUrl: "https://intranet.acme.example/login" })).toEqual({
+      confirm: { page: "acme.example", origin: "https://intranet.acme.example", saved: [] },
+    });
+    expect(linkPlan({ ...base, saved: ["bank.example"], vault: "Family", pageUrl: "https://bank.test/x" })).toEqual({
+      confirm: { page: "bank.test", origin: "https://bank.test", saved: ["bank.example"], vault: "Family" },
+    });
+  });
+  it("links this host only once confirmed for the same origin", () => {
+    const pageUrl = "https://intranet.acme.example/login";
+    expect(linkPlan({ ...base, pageUrl, confirmOrigin: "https://intranet.acme.example" })).toEqual({
+      add: { url: "https://intranet.acme.example", match: "host" },
+    });
+    expect(linkPlan({ ...base, saved: ["bank.example"], pageUrl: "https://bank.test/", confirmOrigin: "https://bank.test" })).toEqual({
+      add: { url: "https://bank.test", match: "host" },
+    });
+  });
+  it("refuses a confirmation given for another page (the tab navigated in between)", () => {
+    expect(linkPlan({ ...base, pageUrl: "https://bank.test.evil.example/", confirmOrigin: "https://bank.test" })).toEqual({
+      error: "err.expired",
+    });
+    expect(linkPlan({ ...base, pageUrl: "https://bank.test:8443/", confirmOrigin: "https://bank.test" })).toEqual({ error: "err.expired" });
+  });
+  it("never links plain http or non-web pages; a matching page needs nothing", () => {
+    expect(linkPlan({ ...base, pageUrl: "http://bank.test/", confirmOrigin: "http://bank.test" })).toEqual({ error: "err.linkHttp" });
+    expect(linkPlan({ ...base, pageUrl: "chrome://settings" })).toEqual({ error: "err.notForSite" });
+    expect(linkPlan({ ...base, pageUrl: undefined })).toEqual({ error: "err.notForSite" });
+    expect(linkPlan({ ...base, matches: true, pageUrl: "https://bank.example/" })).toEqual({ linked: true });
   });
 });

@@ -10,6 +10,10 @@ const EMAIL = "ext-owner@example.com";
 // Throwaway account on a fresh local instance created by the test run.
 // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_password
 const PASSWORD = "extension master password";
+/** A second account that shares a vault with the extension's account. */
+const SHARER = "ext-sharer@example.com";
+// nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_password
+const SHARER_PASSWORD = "sharer master password";
 
 const LOGIN_PAGE = `<!doctype html><title>Login</title>
 <form id="f" onsubmit="event.preventDefault(); document.title='submitted'">
@@ -72,6 +76,8 @@ const PAGES: Record<string, string> = {
 let ctx: BrowserContext;
 let extId: string;
 let popup: Page;
+/** The web vault of the extension's account (stays signed in for the whole run). */
+let web: Page;
 let itemId: string;
 
 test.describe.configure({ mode: "serial" });
@@ -131,7 +137,7 @@ async function clickIcon(page: Page, field: Locator) {
 
 test("extension logs in, fills only matching sites, and offers to save new logins", async ({ baseURL }) => {
   // ---- create the account and a login item in the web vault
-  const web = await ctx.newPage();
+  web = await ctx.newPage();
   await web.addInitScript(() => localStorage.setItem("paopass:lang", "en"));
   await web.goto(baseURL!);
   await web.route("https://api.pwnedpasswords.com/**", (r) => r.fulfill({ status: 200, contentType: "text/plain", body: "" }));
@@ -221,6 +227,144 @@ test("extension logs in, fills only matching sites, and offers to save new login
   expect((await rpc(popup, { t: "lock" })).data.state).toBe("locked");
   expect((await rpc(popup, { t: "list" })).ok).toBe(false);
   expect((await rpc(popup, { t: "unlock", password: PASSWORD })).data.state).toBe("unlocked");
+});
+
+test("a shared vault from another account is read-only here until its owner is confirmed in the popup", async () => {
+  await ctx.route("https://shared.test/**", (r) => r.fulfill({ contentType: "text/html", body: LOGIN_PAGE }));
+  const nav = (p: Page) => p.getByRole("navigation", { name: "Main" });
+
+  // ---- the extension's account invites someone from its web vault
+  await nav(web).getByRole("link", { name: "Settings" }).click();
+  await web.getByRole("link", { name: /^Family & invites/ }).click();
+  await web.getByLabel("Their e-mail", { exact: true }).fill(SHARER);
+  await web.getByRole("button", { name: "Create invite" }).click();
+  const stepUp = web.getByRole("dialog");
+  await stepUp.getByLabel("Master password", { exact: true }).fill(PASSWORD);
+  await stepUp.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect(stepUp).toBeHidden();
+  const invite = (await web.getByTestId("invite-link").innerText()).trim();
+
+  // ---- that person signs up in another browser, creates a vault with a login and shares it back
+  const other = await chromium.launch({ channel: "chromium", headless: true });
+  const otherCtx = await other.newContext({ locale: "en-US" });
+  await otherCtx.route("https://api.pwnedpasswords.com/**", (r) => r.fulfill({ status: 200, contentType: "text/plain", body: "" }));
+  await otherCtx.addInitScript(() => localStorage.setItem("paopass:lang", "en"));
+  const s = await otherCtx.newPage();
+  await s.goto(invite);
+  await expect(s.getByLabel("Invite code", { exact: true })).not.toHaveValue("");
+  await s.getByRole("button", { name: "Continue" }).click();
+  await s.getByLabel("Master password", { exact: true }).fill(SHARER_PASSWORD);
+  await s.getByLabel("Confirm master password", { exact: true }).fill(SHARER_PASSWORD);
+  await s.getByRole("button", { name: "Continue" }).click();
+  await s.getByRole("button", { name: "Create account" }).click();
+  await expect(s.getByTestId("secret-key")).toBeVisible({ timeout: 60_000 });
+  await s.getByLabel("I saved my Secret Key somewhere safe").check();
+  await s.getByRole("button", { name: "Continue" }).click();
+  await expect(nav(s)).toBeVisible({ timeout: 60_000 });
+  await nav(s).getByRole("button", { name: "New vault" }).click();
+  await s.getByRole("dialog").getByLabel("Vault name", { exact: true }).fill("Sharer vault");
+  await s.getByRole("dialog").getByRole("button", { name: "Create vault" }).click();
+  await expect(nav(s).getByRole("link", { name: /^Sharer vault/ })).toBeVisible();
+  await nav(s).getByRole("button", { name: "New item" }).click();
+  await s.getByLabel("Title", { exact: true }).fill("Shared site");
+  await s.getByLabel("Username", { exact: true }).fill("ada@shared.test");
+  await s.getByLabel("Password", { exact: true }).fill("old-shared-pass");
+  await s.getByLabel("Website 1", { exact: true }).fill("https://shared.test");
+  await s.getByLabel("Vault", { exact: true }).selectOption({ label: "Sharer vault" });
+  await s.getByRole("button", { name: "Save" }).first().click();
+  await expect(s.getByRole("heading", { level: 2, name: "Shared site" })).toBeVisible();
+  await nav(s).getByRole("link", { name: "Share Sharer vault" }).click();
+  await s.getByLabel("The numbers match").check();
+  await s.getByRole("button", { name: "Share", exact: true }).click();
+  const withAccess = s.locator("section", { has: s.getByRole("heading", { name: "People with access", exact: true }) });
+  await expect(withAccess.getByText(EMAIL, { exact: true })).toBeVisible({ timeout: 15_000 });
+  // The number the sharer reads out from Settings → Account.
+  await nav(s).getByRole("link", { name: "Settings" }).click();
+  await s.getByRole("link", { name: /^Account/ }).click();
+  const sharerNumber = (await s.getByTestId("my-safety-number").innerText()).trim();
+  expect(sharerNumber).toMatch(/^\d{5}( \d{5}){7}$/);
+
+  // ---- the extension reads the shared login but saves nothing into that vault yet
+  const sharedItem = async () => {
+    await rpc(popup, { t: "status" }); // the popup opening syncs
+    return ((await rpc(popup, { t: "list", tabUrl: "https://shared.test/login" })).data as any[]).find((i) => i.title === "Shared site");
+  };
+  await expect.poll(sharedItem, { timeout: 30_000 }).toMatchObject({ matches: true, sharedVault: "Sharer vault" });
+  const { id: sharedId } = await sharedItem();
+  const vaults = (await rpc(popup, { t: "sharedVaults" })).data;
+  expect(vaults).toEqual([{ id: expect.any(String), name: "Sharer vault", verified: false }]);
+  const draft = { title: "Shared site", username: "ada@shared.test", password: "edited-in-popup", url: "https://shared.test" };
+  expect(await rpc(popup, { t: "updateLogin", id: sharedId, draft })).toEqual({ ok: false, error: "err.vaultUnverified" });
+
+  const site = await ctx.newPage();
+  await site.goto("https://shared.test/login");
+  const siteTab = await tabFor("https://shared.test/");
+  await site.locator("input[name=email]").fill("ada@shared.test");
+  await site.locator("input[name=pw]").fill("new-shared-pass");
+  await site.getByRole("button", { name: "Sign in" }).click();
+  await expect
+    .poll(async () => (await rpc(popup, { t: "pendingSave", tabId: siteTab.id })).data, { timeout: 10_000 })
+    .toMatchObject({ existingId: sharedId, vault: "Sharer vault", password: "new-shared-pass" });
+  expect(await rpc(popup, { t: "savePending", tabId: siteTab.id })).toEqual({ ok: false, error: "err.vaultUnverified" });
+  // Refused, but the typed password is still waiting to be saved.
+  expect((await rpc(popup, { t: "pendingSave", tabId: siteTab.id })).data).toMatchObject({ password: "new-shared-pass" });
+  expect((await rpc(popup, { t: "item", id: sharedId })).data.password).toBe("old-shared-pass");
+
+  // ---- the popup says why and leads to the Shared vaults view
+  const ui = await ctx.newPage();
+  await ui.goto(`chrome-extension://${extId}/popup.html?tab=${siteTab.id}`);
+  await expect(ui.getByTestId("unverified-banner")).toBeVisible({ timeout: 30_000 });
+  await ui.getByRole("button", { name: "Update", exact: true }).click();
+  await expect(ui.getByRole("alert")).toContainText("open “Shared vaults” and compare safety numbers with the owner");
+  await expect(ui.getByText("Update the saved password for shared.test?")).toBeVisible();
+  await ui.getByRole("button", { name: "Verify shared vaults" }).first().click();
+  await expect(ui.getByRole("heading", { level: 1, name: "Shared vaults" })).toBeVisible();
+  const card = ui.getByTestId("shared-vault").filter({ hasText: "Sharer vault" });
+  await expect(card).toContainText(`Shared by ${SHARER}`);
+  await expect(card).toContainText("Not verified");
+  await expect(card).toContainText(`Ask ${SHARER} to read you the safety number in their web vault (Settings → Account)`);
+  await expect(card.getByTestId("owner-safety-number")).toHaveText(sharerNumber);
+  const confirm = card.getByRole("button", { name: "Confirm", exact: true });
+  await expect(confirm).toBeDisabled();
+  await card.getByRole("button", { name: "They don't match" }).click();
+  await expect(card.getByRole("alert")).toHaveText(
+    `Don't save anything in this vault. Tell ${SHARER} and whoever runs your server: the server may have been changed.`,
+  );
+  await expect(confirm).toBeDisabled();
+  expect((await rpc(popup, { t: "sharedVaults" })).data[0].verified).toBe(false);
+  await card.getByLabel("The numbers match").check();
+  await confirm.click();
+  await expect(ui.getByText("Verified. You can save in this vault now.")).toBeVisible();
+  await expect(card).toContainText("Verified");
+  expect((await rpc(popup, { t: "sharedVaults" })).data[0].verified).toBe(true);
+
+  // ---- confirmed on this device: the waiting save goes through
+  await ui.getByRole("button", { name: "Back" }).click();
+  await expect(ui.getByTestId("unverified-banner")).toHaveCount(0);
+  await ui.getByRole("button", { name: "Update", exact: true }).click();
+  await expect(ui.getByText("Update the saved password for shared.test?")).toBeHidden();
+  expect((await rpc(popup, { t: "item", id: sharedId })).data.password).toBe("new-shared-pass");
+  expect((await rpc(popup, { t: "pendingSave", tabId: siteTab.id })).data).toBeNull();
+  await ui.close();
+  await site.close();
+  await other.close();
+});
+
+test("a wrong master password points to the web vault's recovery, on this server only", async ({ baseURL }) => {
+  expect((await rpc(popup, { t: "lock" })).data.state).toBe("locked");
+  const ui = await ctx.newPage();
+  await ui.goto(`chrome-extension://${extId}/popup.html`);
+  await ui.getByPlaceholder("Master password").fill("not the master password");
+  await ui.getByRole("button", { name: "Unlock" }).click();
+  await expect(ui.getByRole("alert")).toHaveText("Wrong master password.", { timeout: 30_000 });
+  const hint = ui.getByTestId("forgot-hint");
+  await expect(hint).toContainText("Forgot it? Open the web vault and choose “Forgot your master password?” with your Recovery Kit.");
+  const server = new URL(baseURL!).origin;
+  await expect(hint.getByRole("link", { name: server })).toHaveAttribute("href", server);
+  await ui.getByPlaceholder("Master password").fill(PASSWORD);
+  await ui.getByRole("button", { name: "Unlock" }).click();
+  await expect(ui.getByPlaceholder("Search")).toBeVisible({ timeout: 60_000 });
+  await ui.close();
 });
 
 test("malformed messages are rejected by the per-type guards", async () => {
@@ -454,26 +598,23 @@ test("the popup puts this site's logins first, covers subdomains, and links a re
   expect(list.data.find((i: any) => i.title === "Acme intranet")).toMatchObject({ matches: false, related: true });
   expect((await rpc(popup, { t: "fill", id: created.data, tabId: tab.id })).ok).toBe(false);
 
-  // The popup UI (opened for that tab) shows the suggestion; "Use here" links the site.
+  // The popup UI (opened for that tab) shows the suggestion; "Use here" asks even though the login
+  // has no website to compare with (a fake site can carry any name), then links the site.
   const ui = await ctx.newPage();
   await ui.goto(`chrome-extension://${extId}/popup.html?tab=${tab.id}`);
   await expect(ui.getByText("Nothing saved for intranet.acme.example.")).toBeVisible({ timeout: 30_000 });
   await ui.getByRole("button", { name: "Use here" }).click();
+  const ask = ui.getByRole("alertdialog");
+  await expect(ask).toContainText(
+    "This login has no website yet. Is acme.example the real site for “Acme intranet”? Fake sites copy the names of real ones.",
+  );
+  expect((await rpc(popup, { t: "item", id: created.data })).data.urls).toBeUndefined();
+  await ask.getByRole("button", { name: "Yes, acme.example is genuine" }).click();
   await expect(ui.getByRole("heading", { name: /This site/ })).toBeVisible();
   await expect(ui.locator(".list.site").getByText("Acme intranet")).toBeVisible();
-  // A login without a website is linked to the whole domain at once (nothing else to compare).
+  // Linked to this host only, never to the whole domain.
   const linked = (await rpc(popup, { t: "item", id: created.data })).data;
-  expect(linked.urls).toEqual([{ url: "https://intranet.acme.example" }]);
-  // ...and, by the whole-domain rule, it now also matches other acme.example subdomains.
-  list = await rpc(popup, { t: "list", tabUrl: "https://mail.acme.example/" });
-  expect(list.data.find((i: any) => i.title === "Acme intranet")).toMatchObject({ matches: true });
-  // A host-only rule set from the editor stops that.
-  const upd = await rpc(popup, {
-    t: "updateLogin",
-    id: created.data,
-    draft: { title: "Acme intranet", username: "ada", password: "acme-pass-1", url: "https://intranet.acme.example", match: "host" },
-  });
-  expect(upd.ok).toBe(true);
+  expect(linked.urls).toEqual([{ url: "https://intranet.acme.example", match: "host" }]);
   list = await rpc(popup, { t: "list", tabUrl: "https://mail.acme.example/" });
   expect(list.data.find((i: any) => i.title === "Acme intranet")).toMatchObject({ matches: false });
   expect((await rpc(popup, { t: "linkSite", id: created.data, tabId: 999_999 })).ok).toBe(false);
@@ -506,8 +647,19 @@ test("a look-alike site is never linked without a warning that names both domain
   list = await rpc(popup, { t: "list", tabUrl: tab.url });
   expect(list.data.find((i: any) => i.title === "Bank")).toMatchObject({ matches: false, related: true });
   const ask = await rpc(popup, { t: "linkSite", id: created.data, tabId: tab.id });
-  expect(ask).toEqual({ ok: true, data: { confirm: { page: "bank.test", saved: ["bank.example"] } } });
+  expect(ask).toEqual({ ok: true, data: { confirm: { page: "bank.test", origin: "https://bank.test", saved: ["bank.example"] } } });
   expect(await urls()).toEqual([{ url: "https://bank.example/" }]);
+  // The answer is bound to the page it was given for: if the tab moves on before it comes back,
+  // nothing is linked to whatever page is there now.
+  await page.goto("https://login.test/signin");
+  expect(await rpc(popup, { t: "linkSite", id: created.data, tabId: tab.id, confirm: "https://bank.test" })).toEqual({
+    ok: false,
+    error: "err.expired",
+  });
+  expect(await urls()).toEqual([{ url: "https://bank.example/" }]);
+  // A bare "yes" is not an answer.
+  expect((await rpc(popup, { t: "linkSite", id: created.data, tabId: tab.id, confirm: true })).ok).toBe(false);
+  await page.goto("https://bank.test/login");
 
   // The popup shows both domains; Cancel is the default and keeps the login as it was.
   const ui = await ctx.newPage();
@@ -532,7 +684,7 @@ test("a look-alike site is never linked without a warning that names both domain
   const plain = await ctx.newPage();
   await plain.goto("http://bank.test/login");
   const plainTab = await tabFor("http://bank.test/");
-  expect(await rpc(popup, { t: "linkSite", id: created.data, tabId: plainTab.id, confirm: true })).toEqual({
+  expect(await rpc(popup, { t: "linkSite", id: created.data, tabId: plainTab.id, confirm: "http://bank.test" })).toEqual({
     ok: false,
     error: "err.linkHttp",
   });

@@ -21,6 +21,7 @@ import {
   randomBytes,
   registrableDomain,
   totp,
+  VaultUnverifiedError,
   type CardItem,
   type DecryptedItem,
   type IdentityItem,
@@ -53,7 +54,9 @@ import {
   type PopupRequest,
   type ProbeResult,
   type Reply,
+  type SharedVault,
   type Status,
+  type VaultOwner,
 } from "../lib/messages.ts";
 import { challengeAllowed } from "../lib/challenge.ts";
 import { displayUsername, olderThan, sanitizeInstanceName } from "../lib/instance.ts";
@@ -64,11 +67,13 @@ import {
   allowedWith,
   fillDecision,
   fillDecisionNoSite,
+  linkPlan,
   pickFillFrame,
   updateTarget,
   type FillDecision,
 } from "../lib/policy.ts";
 import { DEFAULT_SETTINGS, loadSettings, parseSettings, type Settings } from "../lib/settings.ts";
+import { othersSharedVaults } from "../lib/shared-vaults.ts";
 
 /** Errors shown to the user travel as i18n keys (lib/i18n.ts). */
 const fail = (key: string): never => {
@@ -97,9 +102,10 @@ const CHALLENGE_ERRORS: Record<string, string> = {
 
 /**
  * Saving into a shared vault whose owner isn't verified on this device (the core refuses it) gets
- * its own message: the person compares safety numbers in the web vault first.
+ * its own message: the person compares safety numbers in the popup's "Shared vaults" view first.
  */
 function replyError(e: unknown): string {
+  if (e instanceof VaultUnverifiedError) return "err.vaultUnverified";
   if (e instanceof ApiError) return e.code === "vault_unverified" ? "err.vaultUnverified" : e.message;
   return String((e as Error)?.message ?? e);
 }
@@ -417,30 +423,46 @@ export default defineBackground({
     }
 
     /**
-     * "Use here": add the tab's origin to a login so it matches from now on. Only https pages. A
-     * login already saved for another site (the same name under another suffix is exactly what
-     * look-alike phishing uses) needs `confirm`, after the popup has shown both domains; it is
-     * then linked to this host only, not to the whole domain.
+     * "Use here" (lib/policy.ts `linkPlan`): always asks first, then links the tab's host only,
+     * and only while the tab is still on the origin the person confirmed.
      */
-    async function linkSite(id: string, tabId: number, confirm?: boolean): Promise<LinkResult> {
+    async function linkSite(id: string, tabId: number, confirmOrigin?: string): Promise<LinkResult> {
       const s = need();
       const cur = s.items().find((i) => i.id === id && !i.trashed);
       if (cur?.payload.type !== "login") return fail("err.notLogin");
-      // The URL comes from the browser, not from the popup's message.
-      const page = (await chrome.tabs.get(tabId).catch(() => null))?.url;
-      const u = URL.canParse(page ?? "") ? new URL(page!) : null;
-      if (u?.protocol === "http:") return fail("err.linkHttp");
-      const origin = u?.protocol === "https:" ? u.origin : undefined;
-      if (!origin || !page) return fail("err.notForSite");
       const p = cur.payload;
-      if (loginMatches(p, page)) return { linked: true };
-      const saved = savedDomains(p);
+      // The URL comes from the browser, not from the popup's message.
+      const pageUrl = (await chrome.tabs.get(tabId).catch(() => null))?.url;
       const vault = sharedVaultName(s, cur.vaultId);
-      if ((saved.length || vault) && !confirm)
-        return { confirm: { page: registrableDomain(page) ?? new URL(page).hostname, saved, ...(vault ? { vault } : {}) } };
-      const url: LoginUrl = saved.length ? { url: origin, match: "host" } : { url: origin };
+      const plan = linkPlan({
+        pageUrl,
+        matches: !!pageUrl && loginMatches(p, pageUrl),
+        saved: savedDomains(p),
+        ...(vault ? { vault } : {}),
+        ...(confirmOrigin !== undefined ? { confirmOrigin } : {}),
+      });
+      if ("error" in plan) return fail(plan.error);
+      if (!("add" in plan)) return plan;
+      const url: LoginUrl = plan.add;
       await s.updateItem(id, { ...p, urls: [...(p.urls ?? []), url], updatedAt: Date.now() });
       return { linked: true };
+    }
+
+    /** Owner of a shared vault someone else owns, with the safety number this device verifies it with. */
+    async function vaultOwner(s: Session, vaultId: string): Promise<VaultOwner> {
+      if (!othersSharedVaults(s.vaults(), s.userId).some((v) => v.id === vaultId)) return fail("err.ownerCheck");
+      const o = await s.vaultOwner(vaultId).catch(() => fail("err.ownerCheck"));
+      return { email: o.email, fingerprint: o.fingerprint, verified: o.confirmed };
+    }
+
+    /**
+     * The person compared the number the popup showed with the owner, and it matched. The core
+     * refuses it unless that is still the number of the keys this device verifies the vault with.
+     */
+    async function confirmOwner(s: Session, vaultId: string, fingerprint: string): Promise<VaultOwner> {
+      await vaultOwner(s, vaultId);
+      await s.confirmOwner(vaultId, fingerprint).catch(() => fail("err.ownerChanged"));
+      return vaultOwner(s, vaultId);
     }
 
     function cardValues(c: CardItem): FillValues {
@@ -907,6 +929,14 @@ export default defineBackground({
           return true;
         case "linkSite":
           return linkSite(m.id, m.tabId, m.confirm);
+        case "sharedVaults": {
+          const s = need();
+          return othersSharedVaults(s.vaults(), s.userId) satisfies SharedVault[];
+        }
+        case "vaultOwner":
+          return vaultOwner(need(), m.vaultId);
+        case "confirmOwner":
+          return confirmOwner(need(), m.vaultId, m.fingerprint);
         case "createAlias":
           return newAlias(need(), m.tabUrl);
         case "createLogin": {

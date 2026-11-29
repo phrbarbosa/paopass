@@ -16,8 +16,11 @@
     LoginDraft,
     LoginResult,
     PendingSave,
+    SharedVault,
     Status,
+    VaultOwner,
   } from "../../lib/messages.ts";
+  import { groupSafetyNumber } from "../../lib/shared-vaults.ts";
   import { copy, rpc } from "../../lib/rpc.ts";
   import { currentLang, errorText, t, type Key } from "../../lib/i18n.ts";
   import { TYPE_ICON } from "../../lib/icons.ts";
@@ -26,11 +29,13 @@
   import Icon from "../../lib/ui/Icon.svelte";
   import Challenge from "./Challenge.svelte";
 
-  type View = "list" | "detail" | "edit" | "generator" | "settings";
+  type View = "list" | "detail" | "edit" | "generator" | "settings" | "shared";
 
   let lang = $state(currentLang());
   let status = $state<Status | null>(null);
   let error = $state("");
+  /** The i18n key of the last error (when it was one), for what to offer next to it. */
+  let errorKey = $state("");
   let busy = $state(false);
   let flash = $state("");
   let tab = $state<chrome.tabs.Tab | null>(null);
@@ -41,6 +46,13 @@
   let code = $state<{ code: string; remaining: number } | null>(null);
   let reveal = $state(false);
   let pendingSave = $state<PendingSave | null>(null);
+  // Shared vaults someone else owns: saving there waits until the owner's safety number is
+  // confirmed on this device (the "Shared vaults" view).
+  let shared = $state<SharedVault[]>([]);
+  const unverified = $derived(shared.filter((v) => !v.verified));
+  let owners = $state<Record<string, VaultOwner | { error: string }>>({});
+  let matched = $state<Record<string, boolean>>({});
+  let mismatch = $state<Record<string, boolean>>({});
   let confirmFill = $state<{ id: string; info: ConfirmInfo } | null>(null);
   let settings = $state<Settings>(DEFAULT_SETTINGS);
   let clipCheck = $state(false);
@@ -135,10 +147,12 @@
   async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
     busy = true;
     error = "";
+    errorKey = "";
     try {
       return await fn();
     } catch (e) {
       error = errorText(e);
+      errorKey = e instanceof Error ? e.message : "";
     } finally {
       busy = false;
     }
@@ -159,7 +173,33 @@
       tab = await currentTab();
       await load();
       if (tab?.id) pendingSave = await rpc<PendingSave | null>({ t: "pendingSave", tabId: tab.id });
+      shared = await rpc<SharedVault[]>({ t: "sharedVaults" });
     }
+  }
+
+  async function openShared() {
+    error = "";
+    errorKey = "";
+    view = "shared";
+    matched = {};
+    mismatch = {};
+    shared = await rpc<SharedVault[]>({ t: "sharedVaults" }).catch(() => shared);
+    for (const v of shared)
+      void rpc<VaultOwner>({ t: "vaultOwner", vaultId: v.id }).then(
+        (o) => (owners[v.id] = o),
+        (e) => (owners[v.id] = { error: errorText(e) }),
+      );
+  }
+
+  async function confirmVault(vaultId: string) {
+    const o = owners[vaultId];
+    if (!o || "error" in o || !matched[vaultId]) return;
+    const r = await run(() => rpc<VaultOwner>({ t: "confirmOwner", vaultId, fingerprint: o.fingerprint }));
+    if (!r) return;
+    owners[vaultId] = r;
+    shared = await rpc<SharedVault[]>({ t: "sharedVaults" });
+    flash = t("shared.done");
+    setTimeout(() => (flash = ""), 4000);
   }
   refresh().catch((e) => (error = errorText(e)));
   void chrome.permissions
@@ -210,13 +250,22 @@
     if (r) await c(r.code);
   }
 
-  /** A link that needs the user to look at both addresses first (see `linkSite`). */
-  let linkAsk = $state<{ id: string; title: string; page: string; saved: string[]; vault?: string } | null>(null);
+  /**
+   * "Use here" always asks first (lib/policy.ts `linkPlan`). The answer goes back with the origin
+   * the question was asked for, so nothing is linked if the tab has moved on meanwhile.
+   */
+  let linkAsk = $state<{ id: string; title: string; page: string; origin: string; saved: string[]; vault?: string } | null>(null);
 
-  async function linkHere(id: string, confirm = false) {
+  async function linkHere(id: string, confirmOrigin?: string) {
     if (!tab?.id) return;
-    const r = await run(() => rpc<LinkResult>({ t: "linkSite", id, tabId: tab!.id!, confirm }));
-    if (!r) return;
+    const r = await run(() =>
+      rpc<LinkResult>({ t: "linkSite", id, tabId: tab!.id!, ...(confirmOrigin ? { confirm: confirmOrigin } : {}) }),
+    );
+    if (!r) {
+      // Refused (e.g. the tab is on another page now): that question no longer applies.
+      if (confirmOrigin) linkAsk = null;
+      return;
+    }
     if ("confirm" in r) {
       linkAsk = { id, title: items.find((i) => i.id === id)?.title ?? "", ...r.confirm };
       return;
@@ -238,6 +287,7 @@
   function back() {
     confirmFill = null;
     error = "";
+    errorKey = "";
     if (view === "generator" && genFor === "edit") {
       view = "edit";
       genFor = null;
@@ -415,11 +465,21 @@
           ? t("gen.title")
           : view === "settings"
             ? t("settings")
-            : "",
+            : view === "shared"
+              ? t("shared.title")
+              : "",
   );
 </script>
 
 <svelte:window onkeydown={onKey} />
+
+<!-- After a wrong master password: the way back is the web vault's recovery, on this server only. -->
+{#snippet forgotHint(baseUrl: string)}
+  <p class="small" data-testid="forgot-hint" style="margin:0">
+    {t("forgot.hint")}
+    <a href={baseUrl} target="_blank" rel="noopener noreferrer">{baseUrl}</a>
+  </p>
+{/snippet}
 
 {#key lang}
   <div class="app">
@@ -536,6 +596,7 @@
             />
           </label>
           {#if error}<p class="error" role="alert">{error}</p>{/if}
+          {#if errorKey === "err.badLogin"}{@render forgotHint(status.baseUrl)}{/if}
           <button class="primary" disabled={busy}>{busy ? t("working") : t("login.submit")}</button>
           <button
             type="button"
@@ -579,6 +640,7 @@
           />
         </label>
         {#if error}<p class="error" role="alert">{error}</p>{/if}
+        {#if errorKey === "err.wrongMaster"}{@render forgotHint(status.baseUrl)}{/if}
         <button class="primary" disabled={busy}>{busy ? t("working") : t("unlock")}</button>
         <button type="button" class="ghost small" onclick={logout}>
           <Icon name="logout" size={14} />{logoutArmed ? t("logoutConfirm") : t("logout")}
@@ -629,6 +691,11 @@
           </div>
         {/if}
         {#if error}<p class="error pad" role="alert" style="padding-bottom:0">{error}</p>{/if}
+        {#if errorKey === "err.vaultUnverified" && view !== "shared"}
+          <div class="pad row" style="padding-bottom:0">
+            <button class="sm" onclick={openShared}><Icon name="user" size={14} />{t("shared.open")}</button>
+          </div>
+        {/if}
         <p class="small pad ok" role="status" style="padding-bottom:0;padding-top:{flash ? '0.5rem' : 0};margin:0">{flash}</p>
 
         {#if view === "list"}
@@ -646,6 +713,8 @@
                   class="primary sm"
                   onclick={() =>
                     run(async () => {
+                      // A refused save (e.g. an unverified shared vault) keeps the offer, and the
+                      // typed password with it, until it is saved, dismissed or the tab closes.
                       await rpc({ t: "savePending", tabId: tab!.id! });
                       pendingSave = null;
                       await load();
@@ -672,6 +741,12 @@
                   {t("never")}
                 </button>
               </div>
+            </div>
+          {/if}
+          {#if unverified.length}
+            <div class="card banner stack" role="note" data-testid="unverified-banner">
+              <span class="row warn"><Icon name="alert" /><span class="small">{t("shared.banner")}</span></span>
+              <div class="row"><button class="sm" onclick={openShared}>{t("shared.open")}</button></div>
             </div>
           {/if}
           <div bind:this={listEl}>
@@ -732,12 +807,13 @@
                       <Icon name="alert" /><strong id="link-ask-title">{t("site.askTitle", { title: linkAsk.title })}</strong>
                     </div>
                     <p id="link-ask-body" class="small" style="margin:0">
-                      {#if linkAsk.saved.length}{t("site.askOther", { saved: linkAsk.saved.join(", "), page: linkAsk.page })}{/if}
+                      {#if linkAsk.saved.length}{t("site.askOther", { saved: linkAsk.saved.join(", "), page: linkAsk.page })}
+                      {:else}{t("site.askNoSite", { page: linkAsk.page, title: linkAsk.title })}{/if}
                       {#if linkAsk.vault}{t("site.askShared", { vault: linkAsk.vault })}{/if}
                     </p>
                     <div class="row">
                       <button class="primary" onclick={() => (linkAsk = null)}>{t("cancel")}</button>
-                      <button onclick={() => linkHere(linkAsk!.id, true)}>{t("site.askYes", { page: linkAsk.page })}</button>
+                      <button onclick={() => linkHere(linkAsk!.id, linkAsk!.origin)}>{t("site.askYes", { page: linkAsk.page })}</button>
                     </div>
                   </div>
                 {/if}
@@ -972,6 +1048,57 @@
               {/if}
             </div>
           </div>
+        {:else if view === "shared"}
+          <div class="pad stack">
+            {#if !shared.length}<p class="small muted" style="margin:0">{t("shared.none")}</p>{/if}
+            {#each shared as v (v.id)}
+              {@const o = owners[v.id]}
+              <section class="card stack shared-vault" aria-labelledby="sv-{v.id}" data-testid="shared-vault">
+                <div class="row">
+                  <h2 id="sv-{v.id}" class="spacer ellipsis" style="margin:0">{v.name}</h2>
+                  <span class="small row {v.verified ? 'ok' : 'warn'}">
+                    <Icon name={v.verified ? "check" : "alert"} size={14} />{v.verified ? t("shared.verified") : t("shared.unverified")}
+                  </span>
+                </div>
+                {#if o && !("error" in o)}<span class="small muted">{t("shared.by", { email: o.email })}</span>{/if}
+                {#if !v.verified}
+                  {#if !o}
+                    <span class="small muted" aria-busy="true">{t("working")}</span>
+                  {:else if "error" in o}
+                    <p class="error small" role="alert" style="margin:0">{o.error}</p>
+                  {:else}
+                    <p class="small" style="margin:0">{t("shared.how", { email: o.email })}</p>
+                    <p class="code safety" data-testid="owner-safety-number">{groupSafetyNumber(o.fingerprint)}</p>
+                    <label class="check">
+                      <input
+                        type="checkbox"
+                        checked={!!matched[v.id]}
+                        onchange={(e) => {
+                          matched[v.id] = e.currentTarget.checked;
+                          if (matched[v.id]) mismatch[v.id] = false;
+                        }}
+                      />{t("owner.match")}
+                    </label>
+                    <div class="row">
+                      <button class="primary" disabled={!matched[v.id] || busy} onclick={() => confirmVault(v.id)}>{t("confirm")}</button>
+                      <button
+                        class="danger"
+                        onclick={() => {
+                          matched[v.id] = false;
+                          mismatch[v.id] = true;
+                        }}
+                      >
+                        {t("owner.noMatch")}
+                      </button>
+                    </div>
+                    {#if mismatch[v.id]}<p class="error small" role="alert" style="margin:0">
+                        {t("owner.mismatch", { email: o.email })}
+                      </p>{/if}
+                  {/if}
+                {/if}
+              </section>
+            {/each}
+          </div>
         {:else if view === "settings"}
           <div class="pad stack">
             <h2>{t("settings.security")}</h2>
@@ -1030,6 +1157,9 @@
 
             <h2>{t("settings.account")}</h2>
             <span class="small">{t("settings.signedInAs", { email: status.email })}</span>
+            {#if shared.length}
+              <div class="row"><button onclick={openShared}><Icon name="user" size={14} />{t("shared.title")}</button></div>
+            {/if}
             <div class="row">
               <button onclick={() => status && "baseUrl" in status && chrome.tabs.create({ url: status.baseUrl })}>
                 <Icon name="external" size={14} />{t("openVault")}
