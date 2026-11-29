@@ -19,9 +19,48 @@ export interface Tokens {
   accessExpiresAt: number;
 }
 
+/** A bot check the server asks for before an expensive unauthenticated request (Cloudflare Turnstile). */
+export interface ChallengeRequest {
+  /** Origin of the challenge page to frame, e.g. https://verify.example.com. */
+  origin: string;
+  /** What the token will be used for: login, register, recover or send. */
+  action: string;
+}
+
+/** Solves a bot check and resolves with the token (rejects if the person cancels). */
+export type ChallengeHandler = (req: ChallengeRequest) => Promise<string>;
+
+export const CHALLENGE_HEADER = "PP-Challenge";
+const CHALLENGE_ACTIONS = new Set(["login", "register", "recover", "send"]);
+
+/**
+ * The bot check a `challenge_required` error asks for, or null when the body isn't one or names
+ * something other than an https (or loopback http) origin and a known action.
+ */
+export function challengeOf(body: unknown): ChallengeRequest | null {
+  const b = body as { error?: unknown; challenge?: { origin?: unknown; action?: unknown } } | null;
+  if (!b || b.error !== "challenge_required" || typeof b.challenge !== "object" || !b.challenge) return null;
+  const { origin, action } = b.challenge;
+  if (typeof origin !== "string" || typeof action !== "string" || !CHALLENGE_ACTIONS.has(action)) return null;
+  let u: URL;
+  try {
+    u = new URL(origin);
+  } catch {
+    return null;
+  }
+  const loopback = u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1");
+  if (u.origin !== origin || !/^[a-z0-9.-]+$/.test(u.hostname) || !(u.protocol === "https:" || loopback)) return null;
+  return { origin, action };
+}
+
 export interface ApiOptions {
   baseUrl: string;
   fetch?: typeof fetch;
+  /**
+   * Solves a bot check when an unauthenticated request answers `challenge_required`; the
+   * request is then sent once more with the token. Without it the error is thrown as is.
+   */
+  challenge?: ChallengeHandler;
   /** Called whenever tokens rotate so the caller can persist the refresh token. */
   onTokens?: (t: Tokens) => void | Promise<void>;
   /** Called when the session is irrecoverably gone (revoked, reuse detected). */
@@ -60,9 +99,25 @@ export class Api {
     return !!this.tokens && !!this.device;
   }
 
-  /** Unauthenticated JSON request. */
+  /**
+   * Unauthenticated JSON request. If the server asks for a bot check, the challenge handler is
+   * called once and the same request is sent again with its token.
+   */
   async public<T>(method: string, path: string, body?: unknown): Promise<T> {
-    return this.parse<T>(await this.raw(method, path, body, {}));
+    const res = await this.raw(method, path, body, {});
+    if (res.status === 403 && this.o.challenge) {
+      const ch = challengeOf(
+        await res
+          .clone()
+          .json()
+          .catch(() => null),
+      );
+      if (ch) {
+        const token = await this.o.challenge(ch);
+        return this.parse<T>(await this.raw(method, path, body, { [CHALLENGE_HEADER]: token }));
+      }
+    }
+    return this.parse<T>(res);
   }
 
   async request<T>(method: string, path: string, body?: unknown): Promise<T> {
