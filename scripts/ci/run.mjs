@@ -2,7 +2,7 @@
 // PaoPass local CI/CD pipeline — the same pipeline runs on GitHub Actions (.github/workflows/ci.yml).
 //
 //   pnpm run ci            # = quick
-//   pnpm run ci:quick      # config, format, lint, types, unit tests, secrets, SCA, SAST, Actions
+//   pnpm run ci:quick      # config, docs, format, lint, types, unit tests, secrets, SCA, SAST, Actions
 //   pnpm run ci:full       # quick + build, SBOM, licenses, web-ext, e2e + axe, ZAP DAST, mutation
 //   node scripts/ci/run.mjs full --only zap,semgrep     # subset
 //   node scripts/ci/run.mjs full --skip mutation
@@ -101,6 +101,17 @@ const steps = [
     tool: "check-config",
     stage: "quick",
     run: () => exitResult(sh("node", ["scripts/check-config.mjs"], { id: "config" })),
+  },
+  {
+    id: "docs",
+    title: "Docs guard: links, anchors, repo paths and pnpm scripts resolve",
+    category: "Configuration",
+    tool: "check-docs",
+    stage: "quick",
+    run: () => {
+      const r = sh("node", ["scripts/check-docs.mjs"], { id: "docs" });
+      return exitResult(r, { metric: r.stdout.match(/check-docs: (.*)/)?.[1] });
+    },
   },
   {
     id: "format",

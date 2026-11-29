@@ -81,6 +81,8 @@ Registry packs run alongside: `p/owasp-top-ten`, `p/typescript`, `p/javascript`,
 Hooks can be skipped locally (`LEFTHOOK=0`); the same checks run in CI, so skipping only moves the
 failure.
 
+<a id="pipeline"></a>
+
 ## 5. Pipeline
 
 `scripts/ci/run.mjs` runs locally (`pnpm run ci:quick`, `pnpm run ci:full`) and on GitHub Actions
@@ -94,6 +96,7 @@ and low findings are warnings. A Docker step that can't run counts as a failure 
 | Step id      | Stage | Tool (pinned)                | What it catches                                                                                                                 | Fails on                                           |
 | ------------ | ----- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `config`     | quick | `scripts/check-config.mjs`   | Instance data or remote bindings in `wrangler.jsonc`, tracked secret files, unpinned Actions/images, expired scanner exceptions | any problem                                        |
+| `docs`       | quick | `scripts/check-docs.mjs`     | Broken relative links and #anchors in Markdown, backticked repo paths git doesn't track, unknown `pnpm run` scripts             | any problem                                        |
 | `format`     | quick | Prettier                     | Unformatted files                                                                                                               | any                                                |
 | `lint`       | quick | ESLint + security plugins    | XSS sinks, eval, weak randomness, promise misuse                                                                                | any error or warning                               |
 | `i18n`       | quick | `scripts/i18n-check.mjs`     | Untranslated UI strings                                                                                                         | any                                                |
@@ -165,6 +168,8 @@ phrbarbosa/paopass`). This is GitHub-hosted provenance in the style of SLSA Buil
 **Gaps**: the release workflow does not run the security pipeline itself or require the tagged
 commit to have passed CI; extension packages are not yet signed by the browser stores; there is no
 in-browser verification of the web-vault bundle.
+
+<a id="branch-protection"></a>
 
 ## 9. Branch protection (to configure once the repository is public)
 
