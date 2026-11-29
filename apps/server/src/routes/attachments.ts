@@ -56,11 +56,14 @@ attachments.put("/:vid/attachments/:aid", async (c) => {
   // parallel uploads that all passed the check above can't overshoot it together.
   const ins = await c.env.DB.prepare(
     `INSERT OR IGNORE INTO attachments (id, vault_id, item_id, user_id, size, created_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE (SELECT COALESCE(SUM(size), 0) FROM attachments WHERE user_id = ?4) + ?5 <= ?7`,
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE (SELECT COALESCE(SUM(size), 0) FROM attachments WHERE user_id = ?4) + ?5 <= ?7
+       AND EXISTS (SELECT 1 FROM vault_members WHERE vault_id = ?2 AND user_id = ?4 AND role IN ('owner', 'manage', 'write'))`,
   )
     .bind(aid, vid, itemId, userId, size, now(), quota)
     .run();
   if (ins.meta.changes !== 1) {
+    // Write access may have been revoked since the check above.
+    await requireVaultRole(c.env, vid, userId, "write");
     const taken = await c.env.DB.prepare("SELECT 1 AS x FROM attachments WHERE id = ?").bind(aid).first();
     throw taken ? new ApiError("conflict", "attachment id already used") : new ApiError("forbidden", "attachment quota exceeded");
   }
@@ -96,15 +99,18 @@ attachments.get("/:vid/attachments/:aid", async (c) => {
 attachments.delete("/:vid/attachments/:aid", async (c) => {
   const vid = v.parse(uuid, c.req.param("vid"));
   const aid = v.parse(uuid, c.req.param("aid"));
-  await requireVaultRole(c.env, vid, c.get("auth").userId, "write");
+  const { userId } = c.get("auth");
+  await requireVaultRole(c.env, vid, userId, "write");
   const db = c.env.DB;
+  // Membership is re-checked inside the batch: a member removed mid-request deletes nothing.
+  const member = "EXISTS (SELECT 1 FROM vault_members WHERE vault_id = ? AND user_id = ? AND role IN ('owner', 'manage', 'write'))";
   const [, r] = await db.batch([
     db
       .prepare(
-        "INSERT OR IGNORE INTO r2_deletions (key, enqueued_at) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM attachments WHERE id = ? AND vault_id = ?)",
+        `INSERT OR IGNORE INTO r2_deletions (key, enqueued_at) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM attachments WHERE id = ? AND vault_id = ?) AND ${member}`,
       )
-      .bind(keyOf(vid, aid), now(), aid, vid),
-    db.prepare("DELETE FROM attachments WHERE id = ? AND vault_id = ?").bind(aid, vid),
+      .bind(keyOf(vid, aid), now(), aid, vid, vid, userId),
+    db.prepare(`DELETE FROM attachments WHERE id = ? AND vault_id = ? AND ${member}`).bind(aid, vid, vid, userId),
   ]);
   if (r!.meta.changes !== 1) throw new ApiError("not_found", "attachment not found");
   return c.body(null, 204);

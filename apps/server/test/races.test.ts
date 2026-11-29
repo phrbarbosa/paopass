@@ -9,7 +9,7 @@ import { b64u, base32Decode, concat, encryptItem, hotp, lp, opaquePassword } fro
 import type { AppEnv } from "../src/env.ts";
 import { proofMessage } from "../src/lib/proof.ts";
 import * as opaque from "../src/vendor/opaque/index.js";
-import { Device, call, jsonOf, register, type TestUser } from "./client.ts";
+import { Device, call, jsonOf, login, register, type TestUser } from "./client.ts";
 import { SoftAuthenticator } from "./soft-authenticator.ts";
 
 const e = env as unknown as AppEnv;
@@ -272,6 +272,18 @@ describe("second factor under concurrency", () => {
     return b.ticket;
   }
 
+  it("a TOTP enrolment ticket only confirms on the session that started it", async () => {
+    const u = await invitee();
+    await freshAuth(u);
+    const start = await jsonOf<{ secret: string; ticket: string }>(await u.api("POST", "/account/2fa/totp/start"));
+    const other = await login(u.email, u.password, u.secretKey, await Device.create());
+    expect(other.status).toBe(200);
+    const code = await hotp({ secret: base32Decode(start.secret), algorithm: "SHA-1", digits: 6 }, Math.floor(Date.now() / 30_000));
+    const r = await other.user!.api("POST", "/account/2fa/totp/confirm", { ticket: start.ticket, code });
+    expect(r.status).toBe(403);
+    expect((await u.api("POST", "/account/2fa/totp/confirm", { ticket: start.ticket, code })).status).toBe(200);
+  });
+
   it("one TOTP code presented on two new devices at once signs in only one", async () => {
     const u = await invitee();
     const { secret, step } = await enrolTotp(u);
@@ -486,6 +498,76 @@ describe("items and shared vaults", () => {
     expect(rot!.status).toBe(204);
     expect(del.status).toBe(404);
     expect(await e.DB.prepare("SELECT deleted_at FROM items WHERE id = ?").bind(id).first<number | null>("deleted_at")).toBeNull();
+  });
+
+  it("a member removed while their attachment upload or delete is in flight changes nothing", async () => {
+    const o = await owner();
+    const m = await invitee();
+    const vid = await sharedVault(o, m);
+    const id = crypto.randomUUID();
+    const { rev } = await jsonOf<{ rev: number }>(await o.api("POST", `/vaults/${vid}/items`, { items: [{ id, ...rawItem() }] }));
+    const aid = crypto.randomUUID();
+    const up = (a: string) =>
+      signedRaw(
+        m,
+        "PUT",
+        `/vaults/${vid}/attachments/${a}`,
+        new Uint8Array(8),
+        {
+          "Content-Type": "application/octet-stream",
+          "Content-Length": "8",
+          "X-Item-Id": id,
+        },
+        "stream",
+      );
+    expect((await up(aid)).status).toBe(201);
+    const removeM = async () => {
+      const r = await o.api("POST", `/vaults/${vid}/rotate`, {
+        removeUserId: m.userId,
+        expectedRev: rev,
+        keyVersion: 2,
+        meta: randomB64u(30),
+        members: [{ userId: o.userId, sealedKey: "c2VhbGVk" }],
+        items: [{ id, wrappedKey: randomB64u(40) }],
+        manifest: "m3",
+        manifestVersion: 3,
+      });
+      expect(r.status).toBe(204);
+    };
+    const del = await pausing(VAULT_ROLE, removeM, () => m.api("DELETE", `/vaults/${vid}/attachments/${aid}`));
+    expect(del.status).toBe(404);
+    expect(await e.DB.prepare("SELECT 1 AS x FROM attachments WHERE id = ?").bind(aid).first("x")).toBe(1);
+
+    // A fresh vault: m is removed while an upload is in flight.
+    const vid2 = await sharedVault(o, m);
+    const id2 = crypto.randomUUID();
+    const r2 = await jsonOf<{ rev: number }>(await o.api("POST", `/vaults/${vid2}/items`, { items: [{ id: id2, ...rawItem() }] }));
+    const removeAgain = async () => {
+      const r = await o.api("POST", `/vaults/${vid2}/rotate`, {
+        removeUserId: m.userId,
+        expectedRev: r2.rev,
+        keyVersion: 2,
+        meta: randomB64u(30),
+        members: [{ userId: o.userId, sealedKey: "c2VhbGVk" }],
+        items: [{ id: id2, wrappedKey: randomB64u(40) }],
+        manifest: "m3",
+        manifestVersion: 3,
+      });
+      expect(r.status).toBe(204);
+    };
+    const aid2 = crypto.randomUUID();
+    const put = await pausing(VAULT_ROLE, removeAgain, () =>
+      signedRaw(
+        m,
+        "PUT",
+        `/vaults/${vid2}/attachments/${aid2}`,
+        new Uint8Array(8),
+        { "Content-Type": "application/octet-stream", "Content-Length": "8", "X-Item-Id": id2 },
+        "stream",
+      ),
+    );
+    expect([403, 404]).toContain(put.status);
+    expect(await e.DB.prepare("SELECT 1 AS x FROM attachments WHERE id = ?").bind(aid2).first("x")).toBeNull();
   });
 
   it("a member made read-only while their edit is in flight can't land it", async () => {

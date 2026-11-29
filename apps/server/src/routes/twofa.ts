@@ -102,25 +102,26 @@ twofa.get("/", async (c) => {
 });
 
 twofa.post("/totp/start", async (c) => {
-  const { userId } = c.get("auth");
+  const { userId, sessionId } = c.get("auth");
   await requireFreshAuth(c);
   if (await hasTotp(c.env, userId)) throw new ApiError("conflict", "two-factor is already enabled");
   const email = await c.env.DB.prepare("SELECT email FROM users WHERE id = ?").bind(userId).first<string>("email");
   const secret = randomBase32(32); // 160 bits
   const issuer = new URL(c.env.INSTANCE_ORIGIN).hostname;
   const uri = `otpauth://totp/${encodeURIComponent(`PaoPass (${issuer})`)}:${encodeURIComponent(email ?? "")}?secret=${secret}&issuer=${encodeURIComponent(`PaoPass (${issuer})`)}&period=${STEP}&digits=6&algorithm=SHA1`;
-  const ticket = await sealTicket(c.env, "2fa-enroll", { uid: userId, secret }, 10 * 60_000);
+  const ticket = await sealTicket(c.env, "2fa-enroll", { uid: userId, sid: sessionId, secret }, 10 * 60_000);
   return c.json({ uri, secret, ticket });
 });
 
 const Confirm = v.strictObject({ ticket: b64u(2000), code: v.pipe(v.string(), v.regex(/^\d{6}$/)) });
 
 twofa.post("/totp/confirm", async (c) => {
-  const { userId, deviceId } = c.get("auth");
+  const { userId, sessionId, deviceId } = c.get("auth");
   await enforce(c.env, "2fa:manage", userId, LIMITS.twoFactorManage, { req: c.req.raw, userId });
   const body = await json(c.req.raw, Confirm);
-  const t = await openTicket<{ uid: string; secret: string }>(c.env, "2fa-enroll", body.ticket);
-  if (t.uid !== userId) throw new ApiError("forbidden", "ticket belongs to another user");
+  const t = await openTicket<{ uid: string; sid?: string; secret: string }>(c.env, "2fa-enroll", body.ticket);
+  // Bound to the session that passed the step-up check in /totp/start.
+  if (t.uid !== userId || t.sid !== sessionId) throw new ApiError("forbidden", "ticket belongs to another session");
   const step = await totpMatches(t.secret, body.code, 0);
   if (step === null) throw new ApiError("bad_request", "code does not match; check the device clock");
   const codes = Array.from({ length: 10 }, recoveryCode);
