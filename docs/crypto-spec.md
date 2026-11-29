@@ -243,14 +243,28 @@ Canonical form: JSON with fixed key order `{vaultId, version, ownerId, prevHash,
 members sorted by `userId`, each `{userId, role, fingerprint}`. Only the owner changes
 membership; every change is version + 1 with `prevHash = b64u(SHA-256(canonical(previous)))`.
 
-Clients verify the manifest of every shared vault after each sync against the owner's signing
-key, pinned on first use (TOFU) — a later change of that key raises a warning instead of being
-trusted. A manifest that fails verification, omits the current user, or whose version is lower
-than the highest seen raises an integrity warning and makes a vault owned by someone else
-unusable. Each vault's owner and kind are pinned on first sight. The owner only builds a new
-manifest on top of one that verifies under their own key, seals to a new member only after the
-user confirms the safety number, and at rotation seals only to keys whose fingerprint equals
-the one recorded (and signed) in the manifest.
+Clients verify the manifest of every shared vault after each sync against the owner's public
+keys (`sig_pk` and `xw_pk`), pinned on first use (TOFU) — a later change of those keys raises a
+warning instead of being trusted. The owner's entry in `members` must carry the fingerprint
+(§3.5) recomputed from the keys that verified the signature; displayed safety numbers are always
+recomputed from keys, never read from a manifest. A manifest that fails verification, omits the
+current user, or whose version is lower than the highest seen raises an integrity warning and
+makes a vault owned by someone else unusable. Each vault's owner and kind are pinned on first
+sight. The owner only builds a new manifest on top of one that verifies under their own key,
+seals to a new member only after the user confirms the safety number (the client re-checks it
+against a fresh directory copy, which only catches keys changing in between: the human
+comparison is what defeats a substituted key), and at rotation seals only to keys whose
+fingerprint equals the one recorded (and signed) in the manifest.
+
+TOFU alone would let a server introduce a vault whose key it chose, owned by an account it
+controls or by a real user with substituted keys. So a member writes into a vault owned by
+someone else only after confirming that owner's safety number on this device: the client
+stores the confirmed fingerprint locally (with the pins) and refuses to encrypt anything under
+that vault's key (`vault_unverified`) while the owner's pinned fingerprint differs from it;
+reading is allowed and marked unverified. Confirmation happens by comparing the number in
+person or on a call, by sharing a vault with that person after comparing it, or from an invite
+link whose `#fp=` fragment (never sent to the server) carries the inviter's fingerprint and
+matches exactly one directory entry.
 
 **Removing a member rotates the vault key** (`key_version + 1`): a fresh VK is sealed to each
 remaining member, every item key is re-wrapped under it (item content is untouched), the vault
