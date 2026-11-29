@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { HonoEnv } from "../env.ts";
+import { challengeOrigin } from "../lib/challenge.ts";
 import { MIN_CLIENT, VERSION, configProblem, instanceName, requireTwoFactor, securityContact } from "../lib/config.ts";
 import { aliasDomain } from "./aliases.ts";
 import { filesBucket } from "./attachments.ts";
@@ -21,6 +22,9 @@ meta.get("/instance", (c) =>
       sends: true,
       webauthn: true,
       require2fa: requireTwoFactor(c.env),
+      // Origin of the bot-check page (Cloudflare Turnstile). Absent (read it as null) when bot
+      // protection is off, so an instance without it answers exactly as before.
+      challenge: challengeOrigin(c.env) ?? undefined,
     },
     minClient: MIN_CLIENT,
   }),

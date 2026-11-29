@@ -34,9 +34,12 @@ export function configProblem(env: AppEnv): string | null {
   const origin = env.INSTANCE_ORIGIN ?? "";
   const setup = env.OPAQUE_SERVER_SETUP ?? "";
   const tokenKey = env.TOKEN_KEY ?? "";
-  const key = `${origin}\n${setup.length}\n${tokenKey.length}\n${base64urlBytes(tokenKey)}\n${env.TOKEN_KEY_PREVIOUS?.length ?? 0}`;
+  const chOrigin = (env.CHALLENGE_ORIGIN ?? "").trim();
+  const chSecret = !!env.TURNSTILE_SECRET?.trim();
+  const key = `${origin}\n${setup.length}\n${tokenKey.length}\n${base64urlBytes(tokenKey)}\n${env.TOKEN_KEY_PREVIOUS?.length ?? 0}\n${chOrigin}\n${chSecret}`;
   if (checked?.key === key) return checked.problem;
   let problem: string | null = null;
+  const chUrl = parseUrl(chOrigin);
   if (!isHttpsOrigin(origin) && !isLocalOrigin(origin)) {
     problem = "INSTANCE_ORIGIN must be an https:// origin (plain http is only allowed for http://localhost during development).";
   } else if (setup.length < MIN_OPAQUE_SETUP_CHARS) {
@@ -45,6 +48,20 @@ export function configProblem(env: AppEnv): string | null {
     problem = "The TOKEN_KEY secret is missing or shorter than 32 bytes (base64url). Generate it with the setup script.";
   } else if (env.TOKEN_KEY_PREVIOUS?.trim() && base64urlBytes(env.TOKEN_KEY_PREVIOUS.trim()) < MIN_TOKEN_KEY_BYTES) {
     problem = "TOKEN_KEY_PREVIOUS is set but shorter than 32 bytes (base64url). Set it to the old TOKEN_KEY or delete it.";
+  } else if (!!chOrigin !== chSecret) {
+    // Half a configuration must not silently mean "no bot protection".
+    problem = "Bot protection needs both CHALLENGE_ORIGIN and the TURNSTILE_SECRET secret (or neither). Run the setup script again.";
+  } else if (
+    chOrigin &&
+    (!chUrl ||
+      chUrl.origin !== chOrigin ||
+      !/^[a-z0-9.-]+$/.test(chUrl.hostname) ||
+      !(isHttpsOrigin(chOrigin) || (isLocalOrigin(origin) && isLocalOrigin(chOrigin))))
+  ) {
+    problem = "CHALLENGE_ORIGIN must be an https:// origin such as https://verify.example.com (no path).";
+  } else if (chOrigin && chUrl?.origin === parseUrl(origin)?.origin) {
+    // The point of the challenge page is that Turnstile's script never runs in the vault's origin.
+    problem = "CHALLENGE_ORIGIN must be a different hostname from INSTANCE_ORIGIN.";
   }
   checked = { key, problem };
   return problem;

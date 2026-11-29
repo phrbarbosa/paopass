@@ -9,6 +9,7 @@ import { equalBytes, verifyPublicKeys } from "@paopass/core";
 import type { HonoEnv } from "../env.ts";
 import { isGuardAbort } from "../lib/account-deletion.ts";
 import { auditBatch, auditStmt } from "../lib/audit.ts";
+import { requireChallenge } from "../lib/challenge.ts";
 import { ApiError } from "../lib/errors.ts";
 import { alertUser } from "../lib/alerts.ts";
 import { opaqueInput, opaqueServer } from "../lib/opaque.ts";
@@ -67,6 +68,8 @@ export const recovery = new Hono<HonoEnv>();
 
 recovery.post("/start", async (c) => {
   const body = await json(c.req.raw, Start);
+  // Bot check (when enabled) before any Durable Object or D1 call.
+  await requireChallenge(c, "recover");
   const audit = { req: c.req.raw, userId: null };
   const ip = ipKey(c.req.raw);
   await enforce(c.env, "recover:ip", ip, LIMITS.registerIp, audit);

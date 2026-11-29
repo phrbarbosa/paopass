@@ -3,6 +3,7 @@ import * as v from "valibot";
 import { equalBytes } from "@paopass/core";
 import type { HonoEnv } from "../env.ts";
 import { writeAudit } from "../lib/audit.ts";
+import { requireChallenge } from "../lib/challenge.ts";
 import { ApiError } from "../lib/errors.ts";
 import { LIMITS, enforce, enforceFailures, ipKey } from "../lib/ratelimit.ts";
 import { b64u, json, sendId } from "../lib/schema.ts";
@@ -78,8 +79,11 @@ publicSends.post("/:id/info", async (c) => {
 /** Step 2: prove you hold the key (and password); only then is a view counted. */
 publicSends.post("/:id/open", async (c) => {
   const id = v.parse(sendId, c.req.param("id"));
-  await enforce(c.env, "send:ip", ipKey(c.req.raw), LIMITS.sendIp, { req: c.req.raw, userId: null });
   const body = await json(c.req.raw, Open);
+  // Bot check (when enabled) before any Durable Object or D1 call: without it, anyone who has a
+  // Send's id could lock it with wrong keys.
+  await requireChallenge(c, "send");
+  await enforce(c.env, "send:ip", ipKey(c.req.raw), LIMITS.sendIp, { req: c.req.raw, userId: null });
   const s = await c.env.DB.prepare("SELECT auth_hash FROM sends WHERE id = ? AND views < max_views AND expires_at > ?")
     .bind(id, now())
     .first<{ auth_hash: string }>();
