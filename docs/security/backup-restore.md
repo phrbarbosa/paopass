@@ -57,7 +57,7 @@ Time Travel lives in the same Cloudflare account it protects. Keep an off-site c
 
 ```sh
 pnpm run backup                                   # from the repository root
-# → backups/paopass-<date>.sql.ppb  (asks for a passphrase of at least 12 characters, twice)
+# → backups/paopass-<timestamp>.sql.ppb  (asks for a passphrase of at least 12 characters, twice)
 ```
 
 `scripts/backup.mjs` runs `wrangler d1 export --remote`, gzips the SQL, encrypts it with
@@ -66,7 +66,7 @@ the `PPB1` file with mode 600 and deletes the temporary plaintext export. Nothin
 `backups/` is gitignored. Keep the passphrase apart from the file (e.g. in your vault **and** on
 paper: if the instance is gone, so is your vault).
 
-To decrypt: `pnpm run backup -- --decrypt backups/paopass-<date>.sql.ppb` writes
+To decrypt: `pnpm run backup --decrypt backups/paopass-<timestamp>.sql.ppb` writes
 `…sql.ppb.sql` (mode 600). Delete the plaintext when done.
 
 Without the script, `npx wrangler d1 export paopass --remote --output paopass-$(date +%F).sql
@@ -107,11 +107,11 @@ Use Time Travel to a timestamp just before the mistake. Then [after any restore]
 
 ### B. Database lost or older than the Time Travel window
 
-1. Decrypt the newest backup: `pnpm run backup -- --decrypt backups/paopass-<date>.sql.ppb`.
+1. Decrypt the newest backup: `pnpm run backup --decrypt backups/paopass-<timestamp>.sql.ppb`.
 2. Create an empty database: `npx wrangler d1 create paopass-restore`.
 3. In `wrangler.production.jsonc`, point the `DB` binding at it (`database_name`, `database_id`).
 4. Load the export (it contains the schema and the `d1_migrations` table):
-   `npx wrangler d1 execute paopass-restore --remote --file backups/paopass-<date>.sql.ppb.sql -c wrangler.production.jsonc`.
+   `npx wrangler d1 execute paopass-restore --remote --file backups/paopass-<timestamp>.sql.ppb.sql -c wrangler.production.jsonc`.
 5. Apply any newer migrations: `npx wrangler d1 migrations apply paopass-restore --remote -c wrangler.production.jsonc`
    (the `db:migrate` package script assumes the name `paopass`).
 6. Restore R2 if needed (`rclone copy ./backups/files-<date> paopass-r2:paopass-files` with a
