@@ -52,6 +52,7 @@ import {
   type Status,
 } from "../lib/messages.ts";
 import { displayUsername, sanitizeInstanceName } from "../lib/instance.ts";
+import { loginValues, rowText, totpCode } from "../lib/item-values.ts";
 import { makePlatform, normalizeServer } from "../lib/platform.ts";
 import { admitSubmit, allowedWith, fillDecision, fillDecisionNoSite, pickFillFrame, type FillDecision } from "../lib/policy.ts";
 import { DEFAULT_SETTINGS, loadSettings, parseSettings, type Settings } from "../lib/settings.ts";
@@ -290,27 +291,11 @@ export default defineBackground({
       return s.items().filter((i) => !i.trashed);
     }
 
-    function subtitle(p: ItemPayload): string {
-      switch (p.type) {
-        case "login":
-          return p.username ?? p.email ?? "";
-        case "card":
-          return p.number ? `•••• ${p.number.slice(-4)}` : (p.cardholder ?? "");
-        case "alias":
-          return p.address;
-        case "identity":
-          return p.fullName ?? ([p.firstName, p.lastName].filter(Boolean).join(" ") || (p.email ?? ""));
-        default:
-          return "";
-      }
-    }
-
     function summary(id: string, p: ItemPayload, tabUrl?: string): ItemSummary {
       return {
         id,
         type: p.type,
-        title: p.title,
-        subtitle: subtitle(p),
+        ...rowText(p),
         favorite: !!p.favorite,
         matches: !!tabUrl && p.type === "login" && loginMatches(p, tabUrl),
         hasTotp: p.type === "login" && !!p.totp,
@@ -338,11 +323,6 @@ export default defineBackground({
 
     function confirmInfo(d: FillDecision, frame: string, top: string | undefined): ConfirmInfo {
       return { reason: "confirm" in d ? d.confirm : "crossSite", frameHost: hostOf(frame), topHost: hostOf(top ?? frame) };
-    }
-
-    async function loginValues(p: LoginItem): Promise<FillValues> {
-      const code = p.totp ? (await totp(parseTotp(p.totp))).code : undefined;
-      return compact({ username: p.username ?? p.email, "current-password": p.password, "one-time-code": code });
     }
 
     async function probe(tabId: number, frameId: number): Promise<ProbeResult> {
@@ -467,8 +447,7 @@ export default defineBackground({
       const pick = (i: DecryptedItem): InlineItem => ({
         id: i.id,
         type: i.payload.type,
-        title: i.payload.title,
-        subtitle: subtitle(i.payload),
+        ...rowText(i.payload),
         ...(i.payload.type === "card" || i.payload.type === "identity"
           ? { fills: fields?.filter((k) => k in planned(i.payload as CardItem | IdentityItem, fields)) ?? [] }
           : {}),
@@ -544,9 +523,10 @@ export default defineBackground({
           if (p.type === "login") {
             d = fillDecision({ frameUrl: frame.url, topUrl: top, isTop: s.frameId === 0, matches: loginMatches(p, frame.url) });
             if (s.kind === "otp") {
-              if (!p.totp) return fail("err.noTotp");
+              const code = await totpCode(p);
+              if (!code) return fail("err.noTotp");
               mode = "otp";
-              values = { "one-time-code": (await totp(parseTotp(p.totp))).code };
+              values = { "one-time-code": code };
             } else {
               mode = "login";
               values = await loginValues(p);
