@@ -1,5 +1,5 @@
 import * as opaque from "@serenity-kit/opaque";
-import type { DecryptPgp, Platform } from "@paopass/core";
+import type { Platform } from "@paopass/core";
 import { IdbKV } from "./kv.ts";
 
 export const kv = new IdbKV();
@@ -13,16 +13,7 @@ export function platform(onSessionLost?: () => void): Platform {
   };
 }
 
-/** openpgp is large; load it only when someone imports an encrypted Proton export. */
-export const decryptPgp: DecryptPgp = async (data, passphrase) => {
-  const pgp = await import("openpgp");
-  const text = new TextDecoder().decode(data);
-  const message = text.trimStart().startsWith("-----BEGIN PGP")
-    ? await pgp.readMessage({ armoredMessage: text })
-    : await pgp.readMessage({ binaryMessage: data });
-  const { data: out } = await pgp.decrypt({ message, passwords: [passphrase], format: "utf8" });
-  return out as string;
-};
+export { decryptPgp } from "./pgp.ts";
 
 export function deviceName(): string {
   const ua = navigator.userAgent;

@@ -261,7 +261,7 @@
           </Field>
         {/if}
         {#if p.type === "login"}
-          {#each (p.urls ?? []).filter((u) => u.url) as u (u.url)}
+          {#each (p.urls ?? []).filter((u) => u.url) as u, i (i)}
             {@const link = safeHref(u.url)}
             <Field label={t("Website")} value={u.url} oncopy={(v) => copy(v, t("Website"), { secret: false })}>
               {#snippet display()}<span class="truncate">{hostOf(u.url) ?? u.url}</span>{/snippet}
@@ -301,7 +301,7 @@
   {#if p.type === "login" && p.passkeys?.length}
     <Section title={t("Passkeys")} icon="fingerprint">
       <ul class="list-plain rows">
-        {#each p.passkeys as pk (pk.credentialId)}
+        {#each p.passkeys as pk, i (i)}
           <li class="row-item small">
             <span class="mono grow truncate">{pk.rpId}</span><span class="muted">{pk.userName}</span>
             {#if !pk.privateKey}<Badge tone="warn">{t("passkey.reference")}</Badge>{/if}
@@ -329,7 +329,7 @@
       {/snippet}
       {#if (p.attachments ?? []).length}
         <ul class="list-plain rows">
-          {#each p.attachments ?? [] as a (a.id)}
+          {#each p.attachments ?? [] as a, i (i)}
             <li class="row-item">
               <Icon name="file" />
               <span class="grow truncate">{a.name}</span>

@@ -177,7 +177,7 @@
           <details class="warns">
             <summary>{tn(result.report.warnings.length, "{n} note about this import", "{n} notes about this import")}</summary>
             <ul class="small">
-              {#each result.report.warnings as w (w)}<li>{w}</li>{/each}
+              {#each result.report.warnings as w, i (i)}<li>{w}</li>{/each}
             </ul>
           </details>
         {/if}

@@ -113,6 +113,14 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await expect(page.getByRole("heading", { name: "Welcome! Bring your passwords" })).toBeVisible({ timeout: 60_000 });
   await waitVault(page);
   await audit(page, "import");
+  // Import files repeat values (same title, same URL twice): the preview must still render
+  // (a repeated value used as a Svelte list key throws).
+  const login = { uris: [{ uri: "https://shop.example" }, { uri: "https://shop.example" }], fido2Credentials: [{}] };
+  const bitwarden = { encrypted: false, items: [1, 2].map(() => ({ type: 1, name: "Shop", login })) };
+  await page
+    .locator('input[type="file"]')
+    .setInputFiles({ name: "bitwarden.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(bitwarden)) });
+  await expect(page.getByText("2 notes about this import")).toBeVisible();
   const zip = zipSync({ "Proton Pass/data.json": strToU8(JSON.stringify(protonExport)) });
   await page
     .locator('input[type="file"]')
@@ -160,6 +168,9 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await audit(page, "generator-dialog");
   await page.getByRole("button", { name: "Use this password" }).click();
   await page.getByLabel("Website 1", { exact: true }).fill("https://bank.example");
+  // the same website twice must not break the item view
+  await page.getByRole("button", { name: "Add website" }).click();
+  await page.getByLabel("Website 2", { exact: true }).fill("https://bank.example");
   await page.getByRole("button", { name: "Save" }).first().click();
   await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "My Bank" })).toBeVisible();

@@ -11,8 +11,21 @@ export { encryptExport, decryptExport, isEncryptedExport, fromPaoPassExport, typ
 
 export type ImportFormat = "auto" | "protonpass" | "bitwarden" | "browser-csv";
 
-/** Detects the format from content (not the file name) and imports it. */
+/**
+ * Detects the format from content (not the file name) and imports it. The file is untrusted:
+ * anything it makes a parser trip over (malformed JSON, wrong types, absurd nesting) is
+ * reported as an `ImportError` ("corrupt"), never as an internal error.
+ */
 export async function importFile(bytes: Uint8Array, format: ImportFormat = "auto", opts: ProtonImportOptions = {}): Promise<ImportResult> {
+  try {
+    return await detectAndImport(bytes, format, opts);
+  } catch (e) {
+    if (e instanceof ImportError) throw e;
+    throw new ImportError("The file looks damaged.", "corrupt");
+  }
+}
+
+async function detectAndImport(bytes: Uint8Array, format: ImportFormat, opts: ProtonImportOptions): Promise<ImportResult> {
   if (format === "protonpass") return importProtonPass(bytes, opts);
   if (isEncryptedExport(bytes)) {
     if (!opts.passphrase) throw new ImportError("This PaoPass export is encrypted. Enter its password.", "encrypted");
