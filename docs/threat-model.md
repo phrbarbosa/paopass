@@ -209,6 +209,56 @@ are limited too, plus a general 600 requests/min per account. A public Send lock
 after 10 wrong keys or passwords from anywhere, even for the right key. The first refusal per
 key and window is logged. Unknown e-mails get a stable decoy response (no enumeration).
 
+### Bot protection (Cloudflare Turnstile)
+
+Optional (`CHALLENGE_ORIGIN` + `TURNSTILE_SECRET`, off by default; [self-host.md](self-host.md#7-bot-protection-optional)).
+Threat: a script that knows only the hostname spends the instance's free daily Durable Object, D1
+and OPAQUE budget through the four unauthenticated requests that need them — `login/start`,
+`register/start`, `recover/start` and Send `open` (risk R13) — or locks a Send whose id it has.
+
+- **Where it is checked.** Those four handlers validate the body (cheap, no I/O) and then require a
+  Turnstile token in the `PP-Challenge` header **before** any Durable Object or D1 call (tested by
+  replacing both bindings with traps, `apps/server/test/challenge.test.ts`). The token is verified
+  with Siteverify (secret, token, client IP, a fresh idempotency key, 10 s timeout) and accepted
+  only if `success` is true, the `action` is the one of this endpoint and the `hostname` is the
+  challenge host, so a token solved for opening a Send can't be spent on a login, and one minted
+  on another site using the same widget can't be replayed here. Siteverify itself makes tokens
+  single use and short-lived. Unreachable or failing Siteverify → 503: it fails closed. A
+  challenge origin without its secret makes the API refuse to run (503 `misconfigured`), so a
+  half-configured instance is never silently unprotected.
+- **Why a separate origin.** Turnstile works by running Cloudflare's script, `api.js`, in the page
+  that shows the widget. In the vault's origin that script would have full DOM access to the page
+  where the master password and decrypted items live, and it would need `script-src` for a third
+  party and break Trusted Types. Extension pages can't load remote code at all (MV3). So the
+  widget lives on its own origin (e.g. `verify.example.com`, the `paopass-challenge` Worker: no
+  bindings, no storage), which the vault and the extension popup show in a sandboxed iframe
+  (`allow-scripts allow-same-origin allow-popups`, no top navigation). The same-origin policy
+  keeps Cloudflare's script away from the vault; the vault's CSP gains only
+  `frame-src <challenge origin>` (fixed at build time from `PAOPASS_CHALLENGE_ORIGIN`), and COEP
+  `require-corp` stays because the challenge page sends COEP and Turnstile's resources send
+  `Cross-Origin-Resource-Policy: cross-origin` (verified in Chromium and Firefox).
+- **Token hand-off.** The challenge page validates its parameters server-side (action from a fixed
+  list; parent = the vault origin or an extension page; anything else gets an error page without
+  script) and posts the token only to that parent (`postMessage` with an explicit target origin).
+  Its CSP has no inline code (`script-src 'self' https://challenges.cloudflare.com`) and
+  `frame-ancestors` lists only the vault origin and extension pages; any other path is 404 and
+  any other hostname 421. The parent accepts a message only if `event.origin` is the challenge
+  origin **and** `event.source` is its own iframe, and only in the expected shape. Any extension
+  could frame the page for its own origin and get a token, which only proves a human-looking
+  browser solved a check — the same as anyone opening the page.
+- **Which page a client frames.** The web vault frames only the origin it was built for, whatever
+  the server answers. The extension's manifest CSP has to allow `frame-src https:` (the origin is
+  only known at runtime), so the background accepts a challenge origin only on the server's own
+  registrable domain (same scheme, Public Suffix List with private suffixes), and the box says it
+  never asks for a password. A malicious server could still show a page of its own domain in that
+  box; it could not read the popup, and it already controls everything about that domain.
+- **Not covered.** Turnstile stops automation, not people (or CAPTCHA farms); each refused request
+  still costs one Worker request, so the WAF rule stays useful; signed-in devices (unlock,
+  refresh, sync) are never challenged and alias mail can't be. Turnstile sends browser signals to
+  Cloudflare, which already hosts the instance. Tested end to end with Cloudflare's test keys
+  (always pass); the real widget's behaviour inside an extension popup (top-level
+  `chrome-extension://`) is only verified with those keys.
+
 ### Phishing of the second factor
 
 TOTP codes can be phished in real time. WebAuthn security keys can't: the assertion is bound to
@@ -277,7 +327,9 @@ owns a vault shared with others.
 - A member who leaves (or whose account is deleted) keeps whatever they already decrypted;
   the owner should rotate the vault key and change those passwords.
 - Rate limits live in Durable Objects and a per-colo Workers rate limiter; a distributed attacker
-  with many /64s is slowed per network, not stopped.
+  with many /64s is slowed per network, not stopped. Optional bot protection (Turnstile) keeps
+  scripts from spending Durable Object and D1 quota on the unauthenticated endpoints, not from
+  spending Worker requests.
 - No external audit yet.
 - JavaScript cannot guarantee secret erasure from memory.
 - Ed25519 signatures are not post-quantum (forgery, not decryption, would be affected).

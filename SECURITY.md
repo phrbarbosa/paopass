@@ -30,8 +30,9 @@ private channel.
 Please include:
 
 - Affected component: `packages/core` (crypto, client SDK, importers), `apps/server` (API, alias
-  e-mail handler, cron), `apps/web` (web vault), `apps/extension` (browser extension), build or
-  release pipeline, or documentation (e.g. an unsafe procedure).
+  e-mail handler, cron), `apps/web` (web vault), `apps/extension` (browser extension),
+  `apps/challenge` (bot-check page), build or release pipeline, or documentation (e.g. an unsafe
+  procedure).
 - Version or commit, browser and OS where relevant.
 - Steps to reproduce, ideally a minimal proof of concept against a local instance
   (`pnpm --filter @paopass/server run dev`) or your own deployment.
@@ -85,6 +86,9 @@ If in doubt about whether something is allowed, ask in the advisory before doing
 - The browser extension: autofill into the wrong origin or into invisible fields, message-passing
   privilege escalation, inline-menu spoofing or clickjacking, leaking secrets to web pages.
 - Importers (parsing untrusted files), the e-mail alias handler, Send links, attachments.
+- The optional bot protection: getting past the Turnstile check without a valid token, a token
+  for one action or host accepted for another, the challenge page posting a token to anyone but
+  the vault or the extension that framed it, or Turnstile's script reaching the vault's origin.
 - The build, CI and release pipeline (supply chain, provenance, reproducibility).
 - Documentation that tells operators or users to do something unsafe.
 
