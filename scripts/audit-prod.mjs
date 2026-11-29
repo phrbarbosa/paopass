@@ -73,6 +73,16 @@ check(
 const page = await req("/");
 const ph = page.headers;
 const csp = ph.get("content-security-policy") ?? "";
+// Cloudflare's "JavaScript detections" (Bot Fight Mode) rewrites HTML to add an inline script.
+// The CSP blocks it, but the served page no longer matches the build (and logs CSP violations).
+const injected = (html) => html.includes("/cdn-cgi/challenge-platform/");
+const pageHtml0 = await page.clone().text();
+check(
+  "Headers",
+  "the edge injects no script into the vault page",
+  injected(pageHtml0) ? "warn" : "pass",
+  injected(pageHtml0) ? "Cloudflare JavaScript detections is on: turn it off (Security → Bots)" : "",
+);
 const hsts = ph.get("strict-transport-security") ?? "";
 const maxAge = Number(/max-age=(\d+)/.exec(hsts)?.[1] ?? 0);
 check(
@@ -268,7 +278,7 @@ if (challengeHost) {
   check(
     "Bot check",
     "challenge page refuses another parent (no script)",
-    evilParent.status === 400 && !evilHtml.includes("<script") ? "pass" : "fail",
+    evilParent.status === 400 && !evilHtml.includes("/challenge.js") && !evilHtml.includes("challenges.cloudflare.com") ? "pass" : "fail",
     `HTTP ${evilParent.status}`,
   );
   const js = await ch("/challenge.js");
@@ -279,7 +289,12 @@ if (challengeHost) {
     `HTTP ${js.status}`,
   );
   let other = 0;
-  for (const p of ["/index.html", "/api/v1/health", "/.env", "/challenge.js.map", "/admin"]) if ((await ch(p)).status !== 404) other++;
+  for (const p of ["/index.html", "/api/v1/health", "/.env", "/challenge.js.map", "/admin"]) {
+    const r = await ch(p);
+    // 403 from Cloudflare's own WAF (e.g. its managed rule for /.env) also means "nothing served".
+    const edgeBlock = r.status === 403 && !r.headers.get("content-security-policy");
+    if (r.status !== 404 && !edgeBlock) other++;
+  }
   check("Bot check", "anything else on the challenge host is 404", other ? "fail" : "pass", other ? `${other} paths answered` : "");
 } else check("Bot check", "challenge host", "info", "pass --challenge-host <host> if the instance uses bot protection");
 
