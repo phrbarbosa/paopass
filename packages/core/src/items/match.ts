@@ -56,3 +56,27 @@ export function loginMatches(item: LoginItem, page: string): boolean {
 export function registrableDomain(u: string): string | null {
   return parsePage(u)?.domain ?? parsePage(u)?.host ?? null;
 }
+
+/**
+ * The distinctive part of a page's registrable domain ("intranet.example.com.br" → "example"),
+ * used only to *suggest* items that may belong to the page (never to fill). Null for IPs,
+ * localhost and labels too short to mean anything.
+ */
+export function siteKeyword(page: string): string | null {
+  const p = parsePage(page);
+  if (!p?.domain) return null;
+  const label = parse(p.host, { allowPrivateDomains: true }).domainWithoutSuffix?.toLowerCase() ?? "";
+  return label.length >= 3 ? label : null;
+}
+
+/**
+ * A login that doesn't match the page but looks related to it: its title, or the registrable
+ * domain of one of its websites, contains the page's keyword. Shown as a suggestion the user
+ * can link to the page; it is never offered for filling as is.
+ */
+export function loginRelated(item: LoginItem, page: string): boolean {
+  const k = siteKeyword(page);
+  if (!k || loginMatches(item, page)) return false;
+  if (item.title.toLowerCase().includes(k)) return true;
+  return (item.urls ?? []).some((u) => (registrableDomain(u.url) ?? "").includes(k));
+}

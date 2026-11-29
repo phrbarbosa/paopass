@@ -1,5 +1,14 @@
 <script lang="ts">
-  import { parseTotp, quickStrength, type CustomField, type FieldKind, type ItemPayload, type ItemType } from "@paopass/core";
+  import {
+    parseTotp,
+    quickStrength,
+    registrableDomain,
+    type CustomField,
+    type FieldKind,
+    type ItemPayload,
+    type ItemType,
+    type UrlMatch,
+  } from "@paopass/core";
   import { confirmAction } from "@paopass/ui";
   import Button from "@paopass/ui/components/Button.svelte";
   import Checkbox from "@paopass/ui/components/Checkbox.svelte";
@@ -182,6 +191,33 @@
     { value: "phone", label: t("Phone") },
     { value: "date", label: t("Date") },
   ]);
+
+  // Which pages a saved website is offered on (core/items/match.ts). "domain" is the default.
+  const matchOptions = [
+    { value: "domain", label: t("Whole domain and subdomains") },
+    { value: "host", label: t("This address only") },
+    { value: "startsWith", label: t("Pages starting with this URL") },
+    { value: "exact", label: t("This exact page") },
+    { value: "never", label: t("Never suggest") },
+  ];
+
+  function matchHint(url: string, match: string | undefined): string {
+    if (!url.trim()) return "";
+    const rule = match ?? "domain";
+    if (rule !== "domain") return "";
+    let host: string;
+    try {
+      host = new URL(url.includes("://") ? url : `https://${url}`).hostname;
+    } catch {
+      return "";
+    }
+    const d = registrableDomain(url);
+    return d && d !== host
+      ? t("Also offered on {domain} and every *.{domain} address.", { domain: d })
+      : d
+        ? t("Also offered on every *.{domain} address.", { domain: d })
+        : "";
+  }
 </script>
 
 <svelte:window onkeydown={(e) => e.key === "Escape" && !document.querySelector("dialog[open]") && (e.preventDefault(), void cancel())} />
@@ -253,8 +289,17 @@
               autocomplete="off"
               spellcheck={false}
             />
+            <Select
+              label={t("Website {n} applies to", { n: i + 1 })}
+              hideLabel
+              value={u.match ?? "domain"}
+              options={matchOptions}
+              onchange={(v) => (u.match = v === "domain" ? undefined : (v as UrlMatch))}
+            />
             <IconButton icon="x" label={t("Remove website {n}", { n: i + 1 })} onclick={() => p.urls.splice(i, 1)} />
           </div>
+          {@const scope = matchHint(u.url, u.match)}
+          {#if scope}<p class="hint url-hint">{scope}</p>{/if}
         {/each}
         <div>
           <Button size="sm" variant="ghost" icon="plus" onclick={() => (p.urls = [...(p.urls ?? []), { url: "" }])}>
@@ -486,6 +531,13 @@
   }
   .url-row > :global(:first-child) {
     flex: 1;
+  }
+  .url-row > :global(.field:nth-child(2)) {
+    flex: 0 0 auto;
+    max-width: 14rem;
+  }
+  .url-hint {
+    margin: calc(-1 * var(--sp-1)) 0 var(--sp-1);
   }
   .custom {
     display: grid;

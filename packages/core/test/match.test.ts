@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loginMatches, registrableDomain, urlMatches } from "../src/items/match.ts";
+import { loginMatches, loginRelated, registrableDomain, siteKeyword, urlMatches } from "../src/items/match.ts";
 
 describe("URL matching", () => {
   it("matches the same registrable domain by default", () => {
@@ -49,5 +49,32 @@ describe("URL matching", () => {
     expect(loginMatches(item, "https://www.b.com")).toBe(true);
     expect(loginMatches({ ...item, urls: [] }, "https://www.b.com")).toBe(false);
     expect(registrableDomain("https://accounts.google.com/x")).toBe("google.com");
+  });
+
+  it("covers every subdomain with the default rule (one password for *.example.com.br)", () => {
+    for (const page of ["https://intranet.example.com.br/login", "https://mail.example.com.br", "https://example.com.br"])
+      expect(urlMatches("https://portal.example.com.br", undefined, page)).toBe(true);
+    expect(urlMatches("https://portal.example.com.br", undefined, "https://example-com.br")).toBe(false);
+    expect(urlMatches("https://portal.example.com.br", undefined, "https://other.com.br")).toBe(false);
+  });
+
+  it("extracts the distinctive label of a page's domain", () => {
+    expect(siteKeyword("https://intranet.example.com.br/x")).toBe("example");
+    expect(siteKeyword("https://accounts.google.com")).toBe("google");
+    expect(siteKeyword("http://192.168.0.1")).toBeNull();
+    expect(siteKeyword("http://localhost:3000")).toBeNull();
+    expect(siteKeyword("https://ab.io")).toBeNull();
+    expect(siteKeyword("file:///etc/passwd")).toBeNull();
+  });
+
+  it("suggests related logins without treating them as matches", () => {
+    const base = { type: "login" as const, createdAt: 0, updatedAt: 0 };
+    const page = "https://intranet.example.app/login";
+    expect(loginRelated({ ...base, title: "Example intranet" }, page)).toBe(true);
+    expect(loginRelated({ ...base, title: "Mail", urls: [{ url: "https://example.com" }] }, page)).toBe(true);
+    expect(loginRelated({ ...base, title: "Bank" }, page)).toBe(false);
+    // Already a match: not a "suggestion".
+    expect(loginRelated({ ...base, title: "Example", urls: [{ url: "https://example.app" }] }, page)).toBe(false);
+    expect(loginMatches({ ...base, title: "Example intranet" }, page)).toBe(false);
   });
 });

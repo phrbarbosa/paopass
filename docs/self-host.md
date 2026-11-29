@@ -79,11 +79,34 @@ pnpm --filter @paopass/extension build
 
 - Chrome/Edge: `chrome://extensions` → Developer mode → **Load unpacked** →
   `apps/extension/.output/chrome-mv3`.
-- Firefox: `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** →
-  `apps/extension/.output/firefox-mv3/manifest.json` (or install a signed build).
+- Firefox, to try it: `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** →
+  `apps/extension/.output/firefox-mv3/manifest.json`. It is removed when Firefox restarts.
+- Firefox, to keep it: regular Firefox only installs add-ons signed by Mozilla. Sign yours as
+  **unlisted** (private, never shown on addons.mozilla.org, signed automatically in minutes):
+  1. Sign in at [addons.mozilla.org](https://addons.mozilla.org) and accept the developer
+     agreement once.
+  2. Create API credentials at
+     [addons.mozilla.org/developers/addon/api/key](https://addons.mozilla.org/developers/addon/api/key/)
+     and save them in a file only you can read (`umask 077; nano ~/.amo-credentials`):
+     `WEB_EXT_API_KEY=user:…` and `WEB_EXT_API_SECRET=…` on two lines.
+  3. Run `pnpm --filter @paopass/extension run sign:firefox`, then in Firefox open
+     `about:addons` → gear icon → **Install Add-on From File…** and pick the `.xpi` it prints.
+     Every new upload needs a new `version` in `apps/extension/package.json`.
 
 Open the popup, enter `https://pass.example.com`, then log in with e-mail, master password and
-Secret Key. Shortcut: **Ctrl+Shift+L** fills the login for the current site.
+Secret Key (or a `PPS1-` setup code from Settings → Add a device in the web vault). Shortcut:
+**Ctrl+Shift+L** fills the login for the current site.
+
+If the popup says it **can't see the site**, the browser hasn't granted access to websites
+(Firefox lets you withhold it): click **Allow access to websites** in the popup, or turn on
+"Access your data for all websites" in `about:addons` → PaoPass → Permissions. Without it the
+extension can't suggest or fill logins.
+
+A login's website applies to **the whole domain and every subdomain** by default: one saved
+for `intranet.example.com` is also offered on `mail.example.com` and `example.com`. In the
+editor, **Applies to** narrows it to one address, a URL prefix or one exact page. When nothing
+is saved for the open page, the popup suggests logins whose title or website looks related;
+**Use here** adds the page to that login.
 
 ## 7. Bot protection (optional)
 

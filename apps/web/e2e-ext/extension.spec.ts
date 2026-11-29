@@ -433,6 +433,53 @@ test("after a login submit, the page shows a Save login prompt", async () => {
   await page.close();
 });
 
+test("the popup puts this site's logins first, covers subdomains, and links a related login", async () => {
+  for (const host of ["https://portal.login.test/**", "https://*.acme.example/**"])
+    await ctx.route(host, (r) => r.fulfill({ contentType: "text/html", body: LOGIN_PAGE }));
+  // A login saved for login.test is offered on any *.login.test page (default whole-domain rule).
+  const sub = await ctx.newPage();
+  await sub.goto("https://portal.login.test/signin");
+  const subTab = await tabFor("https://portal.login.test/");
+  let list = await rpc(popup, { t: "list", tabUrl: subTab.url });
+  expect(list.data.find((i: any) => i.title === "Login Test")).toMatchObject({ matches: true });
+  await sub.close();
+
+  // A login without a website whose title names the site is suggested, not offered for filling.
+  const created = await rpc(popup, { t: "createLogin", draft: { title: "Acme intranet", username: "ada", password: "acme-pass-1" } });
+  expect(created.ok).toBe(true);
+  const page = await ctx.newPage();
+  await page.goto("https://intranet.acme.example/login");
+  const tab = await tabFor("https://intranet.acme.example/");
+  list = await rpc(popup, { t: "list", tabUrl: tab.url });
+  expect(list.data.find((i: any) => i.title === "Acme intranet")).toMatchObject({ matches: false, related: true });
+  expect((await rpc(popup, { t: "fill", id: created.data, tabId: tab.id })).ok).toBe(false);
+
+  // The popup UI (opened for that tab) shows the suggestion; "Use here" links the site.
+  const ui = await ctx.newPage();
+  await ui.goto(`chrome-extension://${extId}/popup.html?tab=${tab.id}`);
+  await expect(ui.getByText("Nothing saved for intranet.acme.example.")).toBeVisible({ timeout: 30_000 });
+  await ui.getByRole("button", { name: "Use here" }).click();
+  await expect(ui.getByRole("heading", { name: /This site/ })).toBeVisible();
+  await expect(ui.locator(".list.site").getByText("Acme intranet")).toBeVisible();
+  const linked = (await rpc(popup, { t: "item", id: created.data })).data;
+  expect(linked.urls).toEqual([{ url: "https://intranet.acme.example" }]);
+  // ...and, by the whole-domain rule, it now also matches other acme.example subdomains.
+  list = await rpc(popup, { t: "list", tabUrl: "https://mail.acme.example/" });
+  expect(list.data.find((i: any) => i.title === "Acme intranet")).toMatchObject({ matches: true });
+  // A host-only rule set from the editor stops that.
+  const upd = await rpc(popup, {
+    t: "updateLogin",
+    id: created.data,
+    draft: { title: "Acme intranet", username: "ada", password: "acme-pass-1", url: "https://intranet.acme.example", match: "host" },
+  });
+  expect(upd.ok).toBe(true);
+  list = await rpc(popup, { t: "list", tabUrl: "https://mail.acme.example/" });
+  expect(list.data.find((i: any) => i.title === "Acme intranet")).toMatchObject({ matches: false });
+  expect((await rpc(popup, { t: "linkSite", id: created.data, tabId: 999_999 })).ok).toBe(false);
+  await ui.close();
+  await page.close();
+});
+
 test("copied secrets are cleared from the clipboard by the background", async () => {
   const page = await ctx.newPage();
   await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "https://login.test" });

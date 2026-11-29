@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { generatePassphrase, generatePassword, passphraseEntropy, passwordEntropy, type ItemPayload } from "@paopass/core";
+  import {
+    generatePassphrase,
+    generatePassword,
+    passphraseEntropy,
+    passwordEntropy,
+    registrableDomain,
+    type ItemPayload,
+  } from "@paopass/core";
   import type { ConfirmInfo, FillResult, ItemSummary, LoginDraft, LoginResult, PendingSave, Status } from "../../lib/messages.ts";
   import { copy, rpc } from "../../lib/rpc.ts";
   import { currentLang, errorText, t, type Key } from "../../lib/i18n.ts";
@@ -89,6 +96,8 @@
   // edit
   let draft = $state<LoginDraft & { id?: string }>({ title: "" });
   let revealDraft = $state(false);
+  const MATCH_RULES = ["domain", "host", "startsWith", "exact", "never"] as const;
+  const draftDomain = $derived(draft.url ? registrableDomain(draft.url) : null);
 
   // generator
   let gen = $state({ passphrase: false, length: 20, upper: true, digits: true, symbols: true, words: 5 });
@@ -97,8 +106,14 @@
 
   const host = $derived(status && "baseUrl" in status ? new URL(status.baseUrl).hostname : "");
   const tabUrl = $derived(tab?.url && /^https?:/.test(tab.url) ? tab.url : undefined);
+  const siteHost = $derived(tabUrl ? new URL(tabUrl).hostname : "");
   const matching = $derived(items.filter((i) => i.matches));
-  const others = $derived(items.filter((i) => !i.matches));
+  // Suggestions only while not searching: a search result list is already filtered by the user.
+  const related = $derived(q ? [] : items.filter((i) => !i.matches && i.related));
+  const others = $derived(items.filter((i) => !i.matches && (q || !i.related)));
+  // Firefox (MV3) lets people withhold "access to all websites"; without it the popup can't
+  // see the page, so nothing matches and nothing can be filled. Ask, with a clear reason.
+  let siteAccess = $state(true);
   const entropy = $derived(
     Math.round(
       gen.passphrase
@@ -130,6 +145,7 @@
     status = await rpc<Status>({ t: "status" });
     settings = await rpc<Settings>({ t: "settings" });
     if (status.state === "unlocked") {
+      siteAccess = await chrome.permissions.contains({ origins: ["<all_urls>"] }).catch(() => true);
       tab = await currentTab();
       await load();
       if (tab?.id) pendingSave = await rpc<PendingSave | null>({ t: "pendingSave", tabId: tab.id });
@@ -160,6 +176,26 @@
     else if (r) confirmFill = { id, info: r.confirm };
   }
 
+  async function requestAccess() {
+    // Must run in the click handler (user gesture). Firefox may close the popup for its prompt.
+    siteAccess = await chrome.permissions.request({ origins: ["<all_urls>"] }).catch(() => false);
+    if (siteAccess) await refresh();
+  }
+
+  async function copyCode(id: string) {
+    const r = await run(() => rpc<{ code: string; remaining: number }>({ t: "totp", id }));
+    if (r) await c(r.code);
+  }
+
+  async function linkHere(id: string) {
+    if (!tab?.id) return;
+    const r = await run(() => rpc<string>({ t: "linkSite", id, tabId: tab!.id! }));
+    if (!r) return;
+    await load();
+    flash = t("linked", { host: siteHost });
+    setTimeout(() => (flash = ""), 2500);
+  }
+
   async function c(v: string | undefined) {
     if (!v) return;
     const s = await run(() => copy(v));
@@ -187,6 +223,7 @@
     draft = {
       title: tabUrl ? new URL(tabUrl).hostname.replace(/^www\./, "") : "",
       url: origin,
+      match: "domain",
       username: "",
       password: "",
       totp: "",
@@ -205,6 +242,7 @@
       username: p.username ?? p.email ?? "",
       password: p.password ?? "",
       url: p.urls?.[0]?.url ?? "",
+      match: p.urls?.[0]?.match ?? "domain",
       totp: p.totp ?? "",
       note: p.note ?? "",
     };
@@ -218,7 +256,7 @@
       title: d.title,
       ...(d.username ? { username: d.username } : {}),
       ...(d.password ? { password: d.password } : {}),
-      ...(d.url ? { url: d.url } : {}),
+      ...(d.url ? { url: d.url, ...(d.match ? { match: d.match } : {}) } : {}),
       ...(d.totp ? { totp: d.totp } : {}),
       ...(d.note ? { note: d.note } : {}),
     };
@@ -590,19 +628,59 @@
             </div>
           {/if}
           <div bind:this={listEl}>
+            {#if !siteAccess}
+              <div class="card banner stack" role="note">
+                <span class="row warn"><Icon name="alert" /><strong>{t("access.title")}</strong></span>
+                <span class="small">{t("access.explain")}</span>
+                <div class="row"><button class="primary sm" onclick={requestAccess}>{t("access.grant")}</button></div>
+              </div>
+            {/if}
             {#if matching.length}
-              <h2 class="section">{t("thisSite")}</h2>
-              <ul class="list">
+              <h2 class="section">
+                {t("thisSite")}{#if siteHost}<span class="muted"> · {siteHost}</span>{/if}
+              </h2>
+              <ul class="list site">
                 {#each matching as it (it.id)}
                   <li class="item">
                     <button class="item-main" data-row onclick={() => open(it.id)}>
                       <span class="ticon"><Icon name={TYPE_ICON[it.type] ?? "box"} /></span>
                       <span class="txt"><span class="ellipsis">{it.title}</span><span class="t2 ellipsis">{it.subtitle}</span></span>
                     </button>
+                    {#if it.hasTotp}
+                      <button
+                        class="icon"
+                        aria-label={t("copyCodeOf", { title: it.title })}
+                        title={t("copyCode")}
+                        onclick={() => copyCode(it.id)}
+                      >
+                        <Icon name="clock" />
+                      </button>
+                    {/if}
                     <button class="primary sm" onclick={() => fill(it.id)}>{t("fill")}</button>
                   </li>
                 {/each}
               </ul>
+            {:else if siteHost && !q}
+              <div class="card banner stack">
+                <span class="small">{t("site.none", { host: siteHost })}</span>
+                {#if related.length}
+                  <span class="small muted">{t("site.related")}</span>
+                  <ul class="list flush">
+                    {#each related.slice(0, 5) as it (it.id)}
+                      <li class="item">
+                        <button class="item-main" data-row onclick={() => open(it.id)}>
+                          <span class="ticon"><Icon name={TYPE_ICON[it.type] ?? "box"} /></span>
+                          <span class="txt"><span class="ellipsis">{it.title}</span><span class="t2 ellipsis">{it.subtitle}</span></span>
+                        </button>
+                        <button class="sm" title={t("site.linkHint", { host: siteHost })} onclick={() => linkHere(it.id)}>
+                          {t("site.link")}
+                        </button>
+                      </li>
+                    {/each}
+                  </ul>
+                {/if}
+                <div class="row"><button class="sm" onclick={newLogin}><Icon name="plus" size={14} />{t("site.new")}</button></div>
+              </div>
             {/if}
             <h2 class="section">{q ? t("results") : t("allItems")}</h2>
             {#if !others.length && !matching.length}
@@ -754,6 +832,17 @@
             <label class="field">
               {t("website")}<input inputmode="url" placeholder="https://" maxlength="2048" bind:value={draft.url} />
             </label>
+            {#if draft.url}
+              <label class="field">
+                {t("edit.match")}
+                <select bind:value={draft.match}>
+                  {#each MATCH_RULES as m (m)}<option value={m}>{t(`match.${m}`)}</option>{/each}
+                </select>
+              </label>
+              {#if (draft.match ?? "domain") === "domain" && draftDomain}
+                <p class="small muted" style="margin:0">{t("match.domainHint", { domain: draftDomain })}</p>
+              {/if}
+            {/if}
             <label class="field">
               {t("totp.secret")}<input class="mono" autocomplete="off" spellcheck="false" maxlength="1024" bind:value={draft.totp} />
             </label>

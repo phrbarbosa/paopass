@@ -121,6 +121,17 @@ body {
   margin: 0.6rem 0.9rem 0;
   padding: 0.6rem 0.75rem;
 }
+/* Logins for the open page: set apart from the full list so they are found without scrolling. */
+.list.site {
+  margin: 0 0.6rem 0.4rem;
+  padding: 0.2rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.list.flush {
+  padding: 0;
+}
 .footer {
   display: flex;
   gap: 0.4rem;

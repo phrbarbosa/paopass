@@ -15,6 +15,7 @@ import {
   fromB64u,
   login,
   loginMatches,
+  loginRelated,
   parseTotp,
   randomBytes,
   registrableDomain,
@@ -24,6 +25,7 @@ import {
   type IdentityItem,
   type ItemPayload,
   type LoginItem,
+  type LoginUrl,
   type Session,
 } from "@paopass/core";
 import { cardExpiry, type FieldKey, type MenuKind } from "../lib/fields.ts";
@@ -313,6 +315,7 @@ export default defineBackground({
         ...rowText(p),
         favorite: !!p.favorite,
         matches: !!tabUrl && p.type === "login" && loginMatches(p, tabUrl),
+        related: !!tabUrl && p.type === "login" && loginRelated(p, tabUrl),
         hasTotp: p.type === "login" && !!p.totp,
       };
     }
@@ -371,6 +374,26 @@ export default defineBackground({
       if (!target) return fail("err.noForm");
       const filled = await sendFill(tabId, target.f, "login", await loginValues(p));
       return filled ? true : fail("err.noForm");
+    }
+
+    /** "Use on this site": add the tab's origin to a login (whole-domain rule), then it matches. */
+    async function linkSite(id: string, tabId: number): Promise<string> {
+      const s = need();
+      const cur = s.item(id);
+      if (cur?.payload.type !== "login") return fail("err.notLogin");
+      // The URL comes from the browser, not from the popup's message.
+      const page = (await chrome.tabs.get(tabId).catch(() => null))?.url;
+      let origin: string | undefined;
+      try {
+        const u = page ? new URL(page) : null;
+        if (u && (u.protocol === "https:" || u.protocol === "http:")) origin = u.origin;
+      } catch {
+        origin = undefined;
+      }
+      if (!origin || !page) return fail("err.notForSite");
+      if (loginMatches(cur.payload, page)) return id;
+      await s.updateItem(id, { ...cur.payload, urls: [...(cur.payload.urls ?? []), { url: origin }], updatedAt: Date.now() });
+      return id;
     }
 
     function cardValues(c: CardItem): FillValues {
@@ -685,13 +708,18 @@ export default defineBackground({
       const url = itemUrl(d.url);
       const keepEmail = !!cur && !cur.username && !!cur.email && d.username === cur.email;
       const rest = cur?.urls?.slice(1) ?? [];
+      const first: LoginUrl | undefined = url ? { ...(cur?.urls?.[0] ?? {}), url } : undefined;
+      if (first && d.match) {
+        if (d.match === "domain") delete first.match;
+        else first.match = d.match;
+      }
       return {
         ...(cur ?? { type: "login", createdAt: now }),
         type: "login",
         title: d.title.trim(),
         username: keepEmail ? undefined : d.username?.trim() || undefined,
         password: d.password || undefined,
-        urls: url ? [{ ...(cur?.urls?.[0] ?? {}), url }, ...rest] : rest.length ? rest : undefined,
+        urls: first ? [first, ...rest] : rest.length ? rest : undefined,
         totp: checkTotp(d.totp),
         note: d.note?.trim() || undefined,
         updatedAt: now,
@@ -792,7 +820,11 @@ export default defineBackground({
           return items
             .map((i) => summary(i.id, i.payload, m.tabUrl))
             .sort(
-              (a, b) => Number(b.matches) - Number(a.matches) || Number(b.favorite) - Number(a.favorite) || a.title.localeCompare(b.title),
+              (a, b) =>
+                Number(b.matches) - Number(a.matches) ||
+                Number(b.related) - Number(a.related) ||
+                Number(b.favorite) - Number(a.favorite) ||
+                a.title.localeCompare(b.title),
             );
         }
         case "item":
@@ -817,6 +849,8 @@ export default defineBackground({
         case "savePending":
           await savePending(m.tabId);
           return true;
+        case "linkSite":
+          return linkSite(m.id, m.tabId);
         case "createAlias":
           return newAlias(need(), m.tabUrl);
         case "createLogin": {

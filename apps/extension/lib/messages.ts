@@ -11,7 +11,7 @@
  * `sender.url`, `sender.tab`, `sender.frameId`), never from the message, and validates every
  * message with the guards below before handling it.
  */
-import type { ItemType } from "@paopass/core";
+import type { ItemType, UrlMatch } from "@paopass/core";
 import { arr, bool, dict, int, lit, opt, shape, str, union } from "./guard.ts";
 import { FIELD_KEYS, MENU_KINDS, type FieldKey, type MenuKind } from "./fields.ts";
 import type { ConfirmReason } from "./policy.ts";
@@ -36,6 +36,8 @@ export interface ItemSummary {
   subtitle: string;
   favorite: boolean;
   matches: boolean;
+  /** Not for this page, but its title or website looks related (a suggestion to link it). */
+  related: boolean;
   hasTotp: boolean;
 }
 
@@ -62,6 +64,8 @@ export interface LoginDraft {
   username?: string;
   password?: string;
   url?: string;
+  /** Where `url` applies (core/items/match.ts); "domain" (the default) covers every subdomain. */
+  match?: UrlMatch;
   totp?: string;
   note?: string;
 }
@@ -71,6 +75,7 @@ const isDraft = shape({
   username: opt(str(512)),
   password: opt(str(1024)),
   url: opt(str(2048)),
+  match: opt((v) => v === "domain" || v === "host" || v === "startsWith" || v === "exact" || v === "never"),
   totp: opt(str(1024)),
   note: opt(str(10_000)),
 });
@@ -97,6 +102,7 @@ export type PopupRequest =
   | { t: "neverPending"; tabId: number }
   | { t: "createLogin"; draft: LoginDraft }
   | { t: "updateLogin"; id: string; draft: LoginDraft }
+  | { t: "linkSite"; id: string; tabId: number }
   | { t: "createAlias"; tabUrl?: string }
   | { t: "copy"; text: string }
   | { t: "settings" }
@@ -127,6 +133,7 @@ export const isPopupRequest = union<PopupRequest>({
   neverPending: shape({ t: lit("neverPending"), tabId }),
   createLogin: shape({ t: lit("createLogin"), draft: isDraft }),
   updateLogin: shape({ t: lit("updateLogin"), id, draft: isDraft }),
+  linkSite: shape({ t: lit("linkSite"), id, tabId }),
   createAlias: shape({ t: lit("createAlias"), tabUrl }),
   copy: shape({ t: lit("copy"), text: str(4096, 1) }),
   settings: shape({ t: lit("settings") }),
