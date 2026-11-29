@@ -8,6 +8,7 @@ import { setUiText } from "@paopass/ui";
 import { en } from "./locales/en.ts";
 import { pt } from "./locales/pt.ts";
 import { getPref, setPref } from "./storage.ts";
+import { isDefaultPersonal } from "./vault-name.ts";
 
 export type Lang = "en" | "pt";
 export const LANGS: { id: Lang; label: string }[] = [
@@ -80,3 +81,8 @@ export function setLang(l: Lang) {
 }
 
 applyUiText();
+
+/** A vault's display name: the default personal vault name follows the UI language. */
+export function vaultName(v: { kind: string; name: string }): string {
+  return isDefaultPersonal(v) ? t("Personal") : v.name;
+}

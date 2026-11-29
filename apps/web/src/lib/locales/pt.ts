@@ -332,6 +332,8 @@ export const pt: Record<string, string> = {
   "Invite people, manage accounts": "Convidar pessoas, gerenciar contas",
   "Invite someone": "Convidar alguém",
   "invite.explain": "Convites valem uma vez e expiram em 7 dias. Cada pessoa cria a própria senha mestra; você nunca a vê.",
+  "invite.mailHint":
+    "Para os alertas de segurança e os aliases de e-mail chegarem a {email}: no Cloudflare, adicione este endereço em Email Routing → Destination addresses e peça para a pessoa clicar no e-mail de verificação do Cloudflare. Até lá, os e-mails para ela não são entregues.",
   "invite.share": "Envie este link para a pessoa (funciona uma vez, por 7 dias). Ele só aparece agora.",
   "It came in the invite link you received.": "Ele veio no link de convite que você recebeu.",
   "It can be opened {n} more time.": "Pode ser aberto mais {n} vez.",

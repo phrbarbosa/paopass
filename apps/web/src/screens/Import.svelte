@@ -10,7 +10,7 @@
   import Select from "@paopass/ui/components/Select.svelte";
   import { app } from "../lib/app.svelte.ts";
   import { friendlyError } from "../lib/errors.ts";
-  import { t, tn } from "../lib/i18n.svelte.ts";
+  import { t, tn, vaultName } from "../lib/i18n.svelte.ts";
   import { typeLabel } from "../lib/items.ts";
   import { decryptPgp } from "../lib/platform.ts";
   import { navigate, route } from "../lib/router.svelte.ts";
@@ -192,7 +192,7 @@
         {#if mode === "separate"}
           <p class="muted small">{result.vaults.map((v) => v.name).join(", ")}</p>
         {:else}
-          <Select label={t("Vault")} bind:value={target} options={vaults.map((v) => ({ value: v.id, label: v.name }))} />
+          <Select label={t("Vault")} bind:value={target} options={vaults.map((v) => ({ value: v.id, label: vaultName(v) }))} />
         {/if}
         {#if busy && total}
           <div class="stack-sm" role="status">

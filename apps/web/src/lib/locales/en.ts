@@ -40,6 +40,8 @@ export const en: Record<string, string> = {
   "integrity.explain":
     "Some items from the server failed the cryptographic check and were hidden. If this keeps happening, tell the administrator: the server may be compromised.",
   "invite.explain": "Invites are single-use and expire in 7 days. Each person creates their own master password; you never see it.",
+  "invite.mailHint":
+    "So that security alerts and e-mail aliases reach {email}: in Cloudflare, add this address under Email Routing → Destination addresses and ask them to click Cloudflare's verification e-mail. Until then, mail for them is not delivered.",
   "invite.share": "Send this link to the person (it works once, for 7 days). It's only shown now.",
   "kit.explain":
     "Your Secret Key was created on this device and never goes to the server. You need it, with your master password, to sign in on a new device. Nobody, not even the administrator, can recover it for you.",

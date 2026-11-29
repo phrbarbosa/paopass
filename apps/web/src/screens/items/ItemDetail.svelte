@@ -16,7 +16,7 @@
   import { app } from "../../lib/app.svelte.ts";
   import { copy, download } from "../../lib/clipboard.ts";
   import { run } from "../../lib/errors.ts";
-  import { fmtDate, fmtRelative, t } from "../../lib/i18n.svelte.ts";
+  import { fmtDate, fmtRelative, t, vaultName } from "../../lib/i18n.svelte.ts";
   import { TYPE_ICON, fmtSize, hostOf, safeHref, typeLabel } from "../../lib/items.ts";
   import { href, navigate } from "../../lib/router.svelte.ts";
 
@@ -37,7 +37,8 @@
   } = $props();
   const s = $derived(app.session!);
   const p = $derived(item.payload);
-  const vaultName = $derived(s.vaults().find((v) => v.id === item.vaultId)?.name ?? "");
+  const itemVault = $derived(s.vaults().find((v) => v.id === item.vaultId));
+  const vaultLabel = $derived(itemVault ? vaultName(itemVault) : "");
   let heading = $state<HTMLHeadingElement>();
 
   $effect(() => {
@@ -209,7 +210,7 @@
     <div class="grow">
       <h2 bind:this={heading} tabindex="-1">{p.title || t("Untitled")}</h2>
       <p class="meta">
-        <span>{typeLabel(p.type)}</span><span aria-hidden="true">·</span><span><Icon name="folder" size={14} />{vaultName}</span>
+        <span>{typeLabel(p.type)}</span><span aria-hidden="true">·</span><span><Icon name="folder" size={14} />{vaultLabel}</span>
         {#if p.folder}<span aria-hidden="true">·</span><span>{p.folder}</span>{/if}
         {#if readonly}<Badge>{t("Read only")}</Badge>{/if}
         {#if item.trashed}<Badge tone="warn">{t("In Trash")}</Badge>{/if}

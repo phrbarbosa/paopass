@@ -6,7 +6,7 @@
   import IconButton from "@paopass/ui/components/IconButton.svelte";
   import { app, lockNow } from "../lib/app.svelte.ts";
   import { run } from "../lib/errors.ts";
-  import { t } from "../lib/i18n.svelte.ts";
+  import { t, vaultName } from "../lib/i18n.svelte.ts";
   import { link, navigate, route } from "../lib/router.svelte.ts";
   import { toolLinks } from "./nav.ts";
 
@@ -80,7 +80,7 @@
         <li class="vault">
           <a href="/vaults/{v.id}" onclick={go} aria-current={current(`/vaults/${v.id}`, true) ? "page" : undefined}>
             <Icon name={v.memberCount > 1 ? "users" : v.kind === "personal" ? "user" : "folder"} />
-            <span class="grow truncate">{v.name}</span>
+            <span class="grow truncate">{vaultName(v)}</span>
             <span class="count">{v.itemCount}</span>
           </a>
           {#if v.kind === "shared"}

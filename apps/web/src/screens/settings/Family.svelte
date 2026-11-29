@@ -25,6 +25,7 @@
   let email = $state("");
   let role = $state<"member" | "admin">("member");
   let inviteLink = $state("");
+  let invitedEmail = $state("");
   let busy = $state(false);
   let error = $state("");
 
@@ -50,6 +51,7 @@
     busy = false;
     if (!r) return;
     inviteLink = `${location.origin}/#invite=${encodeURIComponent(r.code)}&email=${encodeURIComponent(r.email)}`;
+    invitedEmail = r.email;
     email = "";
     await load();
   }
@@ -96,6 +98,7 @@
 <Section title={t("Invite someone")} icon="mail" description={t("invite.explain")}>
   {#if inviteLink}
     <p class="small">{t("invite.share")}</p>
+    <p class="small muted" data-testid="invite-mail-hint">{t("invite.mailHint", { email: invitedEmail })}</p>
     <div class="link">
       <p class="secret-code url" data-testid="invite-link">{inviteLink}</p>
       <QrCode value={inviteLink} label={t("QR code of the invite link")} size={120} />

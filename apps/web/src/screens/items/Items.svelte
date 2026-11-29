@@ -10,7 +10,7 @@
   import Select from "@paopass/ui/components/Select.svelte";
   import { app, lockNow } from "../../lib/app.svelte.ts";
   import { attempt, run } from "../../lib/errors.ts";
-  import { t, tn } from "../../lib/i18n.svelte.ts";
+  import { t, tn, vaultName } from "../../lib/i18n.svelte.ts";
   import { CREATABLE, blank, typeLabel } from "../../lib/items.ts";
   import { href, navigate, route } from "../../lib/router.svelte.ts";
   import { getPref, setPref } from "../../lib/storage.ts";
@@ -45,7 +45,9 @@
         ? t("Favorites")
         : filter.kind === "trash"
           ? t("Trash")
-          : (vault?.name ?? t("Vault")),
+          : vault
+            ? vaultName(vault)
+            : t("Vault"),
   );
 
   const list = $derived.by((): DecryptedItem[] => {
@@ -70,7 +72,7 @@
     void app.rev;
     return selectedId ? (s.item(selectedId) ?? null) : null;
   });
-  const writable = $derived(vaults.filter((v) => v.role !== "read").map((v) => ({ id: v.id, name: v.name })));
+  const writable = $derived(vaults.filter((v) => v.role !== "read").map((v) => ({ id: v.id, name: vaultName(v) })));
   const roleOf = (vaultId: string) => vaults.find((v) => v.id === vaultId)?.role;
   const showDetail = $derived(!!(selected || newType));
 
