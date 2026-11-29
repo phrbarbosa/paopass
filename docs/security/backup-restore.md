@@ -15,7 +15,7 @@ from `apps/server/` with the instance config `wrangler.production.jsonc`; the da
 | Instance domain (`INSTANCE_ORIGIN`) | **Yes. Must stay the same.**              | Keep the domain                                                                              |
 | `wrangler.production.jsonc`         | Convenient                                | Copy it (no secrets inside)                                                                  |
 | Durable Object storage              | No (rate-limit counters, used ticket ids) | —                                                                                            |
-| Users' devices                      | Independent copies                        | Each user's encrypted export (Settings → Data)                                               |
+| Users' devices                      | Independent copies                        | Each user's encrypted export (Settings → Import & export)                                    |
 
 The instance origin is bound into every OPAQUE registration (crypto-spec §3.3) and is the
 WebAuthn relying party, so **a restore onto a different domain makes every login fail**, even with
@@ -94,10 +94,33 @@ downloaded after the restore (the item itself is intact).
 
 ## Per-user exports
 
-Each user can export their vault encrypted (`PPX1`, Argon2id + AES-256-GCM) from Settings → Data
+Each user can export encrypted (`PPX1`, Argon2id + AES-256-GCM) from Settings → Import & export
 and import it into any PaoPass instance. This is the only backup that survives the loss of
 `OPAQUE_SERVER_SETUP` or the domain, and the only one a user controls. Recommend a monthly export
 kept offline.
+
+What an export holds (exact schema in [crypto-spec §6](../crypto-spec.md#6-exports)):
+
+- every item the user can read, in their own vaults and the vaults shared with them, Trash
+  included, with custom fields, TOTP secrets and passkeys;
+- the **attachment files** only when "Include attachment files" is ticked (the default when
+  there are any). They are downloaded and decrypted on the device and go inside the export. One
+  export holds at most 100 MiB of attachments; above that the box is disabled and files must be
+  downloaded from each item. An export made without the box, or before this option existed, has
+  the attachment names but **not the files**;
+- **not** included: Sends, the activity log, signed-in devices, two-factor and account settings.
+  Aliases come as items (address and note), but their forwarding lives on the server and stops
+  with it.
+
+On import, attachment files are encrypted again under new keys and uploaded when the target
+server has attachment storage (R2); otherwise the items are imported and the UI says how many
+files were not.
+
+An encrypted export opens **without any PaoPass server**: `pnpm decrypt-export <file.ppx>
+[--out file.json] [--files dir]` (scripts/decrypt-export.mjs) is a self-contained reimplementation
+of §6 on `node:crypto`, offline. Users leaving PaoPass can also download "Bitwarden-compatible
+JSON (unencrypted)", which Bitwarden, Vaultwarden, Proton Pass and KeePassXC import (no
+attachment files, Trash or passkeys in that format).
 
 ## Restore procedures
 

@@ -99,6 +99,33 @@ export function fromB64u(s: string): Bytes {
   return out.subarray(0, o) as Bytes;
 }
 
+/**
+ * Standard, padded base64 (RFC 4648 §4). Used only for attachment files inside exports, so that
+ * `base64 -d` and every language's default decoder read them; everything else is base64url.
+ */
+export function b64(b: Uint8Array): string {
+  const parts: string[] = [];
+  // 3 · 2^14 bytes per chunk: a multiple of 3 (no padding mid-stream) and safe for fromCharCode.
+  for (let i = 0; i < b.length; i += 49152) parts.push(btoa(String.fromCharCode(...b.subarray(i, i + 49152))));
+  return parts.join("");
+}
+
+const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** Strict decoder for `b64`: rejects whitespace, base64url characters, bad padding, non-canonical input. */
+export function fromB64(s: string): Bytes {
+  if (s.length % 4 !== 0 || !B64_RE.test(s)) throw new Error("invalid base64");
+  const out = new Uint8Array((s.length / 4) * 3 - (s.endsWith("==") ? 2 : s.endsWith("=") ? 1 : 0));
+  for (let i = 0, o = 0; i < s.length; i += 65536) {
+    const bin = atob(s.slice(i, i + 65536));
+    for (let j = 0; j < bin.length; j++) out[o++] = bin.charCodeAt(j);
+  }
+  // atob ignores non-zero trailing bits ("AB==" → 0x00): re-encode the last group to refuse them.
+  const tail = out.length - (s.length / 4 - 1) * 3;
+  if (s.length && b64(out.subarray(out.length - tail)) !== s.slice(-4)) throw new Error("non-canonical base64");
+  return out;
+}
+
 export function hex(b: Uint8Array): string {
   let s = "";
   for (const x of b) s += x.toString(16).padStart(2, "0");

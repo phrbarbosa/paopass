@@ -5,7 +5,8 @@ import { join } from "node:path";
 
 // Fresh local D1/DO state for every run.
 const persist = process.env.E2E_PERSIST ?? mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "paopass-e2e-"));
-const PORT = 8788;
+// E2E_PORT lets parallel checkouts run the suite side by side.
+const PORT = Number(process.env.E2E_PORT ?? 8788);
 
 export default defineConfig({
   testDir: "e2e",

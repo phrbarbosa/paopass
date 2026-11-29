@@ -78,12 +78,7 @@
   <p class="secret-code" data-testid="my-safety-number">{fingerprint}</p>
 </Section>
 
-<Section
-  title={t("Delete account")}
-  icon="trash"
-  tone="danger"
-  description={t("Deletes your items, aliases, Sends and attachments from this server. This can't be undone.")}
->
+<Section title={t("Delete account")} icon="trash" tone="danger" description={t("account.deleteExplain")}>
   <div><Button variant="danger-ghost" icon="trash" onclick={deleteAccount}>{t("Delete my account")}</Button></div>
 </Section>
 

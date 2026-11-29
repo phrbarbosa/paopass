@@ -14,3 +14,5 @@ docs/security/report.md
 apps/server/migrations
 .claude
 packages/ui/types
+# Frozen golden vectors: byte-for-byte as generated, never reformatted.
+packages/core/test/fixtures/v1-golden.json

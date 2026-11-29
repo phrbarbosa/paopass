@@ -1,13 +1,24 @@
 import { importProtonPass, type ProtonImportOptions } from "./protonpass.ts";
 import { importBitwardenJson, importBrowserCsv } from "./others.ts";
 import { ImportError, type ImportResult } from "./types.ts";
-import { decryptExport, fromPaoPassExport, isEncryptedExport } from "./paopass.ts";
+import { decryptExport, fromPaoPassExport, isEncryptedExport, type ExportKdf } from "./paopass.ts";
 
 export * from "./types.ts";
 export { importProtonPass, TRASHED_TAG } from "./protonpass.ts";
 export { importBitwardenJson, importBrowserCsv } from "./others.ts";
+export * from "./bitwarden-export.ts";
 export type { DecryptPgp, ProtonImportOptions } from "./protonpass.ts";
-export { encryptExport, decryptExport, isEncryptedExport, fromPaoPassExport, type ExportFile } from "./paopass.ts";
+export {
+  encryptExport,
+  decryptExport,
+  isEncryptedExport,
+  fromPaoPassExport,
+  EXPORT_FILES_LIMIT,
+  MAX_IMPORTED_FILE,
+  type ExportFile,
+  type ExportedFile,
+  type ExportKdf,
+} from "./paopass.ts";
 
 export type ImportFormat = "auto" | "protonpass" | "bitwarden" | "browser-csv";
 
@@ -16,7 +27,12 @@ export type ImportFormat = "auto" | "protonpass" | "bitwarden" | "browser-csv";
  * anything it makes a parser trip over (malformed JSON, wrong types, absurd nesting) is
  * reported as an `ImportError` ("corrupt"), never as an internal error.
  */
-export async function importFile(bytes: Uint8Array, format: ImportFormat = "auto", opts: ProtonImportOptions = {}): Promise<ImportResult> {
+export interface ImportOptions extends ProtonImportOptions {
+  /** Argon2id for PPX1 exports (tests and Workers inject one; the default is hash-wasm). */
+  exportKdf?: ExportKdf;
+}
+
+export async function importFile(bytes: Uint8Array, format: ImportFormat = "auto", opts: ImportOptions = {}): Promise<ImportResult> {
   try {
     return await detectAndImport(bytes, format, opts);
   } catch (e) {
@@ -25,11 +41,11 @@ export async function importFile(bytes: Uint8Array, format: ImportFormat = "auto
   }
 }
 
-async function detectAndImport(bytes: Uint8Array, format: ImportFormat, opts: ProtonImportOptions): Promise<ImportResult> {
+async function detectAndImport(bytes: Uint8Array, format: ImportFormat, opts: ImportOptions): Promise<ImportResult> {
   if (format === "protonpass") return importProtonPass(bytes, opts);
   if (isEncryptedExport(bytes)) {
     if (!opts.passphrase) throw new ImportError("This PaoPass export is encrypted. Enter its password.", "encrypted");
-    return fromPaoPassExport(await decryptExport(bytes, opts.passphrase));
+    return fromPaoPassExport(await decryptExport(bytes, opts.passphrase, opts.exportKdf));
   }
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) return importProtonPass(bytes, opts); // ZIP → Proton
   const text = new TextDecoder().decode(bytes);

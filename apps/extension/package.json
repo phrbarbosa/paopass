@@ -28,6 +28,6 @@
   },
   "dependencies": {
     "@paopass/core": "workspace:*",
-    "@serenity-kit/opaque": "^1.1.0"
+    "@serenity-kit/opaque": "1.1.0"
   }
 }

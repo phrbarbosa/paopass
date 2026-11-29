@@ -6,8 +6,6 @@ export const en: Record<string, string> = {
   "2fa.scan": "Open your authenticator app (Google Authenticator, Aegis, 2FAS, Authy…), scan the code and type the 6 digits it shows.",
   "about.license": "Free software under the AGPL-3.0 license.",
   "about.verify": "To check this vault's code, compare these file hashes with your own build of the same commit (pnpm run repro):",
-  "account.deleteWarn":
-    "Your items, aliases, Sends and attachments are deleted from this server. Vaults shared with you stay with their owners. You'll be signed out everywhere.",
   "activity.chainBroken":
     "The activity log failed its integrity check: an entry was changed or removed on the server. Tell the administrator.",
   "admin.deleteWarn":
@@ -17,8 +15,6 @@ export const en: Record<string, string> = {
   "aliases.explain":
     "Give every site its own address. Mail still arrives in your inbox; when an address starts getting spam, pause it and senders get a bounce.",
   "challenge.explain": "Checking that you're a person, not a program. This box comes from {host}; it never asks for your password.",
-  "export.explain":
-    "Download a copy of everything you can read. The encrypted file can be imported into any PaoPass server with the password you choose.",
   "export.plainWarn": "The JSON file will contain all your passwords in plain text. Anyone who gets the file can read them.",
   "fingerprint.explain":
     "Whoever shares a vault with you, or gets one from you, compares this number with you (in person or on a call) to be sure it's really you.",
@@ -83,4 +79,26 @@ export const en: Record<string, string> = {
     "This server has no accounts yet. Create the owner account with the setup token printed at the end of the setup script. Lost it? On the computer you deployed from, run this to get a new one:",
   "welcome.signinHint":
     "First time here? Your Secret Key is created together with your account. Family members join through the invite link the administrator sends them.",
+  "account.deleteExplain":
+    "Deletes your items, aliases, Sends and attachments from this server. This can't be undone. Export first (Import & export) and keep “Include attachment files” ticked: attachments are only in an export made that way.",
+  "account.deleteWarn":
+    "Your items, aliases, Sends and attachments are deleted from this server. Vaults shared with you stay with their owners. You'll be signed out everywhere. If you haven't yet, export first with “Include attachment files” ticked.",
+  "export.explain":
+    "Downloads every item you can read, from all your vaults and the shared ones, including the Trash, with custom fields, TOTP secrets and passkeys. Attachment files are included when the box below is ticked. Not included: Sends, the activity log, signed-in devices and account settings (aliases are included as items, but their forwarding stops if this server goes away). The encrypted file opens on any PaoPass server with the password you choose.",
+  "export.filesTooBig":
+    "Your attachments are over the {limit} that fit in one export. Download them from each item; the export will have everything else.",
+  "export.fileFailed": "Couldn't download “{file}” from “{item}”, so no export was made. Try again, or untick “Include attachment files”.",
+  "export.offline":
+    "An encrypted export can also be opened without any PaoPass server, with the offline decrypt-export tool in the source code (docs/crypto-spec.md §6).",
+  "export.otherExplain":
+    "Bitwarden-compatible JSON, which Bitwarden, Vaultwarden, Proton Pass and KeePassXC can import. Each vault becomes a folder. It is not encrypted and has no attachment files, Trash or passkeys.",
+  "export.bitwardenWarn":
+    "The JSON file will contain all your passwords in plain text. Anyone who gets the file can read them. Import it right away, then delete it.",
+  "import.filesWillUpload": "{n} attachment file(s) ({size}) will be encrypted again and uploaded with their items.",
+  "import.filesNoStorage":
+    "This server doesn't store attachments: the {n} file(s) ({size}) in this export won't be imported. The items will. Keep the export file to get the files back.",
+  "import.filesNotRestoredOne":
+    "{n} attachment file couldn't be restored (no file storage on this server, or the storage limit was reached). Keep the export file.",
+  "import.filesNotRestored":
+    "{n} attachment files couldn't be restored (no file storage on this server, or the storage limit was reached). Keep the export file.",
 };

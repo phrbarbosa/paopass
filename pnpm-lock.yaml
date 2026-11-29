@@ -70,7 +70,7 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
       '@serenity-kit/opaque':
-        specifier: ^1.1.0
+        specifier: 1.1.0
         version: 1.1.0
     devDependencies:
       '@sveltejs/vite-plugin-svelte':
@@ -110,7 +110,7 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
       '@serenity-kit/opaque':
-        specifier: ^1.1.0
+        specifier: 1.1.0
         version: 1.1.0
       '@simplewebauthn/server':
         specifier: 13.3.3
@@ -147,7 +147,7 @@ importers:
         specifier: workspace:*
         version: link:../../packages/ui
       '@serenity-kit/opaque':
-        specifier: ^1.1.0
+        specifier: 1.1.0
         version: 1.1.0
       '@simplewebauthn/browser':
         specifier: 13.3.0
@@ -208,10 +208,10 @@ importers:
         specifier: ^2.4.0
         version: 2.4.0
       '@noble/post-quantum':
-        specifier: ^0.7.1
+        specifier: 0.7.1
         version: 0.7.1
       '@serenity-kit/opaque':
-        specifier: ^1.1.0
+        specifier: 1.1.0
         version: 1.1.0
       fflate:
         specifier: ^0.8.3

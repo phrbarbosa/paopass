@@ -1,22 +1,47 @@
 /**
  * PaoPass export format (crypto-spec §6).
- *   plaintext: JSON { format: "paopass-export", version: 1, exportedAt, vaults: [{ name, items }] }
+ *   plaintext: JSON { format: "paopass-export", version: 1, exportedAt, vaults: [{ name, items }], files? }
  *   encrypted: "PPX1" ‖ salt[16] ‖ u32be(memKiB) ‖ u32be(iterations) ‖ u32be(parallelism)
- *              ‖ enc(Argon2id(password, salt), json, aad("export"))
+ *              ‖ enc(Argon2id(NFKC(password), salt), json, aad("export"))
+ * `files` (attachment contents) is an optional, additive field: an export without it is the
+ * original v1 format and imports unchanged, and a reader that doesn't know it ignores it.
  */
 import { argon2id } from "hash-wasm";
 import { aad, decrypt, encrypt, importKey } from "../crypto/aead.ts";
-import { concat, fromUtf8, randomBytes, u32be, utf8 } from "../crypto/bytes.ts";
+import { concat, fromB64, fromUtf8, randomBytes, u32be, utf8 } from "../crypto/bytes.ts";
 import type { ItemPayload } from "../items/model.ts";
-import { ImportError, type ImportResult, finalize } from "./types.ts";
+import { ATTACHMENT_ID } from "../items/sanitize.ts";
+import { ImportError, type ImportResult, type ImportedFile, finalize } from "./types.ts";
 import { TRASHED_TAG } from "./protonpass.ts";
+
+/** The plaintext of one attachment, linked to the item whose `attachments[].id` equals `attachmentId`. */
+export interface ExportedFile {
+  attachmentId: string;
+  name: string;
+  mime: string;
+  /** Plaintext size in bytes (the decoded length of `data`). */
+  size: number;
+  /** File contents, standard padded base64 (RFC 4648 §4). */
+  data: string;
+}
 
 export interface ExportFile {
   format: "paopass-export";
   version: 1;
   exportedAt: number;
   vaults: { name: string; items: (ItemPayload & { trashed?: boolean })[] }[];
+  /** Attachment contents. Absent when exported without files (and in every export made before it existed). */
+  files?: ExportedFile[];
 }
+
+/** Largest attachment a PaoPass server stores (apps/server/src/routes/attachments.ts MAX_FILE). */
+export const MAX_IMPORTED_FILE = 95 * 1024 * 1024;
+/**
+ * Cap on the attachment bytes put into one export. The whole export is built, base64-encoded,
+ * serialised and encrypted in the tab's memory (several copies at once), so a larger one can
+ * crash a phone or tablet. Above it, files are downloaded one by one from each item.
+ */
+export const EXPORT_FILES_LIMIT = 100 * 1024 * 1024;
 
 const MAGIC = utf8("PPX1");
 const PARAMS = { mem: 65536, t: 3, p: 4 };
@@ -52,20 +77,73 @@ export async function decryptExport(b: Uint8Array, password: string, kdf: Export
   }
 }
 
+type Loose = Record<string, unknown>;
+const obj = (x: unknown): Loose => (x && typeof x === "object" ? (x as Loose) : {});
+
+/** Untrusted `files` → attachment id → file. A malformed entry is counted and skipped, never thrown. */
+function readFiles(list: unknown): { byId: Map<string, ImportedFile>; bad: number } {
+  const byId = new Map<string, ImportedFile>();
+  if (list === undefined) return { byId, bad: 0 };
+  if (!Array.isArray(list)) return { byId, bad: 1 };
+  let bad = 0;
+  for (const entry of list) {
+    const { attachmentId: id, name, mime, size, data } = obj(entry);
+    let bytes: Uint8Array | undefined;
+    try {
+      if (typeof data === "string" && data.length <= Math.ceil(MAX_IMPORTED_FILE / 3) * 4) bytes = fromB64(data);
+    } catch {
+      bytes = undefined;
+    }
+    const ok =
+      typeof id === "string" &&
+      ATTACHMENT_ID.test(id) &&
+      !byId.has(id) &&
+      typeof name === "string" &&
+      bytes &&
+      (size === undefined || size === bytes.length);
+    if (!ok) {
+      bad++;
+      continue;
+    }
+    byId.set(id, {
+      name: name.slice(0, 255) || "file",
+      mime: typeof mime === "string" && mime ? mime.slice(0, 255) : "application/octet-stream",
+      bytes: bytes!,
+    });
+  }
+  return { byId, bad };
+}
+
 export function fromPaoPassExport(data: ExportFile): ImportResult {
   if (data?.format !== "paopass-export" || data.version !== 1) throw new ImportError("Not a PaoPass export.", "unsupported");
   if (!Array.isArray(data.vaults)) throw new ImportError("Not a PaoPass export.", "corrupt");
   let trashed = 0;
-  // The file is untrusted: finalize() normalises every item; only `trashed` is read here.
-  const vaults = data.vaults.map((v) => ({
-    name: v?.name,
-    items: (Array.isArray(v?.items) ? v.items : []).map((it) => {
+  const warnings: string[] = [];
+  const { byId, bad } = readFiles(obj(data).files);
+  // The file is untrusted: finalize() normalises every item. Only `trashed` and the ids in
+  // `attachments` (to find each item's files; each file goes to one item at most) are read here.
+  const vaults = data.vaults.map((v) => {
+    const raw: unknown[] = Array.isArray(v?.items) ? v.items : [];
+    const files = raw.map((it) => {
+      const refs = obj(it).attachments;
+      return (Array.isArray(refs) ? refs : []).flatMap((a) => {
+        const id = obj(a).id;
+        const f = typeof id === "string" ? byId.get(id) : undefined;
+        if (!f) return [];
+        byId.delete(id as string);
+        return [f];
+      });
+    });
+    const items = raw.map((it) => {
       if (!it || typeof it !== "object") return it;
-      const { trashed: tr, ...p } = it;
+      const { trashed: tr, ...p } = it as ItemPayload & { trashed?: unknown };
       if (tr !== true) return p;
       trashed++;
       return { ...p, tags: [...(Array.isArray(p.tags) ? p.tags : []), TRASHED_TAG] };
-    }),
-  }));
-  return finalize("paopass", vaults, [], trashed);
+    });
+    return { name: v?.name, items: items as ItemPayload[], ...(files.some((f) => f.length) ? { files } : {}) };
+  });
+  const skipped = bad + byId.size; // what is left in byId belongs to no item
+  if (skipped) warnings.push(`${skipped} file(s) in the export could not be read or belong to no item and were skipped.`);
+  return finalize("paopass", vaults, warnings, trashed);
 }

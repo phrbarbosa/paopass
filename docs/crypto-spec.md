@@ -36,6 +36,23 @@ alters bytes on the wire or at rest MUST bump the relevant version byte/label.
 | Randomness                               | `crypto.getRandomValues`                                    | platform CSPRNG                          |
 
 Binary values are encoded as unpadded base64url (RFC 4648 §5) in JSON. Text is UTF-8.
+(Exception: attachment contents inside an export, §6, are standard padded base64.)
+
+### 1.1 Review status of the implementations
+
+Read from each package's README in `node_modules` at the pinned version (2026-11-29). The
+versions of `@serenity-kit/opaque` and `@noble/post-quantum` are pinned exactly (no caret) and
+every stored format has frozen vectors (`packages/core/test/fixtures/v1-golden.json`), so an
+upgrade that changes bytes fails a test before it can strand production data.
+
+| Library                            | Version | Review status                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@serenity-kit/opaque` (OPAQUE)    | 1.1.0   | WebAssembly build of Meta's `opaque-ke` (Rust). `opaque-ke` was reviewed by NCC Group at v0.5.0 (2021); later versions, including the RFC 9807 one bundled here, have no published independent audit. The package README cites a 7ASecurity penetration test and white-box review of `@serenity-kit/opaque` (OTF Red Team Lab). |
+| `@noble/post-quantum` (X-Wing)     | 0.7.1   | `ml_kem768_x25519`, tested against draft-connolly-cfrg-xwing-kem-10: X-Wing is an Internet-Draft, not an RFC, and may still change. README: "The library has not been independently audited yet." (self-audited at 0.6.1, Apr 2026).                                                                                            |
+| `@noble/curves` (Ed25519)          | 2.4.0   | README: audited by Trail of Bits at 2.3.0 (Aug 2026, scope "everything") and by Cure53 at 1.6.0 (Sep 2024, ed25519 in scope). 2.4.0 is a release after the last audit.                                                                                                                                                          |
+| `@noble/hashes` (SHA-2)            | 2.4.0   | README: audited by Cure53 at 1.0.0 (Jan 2022), `argon2` excluded from that scope; AI-assisted self-audits since Apr 2026.                                                                                                                                                                                                       |
+| `hash-wasm` (Argon2id, §5.3 §6 §7) | 4.13.0  | README mentions no audit. Cross-checked: PPX1 files written with it decrypt with `node:crypto`'s Argon2id (OpenSSL) in `scripts/test/decrypt-export.test.mjs`.                                                                                                                                                                  |
+| WebCrypto (AES-GCM, HKDF, HMAC)    | —       | The platform's native implementation (BoringSSL in Chromium and workerd, NSS in Firefox), not shipped by PaoPass.                                                                                                                                                                                                               |
 
 ## 2. Encodings
 
@@ -344,8 +361,103 @@ Each trusted device keeps `enc(Argon2id(opaque_password, salt), AK, aad("local-a
 
 ## 6. Exports
 
-Encrypted export: `PPX1` magic ‖ salt[16] ‖ Argon2id(m=64 MiB, t=3, p=4) params ‖ `enc(K, json(export), aad("export"))`.
-Plaintext export is JSON and the UI warns about it.
+An export is the user's own copy of everything they can read, made and opened on the client.
+It does not depend on the server, its secrets or its domain: with the export password (encrypted
+form) a third-party program can read it. Implementations: `packages/core/src/import/paopass.ts`
+(PaoPass), `scripts/decrypt-export.mjs` (independent, offline, `node:crypto` only).
+
+### 6.1 Encrypted export (`.ppx`)
+
+```
+offset  length  field
+0       4       magic "PPX1" (50 50 58 31)
+4       16      salt, random
+20      4       u32be  m  Argon2id memory in KiB      (PaoPass writes 65536 = 64 MiB)
+24      4       u32be  t  Argon2id iterations          (3)
+28      4       u32be  p  Argon2id parallelism (lanes) (4)
+32      1       0x01   enc version (§2.2)
+33      12      nonce, random
+45      n       AES-256-GCM ciphertext of utf8(JSON), §6.2
+45+n    16      GCM tag (128 bits)
+```
+
+```
+K   = Argon2id(password = utf8(NFKC(export password)), salt, m, t, p, tag length = 32 bytes)
+      (Argon2 version 0x13, no secret, no associated data)
+AAD = aad("export") = "paopass/v1" ‖ u32be(6) ‖ "export"            (§2.1)
+    = 70616f706173732f7631 00000006 6578706f7274                     (hex, 20 bytes)
+pt  = AES-256-GCM-Decrypt(K, nonce, ciphertext ‖ tag, AAD)
+```
+
+The password is normalised with Unicode NFKC before UTF-8 encoding (so "ﬁ" and "fi" are the same
+password); PaoPass requires at least 8 characters. Everything after the magic is authenticated
+(the salt and the parameters through K, the rest by GCM): any change fails decryption with the
+same error as a wrong password. Readers MUST refuse hostile parameters before running Argon2id:
+`m > 262144` (256 MiB), `t ∉ [1, 10]`, `p ∉ [1, 8]` or `m < 8·p`. Writers today always use
+m = 65536, t = 3, p = 4; the parameters are in the header so they can grow without a new magic.
+
+### 6.2 Export JSON (the plaintext, or the whole file for a plaintext export)
+
+```
+{
+  "format":     "paopass-export",
+  "version":    1,
+  "exportedAt": <ms since the Unix epoch>,
+  "vaults": [ { "name": <vault name>,
+                "items": [ <item payload (§4.2)> + optional "trashed": true ] } ],
+  "files":  [ { "attachmentId": <uuid>, "name": <file name>, "mime": <media type>,
+                "size": <bytes>, "data": <standard padded base64, RFC 4648 §4> } ]   (optional)
+}
+```
+
+- One entry per vault the user can read (their own and shared ones), each with all its items,
+  including those in the Trash (`"trashed": true`).
+- An item is the decrypted payload of §4.2 as defined in `packages/core/src/items/model.ts`:
+  common fields `type` (`login`, `note`, `card`, `identity`, `sshKey`, `wifi`, `alias`, `custom`),
+  `title`, `note`, `favorite`, `folder`, `tags`, `fields` (`[{ name, kind, value }]`, kind
+  `text|hidden|totp|date|url|email|phone`), `attachments` (`[{ id, name, size, mime, key, chunks }]`),
+  `createdAt`, `updatedAt` (ms), `importedFrom`; plus per type: login `username`, `email`,
+  `password`, `urls` (`[{ url, match? }]`), `totp` (otpauth URI or base32), `passkeys`
+  (`[{ credentialId, rpId, rpName?, userHandle, userName, userDisplayName?, privateKey?
+(PKCS#8, base64url), algorithm, signCount, createdAt }]`), `alias`, `passwordUpdatedAt`; card
+  `cardholder`, `number`, `expMonth`, `expYear`, `cvv`, `pin`, `brand`; identity `fullName`,
+  `firstName`, `middleName`, `lastName`, `email`, `phone`, `birthdate`, `gender`, `company`,
+  `jobTitle`, `address1`, `address2`, `city`, `state`, `postalCode`, `country`; sshKey
+  `privateKey`, `publicKey`, `fingerprint`; wifi `ssid`, `password`, `security`; alias `address`.
+  Absent fields are omitted. `attachments[].key` is the file key on the old server (§4.3): useless
+  without that server's ciphertext, and dropped by importers.
+- `files` (added later, **additive**): the plaintext of attachments, present only when the user
+  ticked "Include attachment files" (the default when they have any). Each entry belongs to the
+  item whose `attachments[].id` equals `attachmentId`. At most 100 MiB of files per export
+  (`EXPORT_FILES_LIMIT`). An export without `files` (made without the option, or before it
+  existed) is the original v1 format and imports unchanged; `version` stays 1, and readers MUST
+  ignore fields they don't know.
+
+**Not included:** Send links (§7), the activity log (§5.2), signed-in devices and sessions,
+two-factor and security-key settings, the Recovery Kit, vault membership and sharing (manifests
+§4.4), and the server-side state of aliases (an alias item keeps its address, but forwarding
+lives on the server). Item version history is not exported.
+
+**Import** (`fromPaoPassExport`): every item is re-validated as untrusted input, attachment
+references are removed, and each file in `files` is encrypted again under a fresh key and id and
+uploaded with its item when the target server has attachment storage; otherwise the item is
+imported and the user is told how many files were not.
+
+A **plaintext export** is the same JSON written directly to a `.json` file, behind a warning.
+The **Bitwarden-compatible export** (`packages/core/src/import/bitwarden-export.ts`) is a different,
+lossy format for leaving PaoPass: Bitwarden's unencrypted JSON, no attachments, Trash or passkeys.
+
+### 6.3 Reading an export without PaoPass
+
+```
+pnpm decrypt-export <file.ppx> [--out file.json | --out -] [--files <dir>]
+```
+
+`scripts/decrypt-export.mjs` re-implements §6.1 on `node:crypto` (Node ≥ 24.7 for Argon2id),
+makes no network request, reads the password without echo (or from piped stdin), writes the
+JSON with mode 0600 without overwriting anything, and with `--files` writes each attachment to
+`<dir>/<vault>/<item>/<name>`. Its test decrypts a frozen export written by PaoPass
+(`scripts/test/fixtures/export-v1-files.ppx`) and the PPX1 golden vector.
 
 ## 7. Send links
 
