@@ -154,7 +154,11 @@ pnpm --filter @paopass/extension build
      `WEB_EXT_API_KEY=user:…` and `WEB_EXT_API_SECRET=…` on two lines.
   3. Run `pnpm --filter @paopass/extension run sign:firefox`, then in Firefox open
      `about:addons` → gear icon → **Install Add-on From File…** and pick the `.xpi` it prints.
-     Every new upload needs a new `version` in `apps/extension/package.json`. Add-on IDs are
+     Mozilla needs a new version for every upload, so each build is signed as the
+     `apps/extension/package.json` version plus a build number (`0.2.0.1`, `0.2.0.2`, …) counted
+     in `apps/extension/.sign-counter` (gitignored): nothing tracked changes and `git pull` stays
+     clean. Keep that file; if it is lost, put a number above every build you signed in it (for
+     example `1000`), since Mozilla refuses a version it has seen. Add-on IDs are
      unique across all of addons.mozilla.org, so the first run gives your build an ID of its own
      (`{…}`, saved in `apps/extension/.gecko-id`, gitignored; or set `PAOPASS_GECKO_ID`) instead
      of `paopass@paopass.dev`, which is reserved for an official listing. Keep that file: Firefox
