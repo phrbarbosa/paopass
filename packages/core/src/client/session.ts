@@ -40,7 +40,7 @@ import { KEY_STRETCHING, opaquePassword } from "../crypto/opaque-input.ts";
 import { formatSecretKey, generateSecretKey, parseSecretKey } from "../crypto/secret-key.ts";
 import { formatSetupCode } from "../crypto/setup-code.ts";
 import { sealSend } from "../crypto/send.ts";
-import { decryptFile, encryptFile } from "../crypto/attachment.ts";
+import { decryptFile, encryptFile, plaintextSize } from "../crypto/attachment.ts";
 import type { Attachment } from "../items/model.ts";
 import {
   formatRecoveryKey,
@@ -321,6 +321,31 @@ export interface IntegrityWarning {
   vaultId: string;
   itemId?: string;
   reason: "rollback" | "decrypt_failed" | "manifest_invalid" | "manifest_rollback" | "key_changed" | "owner_changed" | "vault_key_invalid";
+}
+
+/** A file an export with files left out (only ever from a vault someone else owns). */
+export interface SkippedExportFile {
+  vault: string;
+  item: string;
+  file: string;
+  /** Not on the server; couldn't be downloaded or opened; or over the export's size budget. */
+  reason: "missing" | "unavailable" | "too_large";
+}
+
+/** `exportData`'s result: the export itself, and what it left out (never part of the file). */
+export interface ExportResult {
+  data: ExportFile;
+  skipped: SkippedExportFile[];
+}
+
+interface ExportPlanEntry {
+  item: DecryptedItem;
+  att: Attachment;
+  /** In a vault this account owns. */
+  own: boolean;
+  /** Expected plaintext size: the server's when it lists sizes, else the item's claim. */
+  size: number;
+  label: Omit<SkippedExportFile, "reason">;
 }
 
 /** An attachment could not be downloaded or decrypted while building an export with files. */
@@ -1606,8 +1631,14 @@ export class Session {
    * With `files`, the attachments are downloaded, decrypted on this device and included as
    * `files` (crypto-spec §6); the total is capped at EXPORT_FILES_LIMIT. Not included either
    * way: aliases' server-side settings, Sends, the activity log, devices and account settings.
+   *
+   * Files in vaults this account owns must all make it: one that is missing or unreadable aborts
+   * the export (`AttachmentExportError`), as do more of them than fit. In a vault someone else
+   * owns, any writer chooses the attachment records and this account may not be able to fix
+   * them, so a file that is missing, undownloadable or over the remaining budget is left out
+   * and listed in `skipped` instead (see `exportFilesPlan`).
    */
-  async exportData(o: { files?: boolean; onProgress?: (done: number, total: number) => void } = {}): Promise<ExportFile> {
+  async exportData(o: { files?: boolean; onProgress?: (done: number, total: number) => void } = {}): Promise<ExportResult> {
     const items = this.items();
     const data: ExportFile = {
       format: "paopass-export",
@@ -1618,27 +1649,111 @@ export class Session {
         items: items.filter((i) => i.vaultId === v.id).map((i) => (i.trashed ? { ...i.payload, trashed: true } : i.payload)),
       })),
     };
-    if (!o.files) return data;
-    const stats = this.attachmentStats();
-    if (stats.bytes > EXPORT_FILES_LIMIT) throw new Error("attachments too large for one export");
+    if (!o.files) return { data, skipped: [] };
+    const plan = await this.filesPlan();
+    if (plan.ownBytes > EXPORT_FILES_LIMIT) throw new Error("attachments too large for one export");
+    const skipped = [...plan.skipped];
     const files: ExportedFile[] = [];
+    let used = 0;
     let done = 0;
-    o.onProgress?.(0, stats.bytes);
-    for (const i of items) {
-      for (const a of i.payload.attachments ?? []) {
-        let f: { name: string; mime: string; bytes: Uint8Array };
-        try {
-          f = await this.getAttachment(i.id, a.id);
-        } catch (e) {
-          // A backup that silently lacks a file is worse than no backup: stop and say which one.
-          throw new AttachmentExportError(i.payload.title, a.name, e);
-        }
-        files.push({ attachmentId: a.id, name: f.name, mime: f.mime, size: f.bytes.length, data: b64(f.bytes) });
-        done += a.size;
-        o.onProgress?.(done, stats.bytes);
+    o.onProgress?.(0, plan.bytes);
+    for (const e of plan.entries) {
+      const skip = (reason: SkippedExportFile["reason"]) => skipped.push({ ...e.label, reason });
+      let f: { name: string; mime: string; bytes: Uint8Array } | undefined;
+      try {
+        f = await this.getAttachment(e.item.id, e.att.id);
+      } catch (err) {
+        // A backup that silently lacks a file is worse than no backup: stop and say which one.
+        if (e.own) throw new AttachmentExportError(e.item.payload.title, e.att.name, err);
+        skip(err instanceof ApiError && err.status === 404 ? "missing" : "unavailable");
+      }
+      if (f && used + f.bytes.length > EXPORT_FILES_LIMIT) {
+        // Only when the size listing was unavailable: the record understated the file.
+        if (e.own) throw new Error("attachments too large for one export");
+        skip("too_large");
+        f = undefined;
+      }
+      if (f) {
+        used += f.bytes.length;
+        files.push({ attachmentId: e.att.id, name: f.name, mime: f.mime, size: f.bytes.length, data: b64(f.bytes) });
+      }
+      done = Math.min(plan.bytes, done + e.size);
+      o.onProgress?.(done, plan.bytes);
+    }
+    return { data: { ...data, files }, skipped };
+  }
+
+  /**
+   * What an export with files would carry, before anything is downloaded: how many files and
+   * bytes, whether this account's own files are over EXPORT_FILES_LIMIT (`tooBig`: such an export
+   * is refused), and the files of others' vaults already known to be left out.
+   */
+  async exportFilesPlan(): Promise<{ count: number; bytes: number; tooBig: boolean; skipped: SkippedExportFile[] }> {
+    const p = await this.filesPlan();
+    return { count: p.entries.length, bytes: p.bytes, tooBig: p.ownBytes > EXPORT_FILES_LIMIT, skipped: p.skipped };
+  }
+
+  /**
+   * The size of each attachment as stored on the server (plaintext, from the blob's length), or
+   * null when the server can't list them (older server, offline): the item's claim is used then.
+   */
+  private async storedSizes(vaultId: string): Promise<Map<string, number> | null> {
+    const sizes = new Map<string, number>();
+    let after = "";
+    try {
+      for (let page = 0; page < 1000; page++) {
+        const q = after ? `?after=${encodeURIComponent(after)}` : "";
+        const r = await this.api.request<{ attachments: { id: string; size: number }[]; more: boolean }>(
+          "GET",
+          `/vaults/${encodeURIComponent(vaultId)}/attachments${q}`,
+        );
+        for (const a of r.attachments) if (Number.isSafeInteger(a.size) && a.size > 0) sizes.set(a.id, plaintextSize(a.size));
+        if (!r.more || !r.attachments.length) return sizes;
+        after = r.attachments[r.attachments.length - 1]!.id;
+      }
+    } catch {
+      /* not available: fall back to the sizes the items claim */
+    }
+    return null;
+  }
+
+  /**
+   * Which files an export takes, in download order: those of my own vaults first (all of them),
+   * then those of others' vaults while they fit in what is left of EXPORT_FILES_LIMIT.
+   */
+  private async filesPlan(): Promise<{ entries: ExportPlanEntry[]; skipped: SkippedExportFile[]; bytes: number; ownBytes: number }> {
+    const names = new Map(this.vaults().map((v) => [v.id, v.name]));
+    const all: Omit<ExportPlanEntry, "size">[] = [];
+    for (const item of this.items()) {
+      const own = this.vaultCaches.get(item.vaultId)?.ownerId === this.userId;
+      for (const att of item.payload.attachments ?? []) {
+        all.push({ item, att, own, label: { vault: names.get(item.vaultId) ?? "", item: item.payload.title, file: att.name } });
       }
     }
-    return { ...data, files };
+    const sizes = new Map<string, Map<string, number> | null>();
+    for (const vaultId of new Set(all.map((e) => e.item.vaultId))) sizes.set(vaultId, await this.storedSizes(vaultId));
+    const entries: ExportPlanEntry[] = [];
+    const skipped: SkippedExportFile[] = [];
+    let ownBytes = 0;
+    for (const e of all.filter((x) => x.own)) {
+      // Not listed: not on the server, so its download fails and says which file (no size claim).
+      const listed = sizes.get(e.item.vaultId);
+      const size = listed ? (listed.get(e.att.id) ?? 0) : e.att.size;
+      ownBytes += size;
+      entries.push({ ...e, size });
+    }
+    let bytes = ownBytes;
+    for (const e of all.filter((x) => !x.own)) {
+      const listed = sizes.get(e.item.vaultId);
+      const size = listed ? listed.get(e.att.id) : e.att.size;
+      if (size === undefined) skipped.push({ ...e.label, reason: "missing" });
+      else if (bytes + size > EXPORT_FILES_LIMIT) skipped.push({ ...e.label, reason: "too_large" });
+      else {
+        bytes += size;
+        entries.push({ ...e, size });
+      }
+    }
+    return { entries, skipped, bytes, ownBytes };
   }
 
   /** Everything this account can read as Bitwarden's unencrypted JSON (see import/bitwarden-export.ts). */

@@ -36,3 +36,9 @@ export async function decryptFile(fkRaw: Uint8Array, aid: string, blob: Uint8Arr
 export function encryptedSize(plainSize: number): number {
   return Math.max(1, Math.ceil(plainSize / SEGMENT)) * OVERHEAD + plainSize;
 }
+
+/** The plaintext size of a well-formed blob of `blobSize` bytes (the inverse of `encryptedSize`). */
+export function plaintextSize(blobSize: number): number {
+  const n = Math.max(1, Math.ceil(blobSize / (SEGMENT + OVERHEAD)));
+  return Math.max(0, blobSize - n * OVERHEAD);
+}

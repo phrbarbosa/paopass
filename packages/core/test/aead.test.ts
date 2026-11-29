@@ -50,15 +50,16 @@ describe("AES-256-GCM sealed box", () => {
   });
 });
 
-import { decryptFile, encryptFile, encryptedSize, SEGMENT } from "../src/crypto/attachment.ts";
+import { decryptFile, encryptFile, encryptedSize, plaintextSize, SEGMENT } from "../src/crypto/attachment.ts";
 
 describe("attachments", () => {
   it("round-trips files of many sizes and rejects truncation, reordering and swaps", async () => {
     const fk = randomBytes(32);
-    for (const size of [0, 1, SEGMENT - 1, SEGMENT, SEGMENT + 1, 3 * SEGMENT + 7]) {
+    for (const size of [0, 1, SEGMENT - 1, SEGMENT, SEGMENT + 1, 2 * SEGMENT, 3 * SEGMENT + 7]) {
       const data = randomBytes(size);
       const enc = await encryptFile(fk, "a1", data);
       expect(enc.length).toBe(encryptedSize(size));
+      expect(plaintextSize(enc.length)).toBe(size);
       expect(await decryptFile(fk, "a1", enc)).toEqual(data);
     }
     const data = randomBytes(3 * SEGMENT);

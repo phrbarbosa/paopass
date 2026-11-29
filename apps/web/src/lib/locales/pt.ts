@@ -848,6 +848,19 @@ export const pt: Record<string, string> = {
   "import.filesNotRestored":
     "{n} arquivos anexos não puderam ser restaurados (este servidor não guarda arquivos ou o limite de espaço acabou). Guarde o arquivo de exportação.",
   "Include attachment files ({files}, {size})": "Incluir arquivos anexos ({files}, {size})",
+  "Include attachment files": "Incluir arquivos anexos",
+  "export.sharedSkippedOne":
+    "{n} arquivo de um cofre compartilhado com você não está no servidor e ficará de fora; depois da exportação você verá qual.",
+  "export.sharedSkipped":
+    "{n} arquivos de cofres compartilhados com você não estão no servidor ou não cabem e ficarão de fora; depois da exportação você verá quais.",
+  "export.leftOutOne":
+    "A exportação está completa, exceto por {n} arquivo de um cofre compartilhado com você. Peça ao dono do cofre para corrigi-lo ou removê-lo:",
+  "export.leftOut":
+    "A exportação está completa, exceto por {n} arquivos de cofres compartilhados com você. Peça aos donos dos cofres para corrigi-los ou removê-los:",
+  "“{file}” in “{item}” ({vault}): {reason}": "“{file}” em “{item}” ({vault}): {reason}",
+  "not on the server": "não está no servidor",
+  "couldn't be downloaded or opened": "não pôde ser baixado ou aberto",
+  "over the export size limit": "passa do limite de tamanho da exportação",
   "{n} file": "{n} arquivo",
   "{n} files": "{n} arquivos",
   "Files are downloaded and decrypted on this device, then go inside the export file.":

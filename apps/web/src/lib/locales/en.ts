@@ -87,6 +87,14 @@ export const en: Record<string, string> = {
     "Downloads every item you can read, from all your vaults and the shared ones, including the Trash, with custom fields, TOTP secrets and passkeys. Attachment files are included when the box below is ticked. Not included: Sends, the activity log, signed-in devices and account settings (aliases are included as items, but their forwarding stops if this server goes away). The encrypted file opens on any PaoPass server with the password you choose.",
   "export.filesTooBig":
     "Your attachments are over the {limit} that fit in one export. Download them from each item; the export will have everything else.",
+  "export.sharedSkippedOne":
+    "{n} file in a vault shared with you isn't on the server and will be left out; you'll see which after the export.",
+  "export.sharedSkipped":
+    "{n} files in vaults shared with you aren't on the server or don't fit and will be left out; you'll see which after the export.",
+  "export.leftOutOne":
+    "The export is complete except for {n} file from a vault shared with you. Ask the vault's owner to fix or remove it:",
+  "export.leftOut":
+    "The export is complete except for {n} files from vaults shared with you. Ask the vaults' owners to fix or remove them:",
   "export.fileFailed": "Couldn't download “{file}” from “{item}”, so no export was made. Try again, or untick “Include attachment files”.",
   "export.offline":
     "An encrypted export can also be opened without any PaoPass server, with the offline decrypt-export tool in the source code (docs/crypto-spec.md §6).",
