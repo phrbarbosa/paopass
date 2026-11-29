@@ -57,9 +57,13 @@ admin.get("/invites", async (c) => {
 });
 
 admin.delete("/invites/:id", async (c) => {
-  const { userId } = c.get("auth");
+  const { userId, role } = c.get("auth");
   const id = v.parse(sha256Id, c.req.param("id"));
-  const r = await c.env.DB.prepare("DELETE FROM invites WHERE code_hash = ? AND used_at IS NULL").bind(id).run();
+  const inv = await c.env.DB.prepare("SELECT role FROM invites WHERE code_hash = ? AND used_at IS NULL").bind(id).first<{ role: string }>();
+  if (!inv) throw new ApiError("not_found", "invite not found");
+  // Only the owner creates admins, so only the owner cancels an admin invite.
+  if (inv.role === "admin" && role !== "owner") throw new ApiError("forbidden", "only the owner can cancel admin invites");
+  const r = await c.env.DB.prepare("DELETE FROM invites WHERE code_hash = ? AND used_at IS NULL AND role = ?").bind(id, inv.role).run();
   if (r.meta.changes !== 1) throw new ApiError("not_found", "invite not found");
   await writeAudit(c.env, c.req.raw, { userId, event: "invite.revoked" });
   return c.body(null, 204);

@@ -173,10 +173,10 @@ vaults.put("/:vid/items/:iid", async (c) => {
       ),
     db
       .prepare(
-        `DELETE FROM item_history WHERE item_id = ? AND version NOT IN
+        `DELETE FROM item_history WHERE item_id IN (SELECT id FROM items WHERE id = ? AND vault_id = ?) AND version NOT IN
            (SELECT version FROM item_history WHERE item_id = ? ORDER BY version DESC LIMIT ?)`,
       )
-      .bind(iid, iid, HISTORY_KEEP),
+      .bind(iid, vid, iid, HISTORY_KEEP),
   ]);
   const updated = res[2]!.results[0] as { rev: number } | undefined;
   if (!updated) {
@@ -208,7 +208,11 @@ vaults.delete("/:vid/items/:iid", async (c) => {
            updated_at = ?, deleted_at = ? WHERE id = ? AND vault_id = ? AND rev = ? AND deleted_at IS NULL RETURNING rev`,
       )
       .bind(vid, ts, ts, iid, vid, expectedRev),
-    db.prepare("DELETE FROM item_history WHERE item_id = ?").bind(iid),
+    // Scoped to the vault in the URL: the caller's write role is for :vid only, so an item id of
+    // another vault must not lose its history even though the tombstone update above matched nothing.
+    db
+      .prepare("DELETE FROM item_history WHERE item_id IN (SELECT id FROM items WHERE id = ? AND vault_id = ? AND deleted_at IS NOT NULL)")
+      .bind(iid, vid),
   ]);
   const deleted = res[1]!.results[0] as { rev: number } | undefined;
   if (!deleted) throw new ApiError("conflict", "item changed or already deleted");

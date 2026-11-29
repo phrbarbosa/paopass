@@ -176,7 +176,9 @@
           <span class="grow truncate">{i.email}</span>
           <Badge>{roleLabel(i.role)}</Badge>
           <span class="muted xsmall">{t("expires {when}", { when: fmtRelative(i.expiresAt) })}</span>
-          <IconButton icon="x" label={t("Cancel the invite for {email}", { email: i.email })} onclick={() => cancelInvite(i)} />
+          {#if isOwner || i.role !== "admin"}
+            <IconButton icon="x" label={t("Cancel the invite for {email}", { email: i.email })} onclick={() => cancelInvite(i)} />
+          {/if}
         </li>
       {/each}
     </ul>
