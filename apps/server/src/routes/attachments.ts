@@ -28,7 +28,9 @@ export function deleteItemAttachments(env: AppEnv, vaultId: string, itemId: stri
 
 export const attachments = new Hono<HonoEnv>();
 
-attachments.use(async (c, next) => {
+// Scoped to the attachment paths: this sub-app is mounted on /vaults next to the vault routes, and
+// an unscoped middleware would apply to every one of them.
+attachments.use("/:vid/attachments/*", async (c, next) => {
   if (!filesBucket(c.env)) throw new ApiError("forbidden", "attachments are not enabled on this server (no R2 bucket)");
   await next();
 });

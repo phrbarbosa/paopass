@@ -921,6 +921,19 @@ describe("authorization matrix: who the caller is", () => {
   });
 });
 
+describe("authorization matrix: middleware scope", () => {
+  it("the attachments switch (no R2 bucket) refuses only attachment routes, not the rest of /vaults", async () => {
+    const f = await fixture();
+    const noR2 = { env: { FILES: undefined } as unknown as Partial<AppEnv> };
+    expect(await status(req(f.X, "GET", `/vaults/${pv(f.X)}/attachments/${f.attX}`, undefined, noR2))).toBe(403);
+    expect(await status(req(f.X, "POST", `/vaults/${pv(f.X)}/items`, { items: [item(crypto.randomUUID())] }, noR2))).toBe(201);
+    expect(await status(req(f.X, "GET", `/vaults/${pv(f.X)}/items/${f.itemX.id}/history`, undefined, noR2))).toBe(200);
+    expect(await status(req(f.X, "POST", "/vaults", { id: crypto.randomUUID(), meta: B, sealedKey: B }, noR2))).toBe(201);
+    // and the authorization checks still run first for everyone else
+    expect(await status(req(f.W, "GET", `/vaults/${pv(f.X)}/items/${f.itemX.id}/history`, undefined, noR2))).toBe(404);
+  });
+});
+
 describe("authorization matrix: members who left and vaults that are gone", () => {
   it("a removed member keeps nothing: no items, history, files, writes or hints, whatever ids and old keys it holds", async () => {
     const f = await fixture();
