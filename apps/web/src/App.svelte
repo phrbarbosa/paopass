@@ -1,5 +1,6 @@
 <script lang="ts">
   import ConfirmHost from "@paopass/ui/components/ConfirmHost.svelte";
+  import ChallengeHost from "./components/ChallengeHost.svelte";
   import Spinner from "@paopass/ui/components/Spinner.svelte";
   import Toaster from "@paopass/ui/components/Toaster.svelte";
   import { app, boot } from "./lib/app.svelte.ts";
@@ -37,6 +38,7 @@
 
 <Toaster />
 <ConfirmHost />
+<ChallengeHost />
 
 <style>
   .center {

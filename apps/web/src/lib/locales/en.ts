@@ -16,6 +16,7 @@ export const en: Record<string, string> = {
   "aliases.disabled": "The administrator needs to set the alias domain and Cloudflare Email Routing (see the self-hosting guide).",
   "aliases.explain":
     "Give every site its own address. Mail still arrives in your inbox; when an address starts getting spam, pause it and senders get a bounce.",
+  "challenge.explain": "Checking that you're a person, not a program. This box comes from {host}; it never asks for your password.",
   "export.explain":
     "Download a copy of everything you can read. The encrypted file can be imported into any PaoPass server with the password you choose.",
   "export.plainWarn": "The JSON file will contain all your passwords in plain text. Anyone who gets the file can read them.",

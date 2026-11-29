@@ -14,6 +14,7 @@ export * from "./import/index.ts";
 export * from "./client/device.ts";
 export { Api, ApiError, CHALLENGE_HEADER, challengeOf, type ChallengeHandler, type ChallengeRequest, type Tokens } from "./client/api.ts";
 export * from "./client/session.ts";
+export * from "./client/challenge.ts";
 export type * from "./client/webauthn-types.ts";
 export * from "./items/health.ts";
 export * from "./items/match.ts";

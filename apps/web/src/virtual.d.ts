@@ -18,6 +18,11 @@ declare module "virtual:build-info" {
   export default info;
 }
 declare module "virtual:themes.css";
+declare module "virtual:challenge" {
+  /** Origin of the bot-check page this vault may frame (PAOPASS_CHALLENGE_ORIGIN), or "". */
+  const origin: string;
+  export default origin;
+}
 
 interface Window {
   __paopassTheme?: { set(theme: string, mode: string): void };

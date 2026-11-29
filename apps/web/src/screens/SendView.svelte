@@ -1,12 +1,14 @@
 <script lang="ts">
   // Public page for a Send link: /send#<id>.<key>. The key never leaves the browser.
-  import { fromB64u, openSend, sendAuth, type SendPayload } from "@paopass/core";
+  import { Api, ApiError, fromB64u, openSend, sendAuth, type SendPayload } from "@paopass/core";
   import Button from "@paopass/ui/components/Button.svelte";
   import Icon from "@paopass/ui/components/Icon.svelte";
   import SecretField from "@paopass/ui/components/SecretField.svelte";
   import Spinner from "@paopass/ui/components/Spinner.svelte";
   import AuthLayout from "./auth/AuthLayout.svelte";
+  import { ChallengeCancelled, ChallengeUnavailable, solveChallenge } from "../lib/challenge.svelte.ts";
   import { copy } from "../lib/clipboard.ts";
+  import { friendlyError } from "../lib/errors.ts";
   import { t, tn } from "../lib/i18n.svelte.ts";
 
   const [id = "", key = ""] = location.hash.slice(1).split(".");
@@ -41,26 +43,31 @@
   }
   if (id && key) void info();
 
+  // Opening counts a view, so the server may ask for a bot check first (same dialog as sign-in).
+  const api = new Api({ baseUrl: `${location.origin}/api/v1`, challenge: solveChallenge });
+
   async function reveal(e: SubmitEvent) {
     e.preventDefault();
     busy = true;
     error = "";
     try {
       const auth = await sendAuth(fromB64u(key), password || undefined, salt ? fromB64u(salt) : undefined);
-      const r = await post("/open", { auth });
-      if (r.status === 401) {
-        error = t("Wrong password.");
+      let body: { ciphertext: string; remainingViews: number };
+      try {
+        body = await api.public("POST", `/public/sends/${encodeURIComponent(id)}/open`, { auth });
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) error = t("Wrong password.");
+        else if (err instanceof ApiError && err.status === 429) error = t("Too many attempts. Wait a few minutes and try again.");
+        else if (
+          err instanceof ChallengeCancelled ||
+          err instanceof ChallengeUnavailable ||
+          (err instanceof ApiError && err.code.startsWith("challenge_"))
+        )
+          error = friendlyError(err);
+        else if (err instanceof ApiError) phase = "gone";
+        else throw err;
         return;
       }
-      if (r.status === 429) {
-        error = t("Too many attempts. Wait a few minutes and try again.");
-        return;
-      }
-      if (!r.ok) {
-        phase = "gone";
-        return;
-      }
-      const body = (await r.json()) as { ciphertext: string; remainingViews: number };
       payload = await openSend(id, key, body.ciphertext, password || undefined, salt ?? undefined);
       remaining = body.remainingViews;
       phase = "shown";

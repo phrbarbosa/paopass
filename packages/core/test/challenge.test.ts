@@ -1,6 +1,7 @@
 import * as opaque from "@serenity-kit/opaque";
 import { describe, expect, it } from "vitest";
 import { Api, ApiError, challengeOf, type ChallengeRequest } from "../src/client/api.ts";
+import { challengeUrl, readChallengeMessage } from "../src/client/challenge.ts";
 import { formatSecretKey, generateSecretKey } from "../src/crypto/secret-key.ts";
 import { MemoryKV, login, type Platform } from "../src/client/session.ts";
 
@@ -107,6 +108,57 @@ describe("Api.public with a challenge handler", () => {
       await expect(api.public("POST", "/auth/login/start", {})).rejects.toMatchObject({ code });
     expect(calls).toBe(0);
     expect(seen).toHaveLength(3);
+  });
+});
+
+describe("challenge frame messages", () => {
+  const frame = { name: "the challenge frame" };
+  const msg = (data: unknown, o: { origin?: string; source?: unknown } = {}) => ({
+    origin: o.origin ?? ORIGIN,
+    source: o.source ?? frame,
+    data,
+  });
+
+  it("accepts the three shapes the challenge page posts, from that frame on that origin", () => {
+    expect(readChallengeMessage(msg({ type: "paopass-challenge", token: "XXXX.DUMMY.TOKEN.XXXX" }), ORIGIN, frame)).toEqual({
+      kind: "token",
+      token: "XXXX.DUMMY.TOKEN.XXXX",
+    });
+    expect(readChallengeMessage(msg({ type: "paopass-challenge-error", code: "110200" }), ORIGIN, frame)).toEqual({
+      kind: "error",
+      code: "110200",
+    });
+    expect(readChallengeMessage(msg({ type: "paopass-challenge-expired" }), ORIGIN, frame)).toEqual({ kind: "expired" });
+  });
+
+  it("ignores other origins, other windows and other shapes", () => {
+    const token = { type: "paopass-challenge", token: "tok" };
+    expect(readChallengeMessage(msg(token, { origin: "https://evil.example" }), ORIGIN, frame)).toBeNull();
+    expect(readChallengeMessage(msg(token, { source: { other: true } }), ORIGIN, frame)).toBeNull();
+    expect(readChallengeMessage(msg(token), ORIGIN, undefined)).toBeNull();
+    expect(readChallengeMessage(msg(token, { source: null }), ORIGIN, null)).toBeNull();
+    for (const data of [
+      null,
+      "tok",
+      { type: "paopass-challenge" },
+      { type: "paopass-challenge", token: "" },
+      { type: "paopass-challenge", token: "a b" },
+      { type: "paopass-challenge", token: "tok\r\nX-Injected: 1" },
+      { type: "paopass-challenge", token: "x".repeat(2049) },
+      { type: "paopass-challenge", token: 42 },
+      { type: "something-else", token: "tok" },
+    ])
+      expect(readChallengeMessage(msg(data), ORIGIN, frame), JSON.stringify(data)).toBeNull();
+    expect(readChallengeMessage(msg({ type: "paopass-challenge-error", code: "<img onerror=x>".repeat(5) }), ORIGIN, frame)).toEqual({
+      kind: "error",
+      code: "imgonerrorximgonerrorximgonerror",
+    });
+  });
+
+  it("builds the page URL with the caller as parent", () => {
+    expect(challengeUrl({ origin: ORIGIN, action: "login", parent: "chrome-extension://abc", theme: "dark", lang: "pt" })).toBe(
+      "https://verify.example/?action=login&parent=chrome-extension%3A%2F%2Fabc&theme=dark&lang=pt",
+    );
   });
 });
 

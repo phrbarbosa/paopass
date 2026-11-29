@@ -793,4 +793,17 @@ export const pt: Record<string, string> = {
   "{title} (copy)": "{title} (cópia)",
   "“{name}” attached": "“{name}” anexado",
   "“{title}” moved to Trash": "“{title}” foi para a lixeira",
+  // Bot check (Cloudflare Turnstile)
+  "Security check": "Verificação de segurança",
+  "Security check (Cloudflare Turnstile)": "Verificação de segurança (Cloudflare Turnstile)",
+  "challenge.explain": "Confirmando que você é uma pessoa, e não um programa. Este quadro vem de {host} e nunca pede sua senha.",
+  "The check didn't work. Try again, or cancel and try later.": "A verificação não funcionou. Tente de novo ou cancele e tente mais tarde.",
+  "The security check was cancelled. Try again when you're ready.":
+    "A verificação de segurança foi cancelada. Tente de novo quando quiser.",
+  "This server asks for a security check that this web vault can't show. Tell the person who runs the server.":
+    "Este servidor pede uma verificação de segurança que este cofre web não consegue mostrar. Avise quem administra o servidor.",
+  "The security check didn't pass. Please try again.": "A verificação de segurança não passou. Tente de novo.",
+  "The security check can't be verified right now. Try again in a moment.":
+    "Não foi possível confirmar a verificação de segurança agora. Tente de novo em instantes.",
+  "Complete the security check to continue.": "Conclua a verificação de segurança para continuar.",
 };

@@ -47,6 +47,12 @@ const en = {
   "twoFactor.code": "Two-factor code",
   "twoFactor.invalid": "That code was not accepted. Try the current one.",
   verify: "Verify",
+  retry: "Try again",
+  "challenge.title": "Security check",
+  "challenge.hint": "Checking that you're a person, not a program. This box comes from {host}; it never asks for your password.",
+  "challenge.frame": "Security check (Cloudflare Turnstile)",
+  "challenge.failed": "The check didn't work. Try again, or cancel and try later.",
+  "challenge.cancelled": "The security check was cancelled.",
 
   "locked.title": "Locked",
   unlock: "Unlock",
@@ -187,6 +193,9 @@ const en = {
   "err.badTotp": "That authenticator key is not valid (use the otpauth:// link or the base32 key).",
   "err.expired": "This menu expired. Click the PaoPass icon again.",
   "err.generic": "Something went wrong.",
+  "err.challengeOrigin": "This server asks for a security check on another site. PaoPass won't show it.",
+  "err.challengeFailed": "The security check didn't pass. Please try again.",
+  "err.challengeUnavailable": "The security check can't be verified right now. Try again in a moment.",
 } as const;
 
 export type Key = keyof typeof en;
@@ -232,6 +241,12 @@ const ptBR: Record<Key, string> = {
   "twoFactor.code": "Código de verificação",
   "twoFactor.invalid": "Esse código não foi aceito. Tente o código atual.",
   verify: "Verificar",
+  retry: "Tentar de novo",
+  "challenge.title": "Verificação de segurança",
+  "challenge.hint": "Confirmando que você é uma pessoa, e não um programa. Este quadro vem de {host} e nunca pede sua senha.",
+  "challenge.frame": "Verificação de segurança (Cloudflare Turnstile)",
+  "challenge.failed": "A verificação não funcionou. Tente de novo ou cancele e tente mais tarde.",
+  "challenge.cancelled": "A verificação de segurança foi cancelada.",
 
   "locked.title": "Bloqueado",
   unlock: "Desbloquear",
@@ -372,6 +387,9 @@ const ptBR: Record<Key, string> = {
   "err.badTotp": "Essa chave de autenticador não é válida (use o link otpauth:// ou a chave base32).",
   "err.expired": "Este menu expirou. Clique no ícone do PaoPass de novo.",
   "err.generic": "Algo deu errado.",
+  "err.challengeOrigin": "Este servidor pede uma verificação de segurança em outro site. O PaoPass não vai mostrá-la.",
+  "err.challengeFailed": "A verificação de segurança não passou. Tente de novo.",
+  "err.challengeUnavailable": "Não foi possível confirmar a verificação de segurança agora. Tente de novo em instantes.",
 };
 
 export type Lang = "en" | "pt-BR";

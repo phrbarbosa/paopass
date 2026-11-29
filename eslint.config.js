@@ -55,6 +55,7 @@ export default tseslint.config(
             "apps/web/vite.config.ts",
             "apps/web/playwright.config.ts",
             "apps/web/playwright.ext.config.ts",
+            "apps/web/playwright.turnstile.config.ts",
             "packages/core/vitest.config.ts",
             "packages/ui/vitest.config.ts",
             "apps/web/vitest.config.ts",

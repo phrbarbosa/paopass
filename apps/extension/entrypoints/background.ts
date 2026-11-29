@@ -51,6 +51,7 @@ import {
   type Reply,
   type Status,
 } from "../lib/messages.ts";
+import { challengeAllowed } from "../lib/challenge.ts";
 import { displayUsername, sanitizeInstanceName } from "../lib/instance.ts";
 import { makePlatform, normalizeServer } from "../lib/platform.ts";
 import { admitSubmit, allowedWith, fillDecision, fillDecisionNoSite, pickFillFrame, type FillDecision } from "../lib/policy.ts";
@@ -66,6 +67,20 @@ class NeedsTwoFactor extends Error {
     super("two-factor code required");
   }
 }
+
+/** The server asks for a bot check the popup must show (state-driven, like the second factor). */
+class NeedsChallenge extends Error {
+  constructor(readonly challenge: { origin: string; action: string }) {
+    super("bot check required");
+  }
+}
+
+/** Bot-check errors from the server, as i18n keys (the server's text is English only). */
+const CHALLENGE_ERRORS: Record<string, string> = {
+  challenge_failed: "err.challengeFailed",
+  challenge_unavailable: "err.challengeUnavailable",
+  challenge_required: "err.challengeFailed",
+};
 
 interface InlineSession {
   tabId: number;
@@ -725,9 +740,22 @@ export default defineBackground({
         }
         case "login": {
           let used = false;
+          let tokenUsed = false;
           let s: Session;
+          const server = (await baseUrl()) ?? "";
           try {
-            ({ session: s } = await login(await platform(), {
+            const p = await platform();
+            // The popup shows the check and sends the login again with its token (single use);
+            // only a challenge page on the server's own registrable domain is ever framed.
+            p.challenge = async (req) => {
+              if (!challengeAllowed(req.origin, server)) fail("err.challengeOrigin");
+              if (m.challenge && !tokenUsed) {
+                tokenUsed = true;
+                return m.challenge;
+              }
+              throw new NeedsChallenge(req);
+            };
+            ({ session: s } = await login(p, {
               email: m.email,
               password: m.password,
               secretKey: m.secretKey,
@@ -743,7 +771,9 @@ export default defineBackground({
             }));
           } catch (e) {
             if (e instanceof NeedsTwoFactor) return { done: false, twoFactor: true, invalid: e.invalid } satisfies LoginResult;
+            if (e instanceof NeedsChallenge) return { done: false, challenge: e.challenge } satisfies LoginResult;
             if (e instanceof ApiError && e.code === "invalid_credentials") return fail("err.badLogin");
+            if (e instanceof ApiError && CHALLENGE_ERRORS[e.code]) return fail(CHALLENGE_ERRORS[e.code]!);
             throw e;
           }
           // Re-derive the AK for resumable storage via local unlock (same password).

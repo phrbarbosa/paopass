@@ -1,5 +1,6 @@
 import * as opaque from "@serenity-kit/opaque";
 import type { DecryptPgp, Platform } from "@paopass/core";
+import { solveChallenge } from "./challenge.svelte.ts";
 import { IdbKV } from "./kv.ts";
 
 export const kv = new IdbKV();
@@ -10,6 +11,7 @@ export function platform(onSessionLost?: () => void): Platform {
     opaque: opaque,
     kv,
     onSessionLost,
+    challenge: solveChallenge,
   };
 }
 
