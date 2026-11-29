@@ -53,7 +53,7 @@ export const pt: Record<string, string> = {
   "Add to favorites": "Adicionar aos favoritos",
   "Add website": "Adicionar site",
   "Website {n} applies to": "Onde o site {n} vale",
-  "Whole domain and subdomains": "Domínio e todos os subdomínios",
+  "Whole domain and subdomains": "Domínio e subdomínios",
   "This address only": "Só este endereço",
   "Pages starting with this URL": "Páginas que começam com este endereço",
   "This exact page": "Só esta página exata",
@@ -767,6 +767,7 @@ export const pt: Record<string, string> = {
   "You'll need your master password and Secret Key to sign in here again.":
     "Você vai precisar da senha mestra e da Secret Key para entrar aqui de novo.",
   "You've reached your storage limit.": "Você atingiu seu limite de armazenamento.",
+  "Your account in five minutes (guide)": "Sua conta em cinco minutos (guia)",
   "Your account": "Sua conta",
   "Your administrator requires two-factor sign-in. Changes are blocked until you turn it on.":
     "Seu administrador exige entrada em dois fatores. Alterações ficam bloqueadas até você ligar.",

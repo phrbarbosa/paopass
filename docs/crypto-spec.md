@@ -1,6 +1,7 @@
 # PaoPass cryptography specification — v1
 
-Status: draft, implemented in `packages/core/src/crypto/`. Every construction here has
+Status: version 1, implemented in `packages/core/src/crypto/`; production data uses it, and the
+stored formats are frozen by golden vectors (§1.1). Not externally reviewed. Every construction here has
 test vectors or property tests in `packages/core/test/`. Any change to this document that
 alters bytes on the wire or at rest MUST bump the relevant version byte/label.
 
@@ -457,7 +458,10 @@ pnpm decrypt-export <file.ppx> [--out file.json | --out -] [--files <dir>]
 makes no network request, reads the password without echo (or from piped stdin), writes the
 JSON with mode 0600 without overwriting anything, and with `--files` writes each attachment to
 `<dir>/<vault>/<item>/<name>`. Its test decrypts a frozen export written by PaoPass
-(`scripts/test/fixtures/export-v1-files.ppx`) and the PPX1 golden vector.
+(`scripts/test/fixtures/export-v1-files.ppx`) and the PPX1 golden vector. On Node older than
+24.7 it falls back to `hash-wasm` for Argon2id (after `pnpm install`). Another implementation must
+support Argon2id with 4 lanes (`p = 4`): libsodium's `crypto_pwhash` fixes parallelism at 1 and
+can't read these files; the reference C implementation (for example Python's `argon2-cffi`) can.
 
 ## 7. Send links
 

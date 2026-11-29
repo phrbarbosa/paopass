@@ -165,7 +165,9 @@ phrbarbosa/paopass`). This is GitHub-hosted provenance in the style of SLSA Buil
    not claim Level 3.
 5. `gh release create --verify-tag` publishes the artifacts.
 
-The release workflow runs the full security pipeline (`pnpm run ci:full`) and the
+The release workflow runs the full security pipeline (`pnpm run ci:full`), checks that the
+committed security report and README badges come from a clean run of this code
+(`pnpm run check-report`: only documentation may have changed since), and runs the
 reproducibility check before it packages anything, so a tag that fails them produces no release.
 
 **Gaps**: no release has been tagged yet; extension packages are not signed by the browser stores

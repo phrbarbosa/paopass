@@ -21,7 +21,7 @@ Shorthand used below:
 ```sh
 cd apps/server
 export CFG="-c wrangler.production.jsonc"
-sql() { npx wrangler d1 execute paopass --remote $CFG --command "$1"; }
+sql() { npx wrangler d1 execute DB --remote $CFG --command "$1"; }
 NOW="CAST(strftime('%s','now') AS INTEGER) * 1000"   # timestamps in D1 are milliseconds
 ```
 
@@ -80,7 +80,7 @@ Before changing anything (it takes a minute):
 
 ```sh
 npx wrangler d1 time-travel info paopass $CFG            # note the current bookmark: you can return to this exact state
-npx wrangler d1 export paopass --remote $CFG --output incident-$(date +%F-%H%M).sql   # contains e-mails/IPs: encrypt it
+npx wrangler d1 export DB --remote $CFG --output incident-$(date +%F-%H%M).sql   # contains e-mails/IPs: encrypt it
 npx wrangler deployments list $CFG                      # which versions were deployed, when, by whom
 npx wrangler secret list $CFG                           # secret names only (values can't be read)
 ```
@@ -172,16 +172,18 @@ A rollback restores Worker code and configuration only; it does not undo D1 chan
 migrations. If you can't trust any recent version, redeploy from a verified checkout:
 
 ```sh
-git fetch --tags && git checkout v<known-good> && pnpm install --frozen-lockfile
+git fetch --tags && git checkout <known-good tag or commit> && pnpm install --frozen-lockfile
 pnpm --filter @paopass/server run deploy
 ```
 
-Check what browsers are being served against a release (or against your own reproducible build of
-the same commit and brand: `pnpm run repro`):
+Until the first tagged release, "known good" is a commit you verified yourself. Check what
+browsers are being served against a release tarball or, without one, against your own
+reproducible build of the same commit and brand (`pnpm run repro` writes it to
+`reports/repro/run1/`; use that folder as `rel` below):
 
 ```sh
 origin=https://pass.example.com
-mkdir -p rel && tar -xzf paopass-web-<tag>.tar.gz -C rel
+mkdir -p rel && tar -xzf paopass-web-<tag>.tar.gz -C rel   # or: rel=reports/repro/run1
 files="index.html sw.js theme-boot.js $(jq -r '.assets | keys[]' rel/build-info.json)"
 (cd rel && sha256sum $files) > release.sha256
 for f in $files; do printf '%s  %s\n' "$(curl -fsS "$origin/$f" | sha256sum | cut -d' ' -f1)" "$f"; done > served.sha256

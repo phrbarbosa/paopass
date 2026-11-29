@@ -5,24 +5,34 @@ Para quem usa o PaoPass na família. Aqui, **administrador** é quem cuida do se
 
 ## O que você guarda, e onde
 
-| O quê                  | Onde                                                    | Se perder                                                                                                               |
-| ---------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| **Senha mestra**       | só na sua cabeça                                        | Use o Kit de Recuperação (abaixo). Ninguém mais consegue trocá-la, nem o administrador.                                 |
-| **Kit de Emergência**  | impresso, em casa (tem a sua Secret Key)                | Qualquer aparelho em que você já entrou mostra a Secret Key de novo: Configurações → Segurança → Adicionar dispositivo. |
-| **Kit de Recuperação** | impresso, em outro lugar que não o do Kit de Emergência | Faça um novo em Configurações → Segurança → Kit de Recuperação enquanto ainda consegue entrar.                          |
+| O quê                  | Onde                                                    | Se perder                                                                                                                                                                                        |
+| ---------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Senha mestra**       | só na sua cabeça                                        | Use o Kit de Recuperação (abaixo). Ninguém mais consegue trocá-la, nem o administrador.                                                                                                          |
+| **Kit de Emergência**  | impresso, em casa (tem a sua Secret Key)                | Um aparelho em que você ainda está conectado gera um código de configuração que contém a sua Secret Key (Configurações → Segurança → Adicionar dispositivo); imprima e guarde onde estava o kit. |
+| **Kit de Recuperação** | impresso, em outro lugar que não o do Kit de Emergência | Faça um novo em Configurações → Segurança → Kit de Recuperação enquanto ainda consegue entrar.                                                                                                   |
 
-Sem a senha mestra, a Secret Key e um Kit de Recuperação, ninguém consegue abrir o seu cofre. É de
-propósito: é isso que o protege se o servidor for roubado.
+Se você esquecer a senha mestra e não tiver um Kit de Recuperação, ninguém consegue abrir o seu
+cofre, nem o administrador. É de propósito: é isso que o protege se o servidor for roubado.
 
 ## No dia a dia
 
-- No computador, use a **extensão do navegador**: clique nela numa página de login e escolha
-  **Preencher**, ou aperte **Ctrl+Shift+L**. O código dela não vem do servidor, por isso é o jeito
-  mais seguro.
+- No computador, use a **extensão do navegador** (o administrador instala para você): clique nela
+  numa página de login e escolha **Preencher**, ou aperte **Ctrl+Shift+L**. O código dela não vem
+  do servidor, por isso é o jeito mais seguro.
 - No celular, abra o cofre na web (dá para instalar como app), copie a senha e cole.
 - Quando a extensão sugerir um login "com nome parecido", **olhe a barra de endereço antes**.
   Sites falsos copiam o nome dos verdadeiros. O PaoPass nunca preenche uma sugestão sozinho e
-  pergunta antes de ligar um login a outro site.
+  sempre pergunta antes de ligar um login a um site novo.
+
+## Cofres da família
+
+Um cofre que alguém compartilhou com você aparece como **Não verificado** em cada aparelho novo,
+até você comparar os números de segurança com essa pessoa: você vê e preenche os logins, mas não
+salva nada nele. Abra o cofre, escolha **Comparar números de segurança** e ligue para a pessoa:
+ela lê o número dela em Configurações → Conta. Se for igual, marque **Os números são iguais**. Se
+for diferente, não salve nada ali e avise o administrador: o servidor pode ter sido alterado. O
+link de convite com que você criou a conta já confirma quem convidou você, nesse primeiro
+aparelho.
 
 ## Celular ou computador novo
 
@@ -32,32 +42,39 @@ aparelho novo, ou na extensão, e digite a senha mestra.
 
 ## Esqueceu a senha mestra
 
-Na tela de entrar ou de desbloquear, **Esqueceu a senha mestra?** pede a chave de recuperação
+Na tela de entrar ou de desbloquear do cofre na web, **Esqueceu a senha mestra?** pede a chave de recuperação
 (`PPR1-…`) do Kit de Recuperação. Você escolhe uma senha mestra nova e recebe uma Secret Key nova
-(imprima o Kit de Emergência novo); os outros aparelhos saem da conta e a verificação em duas
-etapas é desligada, então configure de novo. Seus dados continuam lá.
+(imprima o Kit de Emergência novo); os outros aparelhos saem da conta e a entrada em dois fatores
+é desligada, então configure de novo. Seus dados continuam lá.
 
 ## O que o administrador vê e não vê
 
 - **Não vê**: suas senhas, notas, cartões, arquivos, nem o nome dos seus itens. Tudo é cifrado no
   seu aparelho antes de sair dele.
-- **Vê**: seu e-mail, quantos itens você tem e quando mudaram, de quais cofres compartilhados você
-  participa, seus aliases de e-mail, e o IP e o navegador de cada entrada.
+- **Vê**: seu e-mail, quantos itens e arquivos você tem, o tamanho deles e quando mudaram, de quais
+  cofres compartilhados você participa, seus aliases de e-mail, os nomes dos seus aparelhos, e o
+  IP, o país e o navegador de cada entrada.
 - **Poderia, alterando o servidor**, mudar o código do cofre na web e capturar o que você digita
-  ali. A extensão não tem esse problema. Você confia isso ao administrador, assim como confia que
-  ele mantenha o servidor no ar.
+  ali. Um servidor alterado não consegue fazer isso na extensão, porque o código dela não vem do
+  servidor; mas quem gerou e instalou a sua extensão (normalmente o administrador) recebe a mesma
+  confiança. Você confia isso ao administrador, assim como confia que ele mantenha o servidor no
+  ar.
 
 ## Leve seus dados com você
 
 **Configurações → Importar e exportar**:
 
-- **Exportação cifrada** (`.ppx`): tudo, anexos incluídos, protegido por uma senha que você
-  escolhe. Dá para importar em qualquer servidor PaoPass, ou abrir num computador sem servidor
-  nenhum.
-- **Exportar para outro gerenciador**: um arquivo que o Bitwarden, o Proton Pass e o KeePassXC
-  importam. Ele não é cifrado: apague depois de usar.
+- **Baixar exportação criptografada** (`.ppx`): todos os itens que você pode ler, inclusive a
+  Lixeira, e seus arquivos anexos até 100 MiB no total (deixe **Incluir arquivos anexos** marcado;
+  arquivos maiores, baixe em cada item). Não entram: Sends, o registro de atividades e as
+  configurações da conta. Fica protegida por uma senha que você escolhe e dá para importar em
+  qualquer servidor PaoPass; alguém técnico também consegue abri-la sem servidor nenhum
+  (`decrypt-export`, no código-fonte).
+- **Exportar para outro gerenciador de senhas**: um arquivo no formato do Bitwarden, que o
+  Bitwarden, o Proton Pass e o KeePassXC importam. Ele não leva os anexos e não é criptografado:
+  apague depois de usar.
 
-De vez em quando, faça uma exportação cifrada e guarde junto com o Kit de Emergência.
+De vez em quando, faça uma exportação criptografada e guarde junto com o Kit de Emergência.
 
 ## E-mails de segurança
 

@@ -16,6 +16,7 @@ pnpm install                                                    # also installs 
 pnpm --silent --filter @paopass/server run gen-secrets > apps/server/.dev.vars
 pnpm --filter @paopass/server run db:local
 pnpm --filter @paopass/web build && pnpm --filter @paopass/server run dev   # http://localhost:8787
+pnpm --filter @paopass/web exec playwright install --with-deps chromium     # once, for end-to-end tests
 ```
 
 Run one package's tests with `pnpm --filter @paopass/core test` (or `@paopass/server`,

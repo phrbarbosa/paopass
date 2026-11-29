@@ -2,7 +2,9 @@
   import brand from "virtual:brand";
   import build from "virtual:build-info";
   import Section from "@paopass/ui/components/Section.svelte";
-  import { fmtDate, t } from "../../lib/i18n.svelte.ts";
+  import { fmtDate, i18n, t } from "../../lib/i18n.svelte.ts";
+  // The family guide lives with the source code (docs/using-paopass*.md).
+  const guideUrl = $derived(`${brand.sourceUrl.replace(/\/$/, "")}/blob/main/docs/using-paopass${i18n.lang === "pt" ? ".pt-BR" : ""}.md`);
 </script>
 
 <Section title={brand.name} icon="info">
@@ -33,13 +35,16 @@
   </p>
 </Section>
 
-{#if brand.supportUrl}
-  <Section title={t("Help")} icon="help">
+<Section title={t("Help")} icon="help">
+  <p class="small">
+    <a href={guideUrl} target="_blank" rel="noopener noreferrer">{t("Your account in five minutes (guide)")}</a>
+  </p>
+  {#if brand.supportUrl}
     <p class="small">
       <a href={brand.supportUrl} target="_blank" rel="noopener noreferrer">{t("Get help with {name}", { name: brand.name })}</a>
     </p>
-  </Section>
-{/if}
+  {/if}
+</Section>
 
 <style>
   .kv {

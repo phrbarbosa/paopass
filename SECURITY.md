@@ -9,10 +9,10 @@ standard. How it is built and what is known to be missing is documented in
 
 ## Supported versions
 
-| Version                    | Supported                |
-| -------------------------- | ------------------------ |
-| Latest release / `main`    | Yes                      |
-| Older releases and commits | No: update to the latest |
+| Version                                            | Supported                |
+| -------------------------------------------------- | ------------------------ |
+| `main` (and the latest release, once there is one) | Yes                      |
+| Older releases and commits                         | No: update to the latest |
 
 Until 1.0 there are no long-term branches; fixes land on `main` and in the next release.
 Instances that run older code are out of scope for reports that are already fixed on `main`.
@@ -112,8 +112,10 @@ If in doubt about whether something is allowed, ask in the advisory before doing
 
 ## Credit
 
-With your permission we credit you in the GitHub Security Advisory and in the release notes of the
-fix. A list of acknowledged researchers will be kept here.
+There is no bug bounty: we can offer credit and thanks, not money. With your permission we credit
+you in the GitHub Security Advisory and in the release notes of the fix. Fixes are announced as a
+GitHub Security Advisory and a release; operators are asked to watch the repository's releases
+and security alerts ([self-host.md](docs/self-host.md#updating)). A list of acknowledged researchers will be kept here.
 
 ### Hall of fame
 

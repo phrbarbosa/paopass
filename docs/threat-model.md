@@ -355,7 +355,8 @@ breach-check API.
 | `api.pwnedpasswords.com` (Have I Been Pwned) | web vault only: choosing a master password (when you leave the field) and Password health → Check | the first 5 hex characters of the password's SHA-1, with padded responses (k-anonymity)                       | Password health: don't run it. The master-password check runs on its own; sign-up still works if it fails |
 | The bot-check origin (Cloudflare Turnstile)  | only if the operator turned bot protection on: sign-in, sign-up, recovery and opening a Send      | what Turnstile collects to tell people from bots (see [Bot protection](#bot-protection-cloudflare-turnstile)) | operator's choice                                                                                         |
 
-The extension connects only to your instance.
+The extension connects only to your instance and, when the operator turned bot protection on,
+to the bot-check origin (which loads Cloudflare Turnstile) in its popup at sign-in.
 
 ## Review log
 
@@ -402,6 +403,12 @@ context. They are not independent in the audit sense and do not replace an exter
   and versions are pinned on that device across re-logins. Confirmations are per device: each
   new device of a member compares the owner's number again.
 
+- A server that withholds a key rotation from a member can keep that member writing under the old
+  vault key, and a removed member who kept that key could read those new items if the server
+  hands them over. Removal protects what members save after their device has seen the rotation.
+- An invite link carries the inviter's safety number. Whoever relays the link (a group chat, a
+  forwarded e-mail) could swap that number for another member's; the device then confirms that
+  member instead of the inviter. Send invite links over a channel you trust.
 - Offline guessing against a stolen device's local unlock copy (see above).
 - A member who leaves keeps whatever they already decrypted. Removing a member rotates the vault
   key automatically. When a member's account is deleted instead, the key is not rotated (there is

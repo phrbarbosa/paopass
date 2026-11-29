@@ -10,7 +10,7 @@
 import { execFileSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { stdin, stdout } from "node:process";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { backupName, parseBackupArgs } from "./lib/backup-args.mjs";
@@ -49,8 +49,11 @@ if (args.mode === "decrypt") {
   const d = createDecipheriv("aes-256-gcm", key, buf.subarray(20, 32), { authTagLength: 16 });
   d.setAuthTag(buf.subarray(buf.length - 16));
   const sql = gunzipSync(Buffer.concat([d.update(buf.subarray(32, buf.length - 16)), d.final()]));
-  writeFileSync(`${file}.sql`, sql, { mode: 0o600 });
-  console.log(`decrypted → ${file}.sql (restore: npx wrangler d1 execute <db> --remote --file ${file}.sql -c wrangler.production.jsonc)`);
+  const out = `${file}.sql`;
+  if (existsSync(out)) throw new Error(`${out} already exists; not overwriting it (move or delete it first)`);
+  writeFileSync(out, sql, { mode: 0o600, flag: "wx" });
+  console.log(`decrypted → ${out}`);
+  console.log(`restore: cd apps/server && npx wrangler d1 execute DB --remote --file ${resolve(out)} -c wrangler.production.jsonc`);
   process.exit(0);
 }
 

@@ -34,6 +34,8 @@ jobs:
           pnpm --filter @paopass/web exec playwright install --with-deps chromium
           pnpm --silent --filter @paopass/server run gen-secrets > apps/server/.dev.vars
           pnpm run ci:full
+      - name: The committed security report describes this code
+        run: pnpm run check-report
       - name: Build twice and compare (reproducibility check)
         run: pnpm run repro
       - name: Package artifacts

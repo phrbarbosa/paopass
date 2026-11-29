@@ -141,7 +141,10 @@ pnpm --filter @paopass/extension build
 ```
 
 - Chrome/Edge: `chrome://extensions` → Developer mode → **Load unpacked** →
-  `apps/extension/.output/chrome-mv3`.
+  `apps/extension/.output/chrome-mv3`. For other computers, `pnpm --filter @paopass/extension zip`
+  makes `apps/extension/.output/*-chrome.zip`: unzip it into a folder that stays put (for example
+  `Documents/PaoPass extension`) and load that. To update, replace that folder's contents and
+  click **Reload**. Loading it from a new folder creates a new extension that starts signed out.
 - Firefox, to try it: `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** →
   `apps/extension/.output/firefox-mv3/manifest.json`. It is removed when Firefox restarts.
 - Firefox, to keep it: regular Firefox only installs add-ons signed by Mozilla. Sign yours as
@@ -270,6 +273,12 @@ under the new key, see [key-management.md](security/key-management.md#totp-seeds
 
 ## Updating
 
+**Stay informed**: on GitHub, **Watch → Custom → Releases** and **Security alerts** for this
+repository. Security fixes are published as a GitHub security advisory and announced in a release;
+the target for a high-severity fix is that instances update within 7 days
+([vuln-management.md](security/vuln-management.md)). Until the first tagged release, update to the
+latest `main`.
+
 ```sh
 git pull && pnpm install
 pnpm --filter @paopass/server run db:migrate
@@ -285,7 +294,7 @@ computer ([step 6](#6-browser-extension)).
 
 - D1 **Time Travel** keeps 7 days of point-in-time history on the free plan (run from
   `apps/server`; replace `paopass` if you chose another database name):
-  `npx wrangler d1 time-travel restore paopass --timestamp <ISO time> -c wrangler.production.jsonc`.
+  `npx wrangler d1 time-travel restore DB --timestamp <ISO time> -c wrangler.production.jsonc`.
 - Off-site copy: `pnpm run backup` writes an encrypted copy of the database; copy the attachment
   bucket (R2) as well, and keep the instance secrets file offline. Procedures and restore drills:
   [backup-restore.md](security/backup-restore.md).
@@ -305,7 +314,8 @@ relies on it:
 4. Once a year, have everyone export their vault and check that it opens.
 
 If you invite people outside your household, you hold their e-mail, IP addresses and activity
-log as a data controller (LGPD/GDPR); tell them, and delete accounts you no longer need.
+log (kept 365 days) and may count as a data controller under LGPD/GDPR; tell them what is stored,
+and delete accounts you no longer need.
 
 ## Free-tier limits that matter
 

@@ -14,6 +14,7 @@ import { createInterface } from "node:readline/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseJsonc } from "../../../scripts/jsonc.mjs";
+import { parseSecretNames } from "./lib/secrets-plan.mjs";
 import { newSetupToken, removeSetupToken, saveSetupToken, setupTokenPath, signUpSteps } from "./lib/setup-token.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -56,8 +57,12 @@ function countUsers() {
   return n;
 }
 
-const hasSecret = () =>
-  wr(["secret", "list", "-c", "wrangler.production.jsonc"], { capture: true, allowFail: true }).includes("BOOTSTRAP_TOKEN");
+/** Whether the BOOTSTRAP_TOKEN secret exists. A listing that fails or can't be read stops here. */
+function hasSecret() {
+  const names = parseSecretNames(wr(["secret", "list", "--format", "json", "-c", "wrangler.production.jsonc"], { capture: true }));
+  if (!names) throw new Error("could not read the Worker's secret list; nothing was deleted");
+  return names.includes("BOOTSTRAP_TOKEN");
+}
 
 function deleteToken() {
   if (hasSecret()) {

@@ -1,8 +1,9 @@
 # Backup and restore
 
-What to back up for a PaoPass instance, how, how to restore, and how to rehearse it. Commands run
-from `apps/server/` with the instance config `wrangler.production.jsonc`; the database is called
-`paopass` unless you chose another name.
+What to back up for a PaoPass instance, how, how to restore, and how to rehearse it. `wrangler`
+commands run from `apps/server/` with the instance config `wrangler.production.jsonc` and name
+the database by its binding, `DB`, so they work whatever name you chose. `pnpm run backup` runs
+from the repository root and writes to `backups/` there (`../../backups/` from `apps/server/`).
 
 ## What makes up an instance
 
@@ -44,8 +45,8 @@ long as you notice within the window.
 ```sh
 npx wrangler d1 time-travel info paopass -c wrangler.production.jsonc                      # current bookmark (note it first)
 npx wrangler d1 time-travel info paopass --timestamp=2026-11-28T09:00:00Z -c wrangler.production.jsonc
-npx wrangler d1 time-travel restore paopass --timestamp=2026-11-28T09:00:00Z -c wrangler.production.jsonc
-npx wrangler d1 time-travel restore paopass --bookmark=<bookmark noted before> -c wrangler.production.jsonc   # undo
+npx wrangler d1 time-travel restore DB --timestamp=2026-11-28T09:00:00Z -c wrangler.production.jsonc
+npx wrangler d1 time-travel restore DB --bookmark=<bookmark noted before> -c wrangler.production.jsonc   # undo
 ```
 
 A restore replaces the whole database in place. Read [After any restore](#after-any-restore)
@@ -69,7 +70,7 @@ paper: if the instance is gone, so is your vault).
 To decrypt: `pnpm run backup --decrypt backups/paopass-<timestamp>.sql.ppb` writes
 `…sql.ppb.sql` (mode 600). Delete the plaintext when done.
 
-Without the script, `npx wrangler d1 export paopass --remote --output paopass-$(date +%F).sql
+Without the script, `npx wrangler d1 export DB --remote --output paopass-$(date +%F).sql
 -c wrangler.production.jsonc` gives the same SQL **unencrypted**; encrypt it yourself.
 
 ## R2 attachments
@@ -134,8 +135,9 @@ Use Time Travel to a timestamp just before the mistake. Then [after any restore]
 2. Create an empty database: `npx wrangler d1 create paopass-restore`.
 3. In `wrangler.production.jsonc`, point the `DB` binding at it (`database_name`, `database_id`).
 4. Load the export (it contains the schema and the `d1_migrations` table):
-   `npx wrangler d1 execute paopass-restore --remote --file backups/paopass-<timestamp>.sql.ppb.sql -c wrangler.production.jsonc`.
-5. Apply any newer migrations: `npx wrangler d1 migrations apply paopass-restore --remote -c wrangler.production.jsonc`
+   `npx wrangler d1 execute DB --remote --file ../../backups/paopass-<timestamp>.sql.ppb.sql -c wrangler.production.jsonc`
+   (from `apps/server/`; `DB` now points at `paopass-restore`).
+5. Apply any newer migrations: `npx wrangler d1 migrations apply DB --remote -c wrangler.production.jsonc`
    (or `pnpm --filter @paopass/server run db:migrate`, which targets the `DB` binding).
 6. Restore R2 if needed (`rclone copy ./backups/files-<date> paopass-r2:paopass-files` with a
    read-write token).
@@ -166,7 +168,7 @@ A restore brings back the **old security state** together with the old data:
 
 - Sessions and devices revoked after the restore point are live again, and old refresh tokens work.
   Revoke everything:
-  `npx wrangler d1 execute paopass --remote -c wrangler.production.jsonc --command "UPDATE sessions SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000 WHERE revoked_at IS NULL"`.
+  `npx wrangler d1 execute DB --remote -c wrangler.production.jsonc --command "UPDATE sessions SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000 WHERE revoked_at IS NULL"`.
 - Users who changed their master password, Recovery Kit or second factor after the restore point
   are back to the **previous** credentials (their devices hold the new local unlock). Tell them;
   they log in with the old password and change it again; a replaced Recovery Kit is valid again.
@@ -181,12 +183,12 @@ A restore brings back the **old security state** together with the old data:
 
 ## Restore drills
 
-| Drill              | How often    | Steps                                                                                                                                                                                                                                             | Proves                                        |
-| ------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| Backup readability | Every backup | Decrypt the file; check the SQL contains the `CREATE TABLE` statements and your `users` rows. Delete the plaintext.                                                                                                                               | Passphrase and file are good                  |
-| Data restore       | Quarterly    | Load the decrypted SQL into a local database (`npx wrangler d1 execute paopass --local --file …`) and compare `SELECT COUNT(*)` of `users`, `items`, `attachments` with production; spot-check that every `attachments.id` exists in the R2 copy. | Backup completeness                           |
-| Full procedure     | Yearly       | On a throwaway instance (its own domain, e.g. `drill.example.com`): create an account and items, back up D1 + R2, delete the database and bucket contents, restore with procedure B, log in.                                                      | You can execute B under pressure              |
-| Secrets custody    | Yearly       | Check that the offline copies of `OPAQUE_SERVER_SETUP` and `TOKEN_KEY` exist and are readable. Cloudflare never shows secret values, so the only end-to-end test is the full-procedure drill done with copies kept the same way.                  | The restore isn't blocked by a missing secret |
+| Drill              | How often    | Steps                                                                                                                                                                                                                                        | Proves                                        |
+| ------------------ | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| Backup readability | Every backup | Decrypt the file; check the SQL contains the `CREATE TABLE` statements and your `users` rows. Delete the plaintext.                                                                                                                          | Passphrase and file are good                  |
+| Data restore       | Quarterly    | Load the decrypted SQL into a local database (`npx wrangler d1 execute DB --local --file …`) and compare `SELECT COUNT(*)` of `users`, `items`, `attachments` with production; spot-check that every `attachments.id` exists in the R2 copy. | Backup completeness                           |
+| Full procedure     | Yearly       | On a throwaway instance (its own domain, e.g. `drill.example.com`): create an account and items, back up D1 + R2, delete the database and bucket contents, restore with procedure B, log in.                                                 | You can execute B under pressure              |
+| Secrets custody    | Yearly       | Check that the offline copies of `OPAQUE_SERVER_SETUP` and `TOKEN_KEY` exist and are readable. Cloudflare never shows secret values, so the only end-to-end test is the full-procedure drill done with copies kept the same way.             | The restore isn't blocked by a missing secret |
 
 A local database can't be used to log in with production accounts: the local origin differs from
 `INSTANCE_ORIGIN`, which is bound into every OPAQUE record. Data checks work; login checks need the
