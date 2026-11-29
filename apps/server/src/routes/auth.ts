@@ -8,7 +8,17 @@ import { requireTwoFactor, sessionMaxMs } from "../lib/config.ts";
 import { ApiError } from "../lib/errors.ts";
 import { identifiers, opaqueInput, opaqueServer } from "../lib/opaque.ts";
 import { requestBodyHash, verifyProof } from "../lib/proof.ts";
-import { LIMITS, beginLogin, consumeOnceAt, enforce, enforceBackoff, ipKey, loginFailed, trustPair } from "../lib/ratelimit.ts";
+import {
+  LIMITS,
+  beginLogin,
+  consumeOnceAt,
+  enforce,
+  enforceAccount,
+  enforceBackoff,
+  ipKey,
+  loginFailed,
+  trustPair,
+} from "../lib/ratelimit.ts";
 import { SEALED_KEY_MAX, b64u, deviceName, email, json, p256Jwk, publicKeys, uuid } from "../lib/schema.ts";
 import { disconnectSockets } from "../lib/notify.ts";
 import { newSession } from "../lib/sessions.ts";
@@ -470,7 +480,6 @@ auth.post("/refresh", async (c) => {
   const body = await json(c.req.raw, Refresh);
   // Something that can't be a refresh token is refused before it costs a limiter call.
   if (!REFRESH_TOKEN.test(body.refreshToken)) throw new ApiError("unauthorized", "invalid refresh token");
-  await enforce(c.env, "refresh:ip", ipKey(c.req.raw), LIMITS.refresh);
   const db = c.env.DB;
   const hash = await sha256b64u(body.refreshToken);
   const row = await db
@@ -496,6 +505,9 @@ auth.post("/refresh", async (c) => {
     }>();
   const ts = now();
   if (!row) {
+    // Only unknown tokens spend the per-IP limiter (a Durable Object call): a device's routine
+    // refresh costs none, so devices stay signed in even if a flood used up the DO quota.
+    await enforce(c.env, "refresh:ip", ipKey(c.req.raw), LIMITS.refresh);
     // A rotated-out token was presented again: someone else holds a copy. Kill the session.
     const stolen = await db
       .prepare("UPDATE sessions SET revoked_at = ? WHERE prev_refresh_hash = ? AND revoked_at IS NULL RETURNING id, user_id, device_id")
@@ -508,6 +520,7 @@ auth.post("/refresh", async (c) => {
     }
     throw new ApiError("unauthorized", "invalid refresh token");
   }
+  await enforceAccount(c.env, row.user_id);
   const idle = ts - row.last_used_at > SESSION_IDLE_MS;
   if (row.revoked_at || row.device_revoked || row.disabled_at || row.expires_at < ts || idle) {
     throw new ApiError("unauthorized", "session ended");

@@ -192,6 +192,51 @@ describe("cheap refusals cost no Durable Object call", () => {
     expect(r.status).toBe(401);
     expect(await touched(`refresh:ip:${ip}`)).toBe(false);
   });
+
+  it("a device's routine refresh costs no limiter call (it keeps working if the DO quota is gone); unknown tokens do", async () => {
+    const o = await owner();
+    const ip = freshIp();
+    const body = JSON.stringify({ refreshToken: o.session.refreshToken });
+    const r = await call("/auth/refresh", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": ip,
+        "PP-Proof": await o.device.proof("POST", "https://pass.test/api/v1/auth/refresh", o.session.refreshToken, undefined, body),
+      },
+      body,
+    });
+    expect(r.status).toBe(200);
+    const next = await r.json<{ accessToken: string; refreshToken: string }>();
+    o.session = { accessToken: next.accessToken, refreshToken: next.refreshToken };
+    expect(await touched(`refresh:ip:${ip}`)).toBe(false);
+
+    expect((await post("/auth/refresh", { refreshToken: `ppr1.${"A".repeat(43)}` }, ip)).status).toBe(401);
+    expect(await touched(`refresh:ip:${ip}`)).toBe(true);
+  });
+
+  it("a key that is already refused is answered from memory, not with another DO call", async () => {
+    await opaque.ready;
+    const ip = freshIp();
+    const count = () =>
+      runInDurableObject(limiter(`login:ip:${ip}`), async (_i, state) => (await state.storage.get<{ count: number }>("b"))?.count);
+    const attempt = () =>
+      post(
+        "/auth/login/start",
+        { email: "flood@example.com", startLoginRequest: opaque.client.startLogin({ password: "x" }).startLoginRequest },
+        ip,
+      );
+    for (let i = 0; i < 30; i++) await attempt();
+    const refused = await attempt();
+    expect(refused.status).toBe(429);
+    expect(await count()).toBe(31);
+    for (let i = 0; i < 5; i++) {
+      const r = await attempt();
+      expect(r.status).toBe(429);
+      expect(Number(r.headers.get("Retry-After"))).toBeGreaterThan(0);
+    }
+    expect(await count()).toBe(31);
+  });
 });
 
 describe("client IP for rate limits", () => {
