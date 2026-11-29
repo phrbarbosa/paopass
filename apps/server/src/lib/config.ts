@@ -48,9 +48,11 @@ export function configProblem(env: AppEnv): string | null {
     problem = "The TOKEN_KEY secret is missing or shorter than 32 bytes (base64url). Generate it with the setup script.";
   } else if (env.TOKEN_KEY_PREVIOUS?.trim() && base64urlBytes(env.TOKEN_KEY_PREVIOUS.trim()) < MIN_TOKEN_KEY_BYTES) {
     problem = "TOKEN_KEY_PREVIOUS is set but shorter than 32 bytes (base64url). Set it to the old TOKEN_KEY or delete it.";
-  } else if (!!chOrigin !== chSecret) {
-    // Half a configuration must not silently mean "no bot protection".
-    problem = "Bot protection needs both CHALLENGE_ORIGIN and the TURNSTILE_SECRET secret (or neither). Run the setup script again.";
+  } else if (chOrigin && !chSecret) {
+    // A challenge origin without its secret must not silently mean "no bot protection". (The
+    // secret alone does nothing: that is how the setup script enables and disables the feature
+    // without an outage, uploading the secret before the deploy that sets CHALLENGE_ORIGIN.)
+    problem = "CHALLENGE_ORIGIN is set but the TURNSTILE_SECRET secret is missing. Upload it or clear CHALLENGE_ORIGIN.";
   } else if (
     chOrigin &&
     (!chUrl ||

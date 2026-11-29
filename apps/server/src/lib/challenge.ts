@@ -3,8 +3,8 @@
  * (risk R13): a Cloudflare Turnstile token, obtained on the separate challenge origin
  * (apps/challenge) and sent in the `PP-Challenge` header, verified with Siteverify.
  *
- * Off unless both CHALLENGE_ORIGIN and TURNSTILE_SECRET are set (configProblem refuses half a
- * configuration). Callers run it after the cheap request validation and before any Durable
+ * Off unless both CHALLENGE_ORIGIN and TURNSTILE_SECRET are set (configProblem refuses an origin
+ * without its secret). Callers run it after the cheap request validation and before any Durable
  * Object or D1 call, so a request without a valid token costs nothing but the Worker request.
  */
 import type { Context } from "hono";

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // External, low-intensity check of a deployed instance — what an attacker sees from outside.
 //
-//   pnpm run audit:prod vault.example.com [--workers-dev <account-subdomain>] [--alias-domain <domain>]
+//   pnpm run audit:prod vault.example.com [--workers-dev <account-subdomain>] [--alias-domain <domain>] [--challenge-host <host>]
 //
 // Sends about 30 ordinary requests (no brute force, no login attempts, nothing that consumes
 // rate-limit buckets of real accounts) and a few public DNS queries. Writes
@@ -15,11 +15,19 @@ import { connect } from "node:tls";
 const args = process.argv.slice(2);
 const host = (args.find((a) => !a.startsWith("--")) ?? "").toLowerCase();
 if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host)) {
-  console.error("usage: pnpm run audit:prod <vault hostname> [--workers-dev <account-subdomain>] [--alias-domain <domain>]");
+  console.error(
+    "usage: pnpm run audit:prod <vault hostname> [--workers-dev <account-subdomain>] [--alias-domain <domain>] [--challenge-host <host>]",
+  );
   process.exit(2);
 }
 const wdIdx = args.indexOf("--workers-dev");
 const workersDev = wdIdx >= 0 ? args[wdIdx + 1] : "";
+const chIdx = args.indexOf("--challenge-host");
+const challengeHost = (chIdx >= 0 ? (args[chIdx + 1] ?? "") : "").toLowerCase();
+if (chIdx >= 0 && !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(challengeHost)) {
+  console.error("--challenge-host needs the bot-check hostname, e.g. verify.example.com");
+  process.exit(2);
+}
 const base = `https://${host}`;
 const results = [];
 const check = (area, name, status, detail = "") => {
@@ -178,14 +186,102 @@ check(
     : `${contact || "missing"} is not reachable (private repository?) — set SECURITY_CONTACT`,
 );
 const inst = await req("/api/v1/instance");
+const instText = inst.ok ? await inst.text() : "";
 check(
   "Disclosure",
   "instance endpoint exposes only public data",
   inst.ok ? "info" : "warn",
-  inst.ok ? (await inst.text()).slice(0, 200) : `HTTP ${inst.status}`,
+  inst.ok ? instText.slice(0, 200) : `HTTP ${inst.status}`,
 );
 const map = await req("/assets/index.js.map");
 check("Disclosure", "no source maps served", (map.headers.get("content-type") ?? "").includes("json") ? "warn" : "pass");
+
+// Bot protection (Cloudflare Turnstile on its own origin), when the instance uses it
+if (challengeHost) {
+  const chOrigin = `https://${challengeHost}`;
+  const advertised = inst.ok ? (JSON.parse(instText || "{}").features?.challenge ?? null) : null;
+  check("Bot check", "instance advertises the challenge origin", advertised === chOrigin ? "pass" : "fail", String(advertised));
+  const frameSrc = /(?:^|;)\s*frame-src ([^;]*)/.exec(csp)?.[1]?.trim() ?? "";
+  check("Bot check", "vault CSP frames only the challenge origin", frameSrc === chOrigin ? "pass" : "fail", frameSrc || "no frame-src");
+  const noToken = await req("/api/v1/auth/login/start", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "audit-probe@example.invalid", startLoginRequest: "AAAA" }),
+  });
+  const noTokenBody = await noToken.json().catch(() => ({}));
+  check(
+    "Bot check",
+    "login/start without a token is refused before any work",
+    noToken.status === 403 && noTokenBody.error === "challenge_required" ? "pass" : "fail",
+    `HTTP ${noToken.status} ${noTokenBody.error ?? ""}`,
+  );
+  const ch = (path) => fetch(`${chOrigin}${path}`, { redirect: "manual", signal: AbortSignal.timeout(15000) });
+  const pageRes = await ch(`/?action=login&parent=${encodeURIComponent(base)}`);
+  const pageHtml = pageRes.ok ? await pageRes.text() : "";
+  check(
+    "Bot check",
+    "challenge page loads for the vault",
+    pageRes.status === 200 && pageHtml.includes("/challenge.js") ? "pass" : "fail",
+    `HTTP ${pageRes.status}`,
+  );
+  const chCsp = pageRes.headers.get("content-security-policy") ?? "";
+  const ancestors = /(?:^|;)\s*frame-ancestors ([^;]*)/.exec(chCsp)?.[1]?.trim().split(/\s+/) ?? [];
+  check(
+    "Bot check",
+    "challenge CSP frame-ancestors = vault + extension pages",
+    ancestors.length === 3 && ancestors.includes(base) && ancestors.includes("chrome-extension:") && ancestors.includes("moz-extension:")
+      ? "pass"
+      : "fail",
+    ancestors.join(" ") || "missing",
+  );
+  for (const d of [
+    "default-src 'none'",
+    "script-src 'self' https://challenges.cloudflare.com",
+    "frame-src https://challenges.cloudflare.com",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ])
+    check("Bot check", `challenge CSP ${d}`, chCsp.includes(d) ? "pass" : "fail");
+  check("Bot check", "challenge CSP has no unsafe-inline/unsafe-eval", /unsafe-inline|'unsafe-eval'|\*/.test(chCsp) ? "fail" : "pass");
+  const chHsts = Number(/max-age=(\d+)/.exec(pageRes.headers.get("strict-transport-security") ?? "")?.[1] ?? 0);
+  check("Bot check", "challenge HSTS ≥ 1 year", chHsts >= 31536000 ? "pass" : "fail");
+  for (const [k, v] of [
+    ["referrer-policy", "no-referrer"],
+    ["x-content-type-options", "nosniff"],
+    ["cache-control", "no-store"],
+    ["cross-origin-resource-policy", "cross-origin"],
+    ["cross-origin-embedder-policy", "require-corp"],
+  ])
+    check(
+      "Bot check",
+      `challenge ${k}: ${v}`,
+      (pageRes.headers.get(k) ?? "").toLowerCase() === v ? "pass" : "fail",
+      pageRes.headers.get(k) ?? "missing",
+    );
+  check(
+    "Bot check",
+    "challenge page sends no X-Frame-Options (framed by the vault)",
+    pageRes.headers.get("x-frame-options") ? "fail" : "pass",
+  );
+  const evilParent = await ch(`/?action=login&parent=${encodeURIComponent("https://evil.example")}`);
+  const evilHtml = await evilParent.text();
+  check(
+    "Bot check",
+    "challenge page refuses another parent (no script)",
+    evilParent.status === 400 && !evilHtml.includes("<script") ? "pass" : "fail",
+    `HTTP ${evilParent.status}`,
+  );
+  const js = await ch("/challenge.js");
+  check(
+    "Bot check",
+    "challenge script served by the Worker",
+    js.status === 200 && (js.headers.get("content-type") ?? "").startsWith("text/javascript") ? "pass" : "fail",
+    `HTTP ${js.status}`,
+  );
+  let other = 0;
+  for (const p of ["/index.html", "/api/v1/health", "/.env", "/challenge.js.map", "/admin"]) if ((await ch(p)).status !== 404) other++;
+  check("Bot check", "anything else on the challenge host is 404", other ? "fail" : "pass", other ? `${other} paths answered` : "");
+} else check("Bot check", "challenge host", "info", "pass --challenge-host <host> if the instance uses bot protection");
 
 // Alternate hostnames that would bypass the zone's WAF rules
 if (workersDev) {

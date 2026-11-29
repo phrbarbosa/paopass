@@ -153,6 +153,7 @@ const steps = [
       const ui = sh("pnpm", ["--filter", "@paopass/ui", "run", "test"], { id: "unit" });
       const web = sh("pnpm", ["--filter", "@paopass/web", "run", "test"], { id: "unit" });
       const ext = sh("pnpm", ["--filter", "@paopass/extension", "run", "test"], { id: "unit" });
+      const challenge = sh("pnpm", ["--filter", "@paopass/challenge", "run", "test"], { id: "unit" });
       const count = (s) => Number(s.match(/Tests\s+(\d+) passed/)?.[1] ?? 0);
       const cov = readJson(join(root, "packages/core/coverage/coverage-summary.json"));
       const crypto = Object.entries(cov ?? {}).filter(([k]) => k.includes("/src/crypto/"));
@@ -160,9 +161,9 @@ const steps = [
         const t = crypto.reduce((a, [, v]) => [a[0] + v[key].covered, a[1] + v[key].total], [0, 0]);
         return t[1] ? (100 * t[0]) / t[1] : 0;
       };
-      const tests = [core, server, ui, web, ext].reduce((n, r) => n + count(r.stdout), 0);
+      const tests = [core, server, ui, web, ext, challenge].reduce((n, r) => n + count(r.stdout), 0);
       return {
-        status: [core, server, ui, web, ext].every((r) => r.code === 0) ? "pass" : "fail",
+        status: [core, server, ui, web, ext, challenge].every((r) => r.code === 0) ? "pass" : "fail",
         findings: zero(),
         metric: `${tests} tests; crypto coverage ${sum("lines").toFixed(1)}% lines / ${sum("branches").toFixed(1)}% branches`,
         data: { tests, cryptoLines: sum("lines"), cryptoBranches: sum("branches"), coreLines: cov?.total?.lines?.pct },
@@ -346,14 +347,35 @@ const steps = [
   // ------------------------------------------------------------- full
   {
     id: "build",
-    title: "Production build (web vault + extension Chrome/Firefox)",
+    title: "Production build (web vault + extension Chrome/Firefox + challenge Worker bundle)",
     category: "Build",
     tool: "Vite / WXT",
     stage: "full",
     run: () => {
       const a = sh("pnpm", ["--filter", "@paopass/web", "run", "build"], { id: "build" });
       const b = sh("pnpm", ["--filter", "@paopass/extension", "run", "build"], { id: "build" });
-      return { status: a.code === 0 && b.code === 0 ? "pass" : "fail", findings: zero() };
+      // The vault with bot protection on: the CSP gains exactly one frame-src (vite/challenge.ts).
+      const c = sh("pnpm", ["--filter", "@paopass/web", "exec", "vite", "build", "--outDir", join(out, "web-challenge"), "--emptyOutDir"], {
+        id: "build",
+        env: { PAOPASS_CHALLENGE_ORIGIN: "https://verify.example.com" },
+      });
+      let csp = false;
+      try {
+        csp = readFileSync(join(out, "web-challenge/_headers"), "utf8").includes(
+          "frame-src https://verify.example.com; frame-ancestors 'none'",
+        );
+      } catch {
+        /* build failed */
+      }
+      // Bundle the challenge Worker without deploying (checks the Text rule for its page script).
+      const d = sh(
+        "pnpm",
+        ["--filter", "@paopass/challenge", "exec", "wrangler", "deploy", "--dry-run", "--outdir", join(out, "challenge-build")],
+        {
+          id: "build",
+        },
+      );
+      return { status: [a, b, c, d].every((r) => r.code === 0) && csp ? "pass" : "fail", findings: zero() };
     },
   },
   {
@@ -525,6 +547,21 @@ const steps = [
     },
   },
   {
+    id: "e2e-turnstile",
+    title: "End-to-end bot protection: real Turnstile widget (test keys) in vault, Send page and popup",
+    category: "Tests",
+    tool: "Playwright",
+    stage: "full",
+    // Needs internet access to challenges.cloudflare.com (and Playwright's Firefox): opt in.
+    run: () => {
+      if (process.env.PW_TURNSTILE !== "1") return { status: "skip", findings: zero(), metric: "set PW_TURNSTILE=1 to run" };
+      const r = sh("pnpm", ["--filter", "@paopass/web", "exec", "playwright", "test", "-c", "playwright.turnstile.config.ts"], {
+        id: "e2e-turnstile",
+      });
+      return exitResult(r, { metric: `${r.stdout.match(/(\d+) passed/)?.[1] ?? 0} scenarios` });
+    },
+  },
+  {
     id: "zap",
     title: "DAST: OWASP ZAP baseline (web vault) + API scan (all API routes)",
     category: "DAST",
@@ -638,6 +675,7 @@ function localVersion(id) {
     unit: "vitest",
     e2e: "@playwright/test",
     "e2e-ext": "@playwright/test",
+    "e2e-turnstile": "@playwright/test",
     "web-ext": "web-ext",
     mutation: "@stryker-mutator/core",
     build: "vite",

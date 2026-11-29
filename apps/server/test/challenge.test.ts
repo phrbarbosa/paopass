@@ -101,6 +101,9 @@ describe("bot protection off (default)", () => {
     const seen = stubSiteverify(() => good("login"));
     const b = await bodies();
     const r = await send({ INSTANCE_ORIGIN: INSTANCE }, "/auth/login/start", b.login);
+    // The secret alone (uploaded before the deploy that sets CHALLENGE_ORIGIN) changes nothing.
+    const secretOnly = await send({ INSTANCE_ORIGIN: INSTANCE, TURNSTILE_SECRET: PROD_SECRET }, "/auth/login/start", b.login);
+    expect(secretOnly.status).toBe(200);
     expect(r.status).toBe(200);
     const inst = await app.fetch(new Request(`${INSTANCE}/api/v1/instance`), { ...(env as unknown as AppEnv), INSTANCE_ORIGIN: INSTANCE });
     const features = (await inst.json<{ features: Record<string, unknown> }>()).features;
@@ -108,10 +111,9 @@ describe("bot protection off (default)", () => {
     expect(seen).toHaveLength(0);
   });
 
-  it("refuses to run with half a configuration or the vault's own origin", async () => {
+  it("refuses to run with an origin but no secret, a bad origin or the vault's own origin", async () => {
     for (const bad of [
       { INSTANCE_ORIGIN: INSTANCE, CHALLENGE_ORIGIN: CHALLENGE },
-      { INSTANCE_ORIGIN: INSTANCE, TURNSTILE_SECRET: PROD_SECRET },
       { ...ON, CHALLENGE_ORIGIN: INSTANCE },
       { ...ON, CHALLENGE_ORIGIN: "http://verify.example" },
       { ...ON, CHALLENGE_ORIGIN: "https://verify.example/path" },

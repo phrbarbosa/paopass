@@ -27,7 +27,8 @@ export interface AppEnv extends Omit<Env, StringVars | "ACCOUNT_LIMITER"> {
   ATTACHMENT_QUOTA_MB?: string;
   /**
    * Bot protection (Cloudflare Turnstile), optional: origin of the challenge page (apps/challenge),
-   * e.g. https://verify.example.com, and the widget's secret key. Both or neither.
+   * e.g. https://verify.example.com, and the widget's secret key. The origin without the secret is
+   * refused as misconfigured; the secret without the origin does nothing.
    */
   CHALLENGE_ORIGIN?: string;
   TURNSTILE_SECRET?: string;
