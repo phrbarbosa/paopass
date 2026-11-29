@@ -12,7 +12,7 @@
     "sign:firefox": "node scripts/sign-firefox.mjs",
     "typecheck": "wxt prepare && node -e \"require('fs').rmSync('.svelte-check',{recursive:true,force:true})\" && svelte-check --tsgo --tsconfig ./tsconfig.json",
     "pretest": "wxt prepare",
-    "test": "vitest run"
+    "test": "vitest run && node --test \"scripts/lib/*.test.mjs\""
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",

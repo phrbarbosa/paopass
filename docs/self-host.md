@@ -142,7 +142,11 @@ pnpm --filter @paopass/extension build
      `WEB_EXT_API_KEY=user:…` and `WEB_EXT_API_SECRET=…` on two lines.
   3. Run `pnpm --filter @paopass/extension run sign:firefox`, then in Firefox open
      `about:addons` → gear icon → **Install Add-on From File…** and pick the `.xpi` it prints.
-     Every new upload needs a new `version` in `apps/extension/package.json`.
+     Every new upload needs a new `version` in `apps/extension/package.json`. Add-on IDs are
+     unique across all of addons.mozilla.org, so the first run gives your build an ID of its own
+     (`{…}`, saved in `apps/extension/.gecko-id`, gitignored; or set `PAOPASS_GECKO_ID`) instead
+     of `paopass@paopass.dev`, which is reserved for an official listing. Keep that file: Firefox
+     only updates an installed add-on from a build with the same ID.
 
 Open the popup, enter `https://pass.example.com`, then log in with e-mail, master password and
 Secret Key (or a `PPS1-` setup code from Settings → Add a device in the web vault). Shortcut:

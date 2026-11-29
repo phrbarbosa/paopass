@@ -25,4 +25,5 @@ backups/
 /release/
 .svelte-kit/
 apps/server/instance-secrets-*.json
+apps/extension/.gecko-id
 .sota/

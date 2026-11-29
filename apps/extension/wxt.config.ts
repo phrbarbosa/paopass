@@ -4,6 +4,13 @@ import { defineConfig } from "wxt";
 // output directory, so a shipped build can never contain the shortened value.
 const e2e = !!process.env.WXT_CLIP_CLEAR_MS;
 
+// Firefox add-on ID. AMO requires it to be unique across all developers: paopass@paopass.dev is
+// reserved for an official listing, and `run sign:firefox` builds with each operator's own ID
+// (PAOPASS_GECKO_ID, generated once into apps/extension/.gecko-id by scripts/sign-firefox.mjs).
+const geckoId = process.env.PAOPASS_GECKO_ID?.trim() || "paopass@paopass.dev";
+if (!/^(\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}|[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+)$/i.test(geckoId))
+  throw new Error(`PAOPASS_GECKO_ID "${geckoId}" is not a Firefox add-on ID ({GUID} or name@domain)`);
+
 export default defineConfig({
   modules: ["@wxt-dev/module-svelte"],
   outDir: e2e ? ".output/e2e" : ".output",
@@ -62,7 +69,7 @@ export default defineConfig({
     ...(browser === "firefox"
       ? {
           browser_specific_settings: {
-            gecko: { id: "paopass@paopass.dev", strict_min_version: "140.0", data_collection_permissions: { required: ["none"] } },
+            gecko: { id: geckoId, strict_min_version: "140.0", data_collection_permissions: { required: ["none"] } },
           },
         }
       : {}),
