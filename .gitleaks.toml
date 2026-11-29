@@ -37,7 +37,6 @@ paths = [
   '''security/semgrep/paopass\.ts''',
   # Frozen v1 golden vectors: synthetic keys generated for the test, never used by an account.
   '''packages/core/test/fixtures/v1-golden\.json''',
-  '''scripts/test/fixtures/.*''',
 ]
 regexes = [
   '''PP1-00000-00000-00000-00000-00000-0000''',
