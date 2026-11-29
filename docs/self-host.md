@@ -88,13 +88,14 @@ Secret Key. Shortcut: **Ctrl+Shift+L** fills the login for the current site.
 
 Vars in `wrangler.production.jsonc`:
 
-| Var                | Default                                  | Meaning                                                                |
-| ------------------ | ---------------------------------------- | ---------------------------------------------------------------------- |
-| `INSTANCE_NAME`    | `PaoPass`                                | Shown in `/api/v1/instance`, alert e-mails and as WebAuthn RP name.    |
-| `SECURITY_CONTACT` | the project's GitHub security advisories | `Contact:` of `/.well-known/security.txt` (URL or e-mail).             |
-| `SESSION_MAX_DAYS` | `90`                                     | Absolute session lifetime; sessions also end after 14 days unused.     |
-| `REQUIRE_2FA`      | `false`                                  | `true`: accounts without TOTP or a security key can only read data.    |
-| `INSTANCE_ORIGIN`  | set by the setup script                  | Must be `https://…` (the API refuses to run otherwise, but localhost). |
+| Var                | Default                                  | Meaning                                                                                                                                                   |
+| ------------------ | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INSTANCE_NAME`    | `PaoPass`                                | Shown in `/api/v1/instance`, alert e-mails and as WebAuthn RP name.                                                                                       |
+| `ALERT_FROM`       | empty (alerts off)                       | Sender of security alerts; a domain with Email Routing. **Set it.**                                                                                       |
+| `SECURITY_CONTACT` | the project's GitHub security advisories | `Contact:` of `/.well-known/security.txt` (URL or e-mail). Set your own: the project can't act on your instance, and a private repository is unreachable. |
+| `SESSION_MAX_DAYS` | `90`                                     | Absolute session lifetime; sessions also end after 14 days unused.                                                                                        |
+| `REQUIRE_2FA`      | `false`                                  | `true`: accounts without TOTP or a security key can only read data.                                                                                       |
+| `INSTANCE_ORIGIN`  | set by the setup script                  | Must be `https://…` (the API refuses to run otherwise, but localhost).                                                                                    |
 
 Rotating `TOKEN_KEY`: set the old value as the secret `TOKEN_KEY_PREVIOUS`, put a new
 `TOKEN_KEY`, deploy, and delete `TOKEN_KEY_PREVIOUS` only after the daily cron has logged
@@ -155,6 +156,31 @@ a longer period (for example **60 requests per minute**, block for 10 minutes). 
 still apply behind the rule; the rule only keeps cheap floods off your quota. Check the
 Security → Events log after enabling it, and raise the threshold if legitimate sign-ins are
 blocked (for instance many users behind one carrier-grade NAT).
+
+## Harden the zone and check from outside
+
+The setup script serves the Worker only on your custom domain (`workers_dev` and
+`preview_urls` off; the Worker also answers 421 on any other hostname), so the rule above can't be
+bypassed. The rest is zone and account configuration that code can't enforce:
+
+| Where (Cloudflare dashboard)                 | Setting                                                                                                    |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| SSL/TLS → Overview                           | **Full (strict)** (the custom domain is served by the Worker, so this mainly protects other hosts)         |
+| SSL/TLS → Edge Certificates                  | Always Use HTTPS on, Minimum TLS Version **1.2** or 1.3, HSTS optional (the vault already sends it)        |
+| DNS → Records                                | **CAA** records limiting issuance to the CAs Cloudflare uses (Cloudflare adds its CAs when you create one) |
+| DNS → Settings                               | **DNSSEC** on, then add the DS record at your registrar                                                    |
+| Security → WAF                               | the rate-limiting rule above                                                                               |
+| Security → Bots                              | leave **Bot Fight Mode off**: it challenges the extension's and the PWA's API calls and can't be scoped    |
+| Email → Email Routing                        | enabled on the alias domain (MX records) and on the domain of `ALERT_FROM`                                 |
+| My Profile → Authentication / Manage Account | hardware-key 2FA on every account member, few members, API tokens scoped to this zone and account          |
+
+Then run the external check (about 30 ordinary requests and public DNS queries; no login attempts):
+
+```sh
+pnpm run audit:prod <vault host> --alias-domain <alias domain> [--workers-dev <account subdomain>]
+```
+
+It writes `reports/prod-audit-<host>.md` (gitignored). Run it after every change to the zone.
 
 ## Troubleshooting
 

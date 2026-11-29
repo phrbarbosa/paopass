@@ -143,6 +143,7 @@ pnpm --filter @paopass/extension run dev                                     # e
 pnpm run ci           # quick gate: config, format, lint, i18n, types, tests, secrets, SCA, SAST, Actions
 pnpm run ci:full      # + builds, reproducibility, SBOM, licenses, web-ext, e2e + axe, ZAP, mutation (needs Docker)
 pnpm run report       # regenerate docs/security/report.md and the badges above
+pnpm run audit:prod <host>   # low-intensity external check of a deployed instance (TLS, headers, guards, DNS, mail)
 ```
 
 ## Free-tier budget

@@ -13,6 +13,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { resolveMx } from "node:dns/promises";
 import { createInterface } from "node:readline/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,10 +37,35 @@ const wr = (args, opts = {}) => {
 console.log("PaoPass setup — deploys to YOUR Cloudflare account.\n");
 wr(["whoami"]);
 
-const host = (await ask("Domain for the vault (must be on Cloudflare), e.g. pass.example.com")).toLowerCase();
+// Re-running setup keeps the answers already in wrangler.production.jsonc as defaults.
+const prevPath = join(root, "wrangler.production.jsonc");
+const prev = existsSync(prevPath) ? parseJsonc(readFileSync(prevPath, "utf8")) : {};
+const prevHost = prev.vars?.INSTANCE_ORIGIN ? new URL(prev.vars.INSTANCE_ORIGIN).host : "";
+const EMAIL = /^[^@\s]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+const hasMx = async (domain) => (await resolveMx(domain).catch(() => [])).length > 0;
+
+const host = (await ask("Domain for the vault (must be on Cloudflare), e.g. pass.example.com", prevHost)).toLowerCase();
 if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host)) throw new Error("invalid domain");
-const aliasDomain = (await ask("Domain for e-mail aliases (empty to disable), e.g. alias.example.com", "")).toLowerCase();
-const dbName = await ask("D1 database name", "paopass");
+const aliasDomain = (
+  await ask("Domain for e-mail aliases (empty to disable), e.g. alias.example.com", prev.vars?.ALIAS_DOMAIN ?? "")
+).toLowerCase();
+if (aliasDomain && !(await hasMx(aliasDomain)))
+  console.log(
+    `⚠ ${aliasDomain} has no MX records yet: enable Email Routing on it (catch-all → Send to Worker), or aliases won't receive mail.`,
+  );
+console.log("\nSecurity alerts (new device, stolen-token reuse, password/2FA changes) are e-mailed to the account owner.");
+const alertFrom = (
+  await ask("Sender address for security alerts, on a domain with Email Routing (empty disables alerts)", prev.vars?.ALERT_FROM ?? "")
+).trim();
+if (alertFrom && !EMAIL.test(alertFrom)) throw new Error("alert sender must be an e-mail address");
+if (!alertFrom) console.log("⚠ Without an alert sender nobody is told about suspicious sign-ins. Not recommended.");
+else if (!(await hasMx(alertFrom.split("@")[1])))
+  console.log(`⚠ ${alertFrom.split("@")[1]} has no MX records: enable Email Routing there.`);
+const contact = (
+  await ask("Security contact for this instance (e-mail or URL, published in /.well-known/security.txt)", prev.vars?.SECURITY_CONTACT ?? "")
+).trim();
+if (!contact) console.log("⚠ No contact: security.txt points to the PaoPass project, which can't act on your instance.");
+const dbName = await ask("D1 database name", prev.d1_databases?.[0]?.database_name ?? "paopass");
 
 // White-label (optional): your own name and color. Logos/icons: edit branding/custom/*.svg later.
 const brandDir = join(root, "../../branding/custom");
@@ -66,6 +92,8 @@ const cfg = parseJsonc(readFileSync(join(root, "wrangler.jsonc"), "utf8"));
 cfg.vars.INSTANCE_ORIGIN = `https://${host}`;
 cfg.vars.ALIAS_DOMAIN = aliasDomain;
 cfg.vars.INSTANCE_NAME = instanceName;
+cfg.vars.ALERT_FROM = alertFrom;
+if (contact) cfg.vars.SECURITY_CONTACT = contact;
 
 cfg.routes = [{ pattern: host, custom_domain: true }];
 // Only the custom domain: workers.dev and preview URLs would bypass the zone's WAF rules.
@@ -100,7 +128,7 @@ if (bucket) {
     delete cfg.r2_buckets;
   }
 }
-const prodCfg = join(root, "wrangler.production.jsonc");
+const prodCfg = prevPath;
 writeFileSync(prodCfg, JSON.stringify(cfg, null, 2));
 console.log(`\nwrote ${prodCfg}`);
 

@@ -22,7 +22,8 @@
     "prepare": "lefthook install",
     "repro": "node scripts/repro.mjs",
     "backup": "node scripts/backup.mjs",
-    "release:package": "node scripts/release/package.mjs"
+    "release:package": "node scripts/release/package.mjs",
+    "audit:prod": "node scripts/audit-prod.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
