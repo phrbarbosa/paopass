@@ -117,7 +117,7 @@ export default tseslint.config(
     languageOptions: { parserOptions: { parser: tseslint.parser } },
   },
   {
-    files: ["packages/core/test/**/*.ts"],
+    files: ["packages/core/test/**/*.ts", "packages/core/scripts/**/*.ts"],
     languageOptions: { parserOptions: { projectService: false, project: ["packages/core/tsconfig.test.json"] } },
   },
   {
@@ -134,7 +134,7 @@ export default tseslint.config(
   },
   {
     // Build/ops scripts read and write paths they compute themselves (never from network input).
-    files: ["scripts/**", "apps/*/scripts/**", "apps/web/vite/**", "**/*.config.ts", "**/*.config.js"],
+    files: ["scripts/**", "apps/*/scripts/**", "packages/*/scripts/**", "apps/web/vite/**", "**/*.config.ts", "**/*.config.js"],
     rules: {
       "security/detect-non-literal-fs-filename": "off",
       "security/detect-child-process": "off",
