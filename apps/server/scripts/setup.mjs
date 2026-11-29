@@ -255,9 +255,10 @@ if (plan.action === "fatal") {
 }
 if (plan.action === "confirm") {
   console.log(`\n⚠ ${plan.reason}.`);
-  console.log(`  Creating NEW secrets replaces ${NEVER_ROTATE}: if this instance ever had accounts, EVERY account is locked`);
-  console.log("  out for good (logins fail, nobody can decrypt anything). If you have the saved instance-secrets file,");
-  console.log("  stop here and upload it first (docs/security/backup-restore.md, procedure C).");
+  console.log(`  Creating NEW secrets replaces ${NEVER_ROTATE}: if this instance ever had accounts, EVERY account is`);
+  console.log("  locked out (logins fail; only Recovery Kits or exports from trusted devices get users back).");
+  console.log("  If you have the saved instance-secrets file, stop here and upload it first");
+  console.log("  (docs/security/backup-restore.md, procedure C).");
   const typed = (await ask(`Type the vault hostname (${host}) to create NEW secrets, or Enter to abort`, "")).toLowerCase();
   if (typed !== host) {
     console.log("Aborted: secrets unchanged.");

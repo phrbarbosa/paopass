@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseSecretNames, secretsPlan, workerNotFound } from "./secrets-plan.mjs";
 
+/** The action secretsPlan decides. */
+const decide = (listing, context) => secretsPlan(listing, context).action;
+
 const ok = (names) => ({
   status: 0,
   stdout: JSON.stringify(
@@ -42,21 +45,21 @@ describe("workerNotFound", () => {
 
 describe("secretsPlan", () => {
   it("keeps the secrets when OPAQUE_SERVER_SETUP is listed", () => {
-    assert.equal(secretsPlan(ok(["TOKEN_KEY", "OPAQUE_SERVER_SETUP"]), ctx).action, "keep");
-    assert.equal(secretsPlan(ok(["OPAQUE_SERVER_SETUP"]), { ...ctx, hadProdConfig: true }).action, "keep");
+    assert.equal(decide(ok(["TOKEN_KEY", "OPAQUE_SERVER_SETUP"]), ctx), "keep");
+    assert.equal(decide(ok(["OPAQUE_SERVER_SETUP"]), { ...ctx, hadProdConfig: true }), "keep");
   });
 
   it("generates only on a first deploy: the Worker provably doesn't exist and no earlier config", () => {
-    assert.equal(secretsPlan(notFound, ctx).action, "generate");
+    assert.equal(decide(notFound, ctx), "generate");
   });
 
   it("asks for confirmation when the Worker doesn't exist but setup ran here before", () => {
-    assert.equal(secretsPlan(notFound, { ...ctx, hadProdConfig: true }).action, "confirm");
+    assert.equal(decide(notFound, { ...ctx, hadProdConfig: true }), "confirm");
   });
 
   it("asks for confirmation when the Worker exists without OPAQUE_SERVER_SETUP", () => {
-    assert.equal(secretsPlan(ok([]), ctx).action, "confirm");
-    assert.equal(secretsPlan(ok(["TOKEN_KEY", "TURNSTILE_SECRET"]), { ...ctx, hadProdConfig: true }).action, "confirm");
+    assert.equal(decide(ok([]), ctx), "confirm");
+    assert.equal(decide(ok(["TOKEN_KEY", "TURNSTILE_SECRET"]), { ...ctx, hadProdConfig: true }), "confirm");
   });
 
   it("fails closed on a failed listing (network, auth, rate limit, unknown error)", () => {
@@ -66,18 +69,18 @@ describe("secretsPlan", () => {
       { status: null, stdout: "", stderr: "" },
       { status: 1, stdout: "", stderr: 'Worker "someone-else" not found.' },
     ]) {
-      assert.equal(secretsPlan(l, ctx).action, "fatal", l.stderr);
-      assert.equal(secretsPlan(l, { ...ctx, hadProdConfig: true }).action, "fatal", l.stderr);
+      assert.equal(decide(l, ctx), "fatal", l.stderr);
+      assert.equal(decide(l, { ...ctx, hadProdConfig: true }), "fatal", l.stderr);
     }
   });
 
   it("fails closed on an unparseable listing, even with exit status 0", () => {
     for (const stdout of ["", "Secret Name: OPAQUE_SERVER_SETUP\n", "{}", "garbage"])
-      assert.equal(secretsPlan({ status: 0, stdout, stderr: "" }, ctx).action, "fatal", stdout);
+      assert.equal(decide({ status: 0, stdout, stderr: "" }, ctx), "fatal", stdout);
   });
 
   it("never matches the name inside another secret's name", () => {
-    assert.equal(secretsPlan(ok(["OLD_OPAQUE_SERVER_SETUP"]), ctx).action, "confirm");
+    assert.equal(decide(ok(["OLD_OPAQUE_SERVER_SETUP"]), ctx), "confirm");
   });
 
   it("always explains itself", () => {

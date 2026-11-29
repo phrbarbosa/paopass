@@ -51,6 +51,7 @@ function prose(md) {
 /** Lines inside fenced code blocks (the rest blanked). */
 function fenced(md) {
   const p = prose(md);
+  // nosemgrep: ajinabraham.njsscan.dos.regex_dos.regex_dos -- literal regex over the repository's own Markdown
   return md.split("\n").map((l, i) => (p[i] === "" && l !== "" && !/^\s{0,3}(`{3,}|~{3,})/.test(l) ? l : ""));
 }
 
@@ -77,6 +78,7 @@ export function links(md) {
     }
   };
   prose(md).forEach((raw, i) => {
+    // nosemgrep: ajinabraham.njsscan.dos.regex_dos.regex_dos -- literal regex over the repository's own Markdown
     const line = raw.replace(SPAN, (s) => " ".repeat(s.length));
     const def = /^\s{0,3}\[([^\]]+)\]:\s*<?(\S+?)>?(?:\s|$)/.exec(line);
     if (def) {
@@ -115,6 +117,7 @@ export function anchorsOf(md) {
   lines.forEach((line, i) => {
     const atx = /^\s{0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
     if (atx) anchors.add(slug(atx[1]));
+    // nosemgrep: ajinabraham.njsscan.dos.regex_dos.regex_dos -- literal regex over the repository's own Markdown
     else if (/^\s{0,3}(=+|-+)\s*$/.test(line) && i > 0 && /\S/.test(lines[i - 1]) && !/^\s*([-*+|>]|\d+\.)/.test(lines[i - 1]))
       anchors.add(slug(lines[i - 1].trim()));
     for (const m of line.matchAll(/<a\s[^>]*\b(?:id|name)=["']([^"']+)["']/gi)) anchors.add(m[1]);

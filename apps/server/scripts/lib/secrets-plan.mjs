@@ -32,8 +32,11 @@ export function parseSecretNames(stdout) {
  * @param {string} workerName
  */
 export function workerNotFound(output, workerName) {
-  const name = workerName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`Worker "${name}"(?: \\(env: [^)]*\\))? not found\\.`).test(stripAnsi(output));
+  const text = stripAnsi(output);
+  const head = `Worker "${workerName}"`;
+  for (let i = text.indexOf(head); i >= 0; i = text.indexOf(head, i + 1))
+    if (/^(?: \(env: [^)\n]*\))? not found\./.test(text.slice(i + head.length, i + head.length + 200))) return true;
+  return false;
 }
 
 /**
