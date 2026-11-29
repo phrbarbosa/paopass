@@ -14,10 +14,10 @@
     "pretest": "node scripts/vendor-opaque.mjs",
     "test": "vitest run && node --test \"scripts/lib/*.test.mjs\"",
     "gen-secrets": "node scripts/gen-secrets.mjs",
-    "db:local": "wrangler d1 migrations apply paopass --local",
+    "db:local": "wrangler d1 migrations apply DB --local",
     "setup": "node scripts/setup.mjs",
     "bootstrap": "node scripts/bootstrap.mjs",
-    "db:migrate": "wrangler d1 migrations apply paopass --remote -c wrangler.production.jsonc"
+    "db:migrate": "wrangler d1 migrations apply DB --remote -c wrangler.production.jsonc"
   },
   "dependencies": {
     "@paopass/core": "workspace:*",
