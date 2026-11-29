@@ -7,7 +7,8 @@
 //   1. checks `wrangler whoami`
 //   2. writes wrangler.production.jsonc (gitignored) with your domain(s)
 //   3. creates the D1 database (if missing) and applies migrations
-//   4. generates and uploads secrets (OPAQUE setup, token key, bootstrap token)
+//   4. generates and uploads secrets (OPAQUE setup, token key, bootstrap token) on a first deploy
+//      only; never replaces them without the operator typing the hostname (lib/secrets-plan.mjs)
 //   5. optional bot protection (Cloudflare Turnstile): uploads TURNSTILE_SECRET from stdin and
 //      writes apps/challenge/wrangler.production.jsonc (gitignored) for the challenge Worker
 //   6. builds the web vault and deploys the Worker(s) on your custom domain(s) (scripts/deploy.mjs)
@@ -34,6 +35,7 @@ import {
   routedByCloudflare,
   ruleFor,
 } from "./lib/email-routing.mjs";
+import { NEVER_ROTATE, parseSecretNames, secretsPlan } from "./lib/secrets-plan.mjs";
 import { saveSetupToken, signUpSteps } from "./lib/setup-token.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -64,13 +66,26 @@ const wr = (args, opts = {}) => {
   if (r.status !== 0 && !opts.allowFail) throw new Error(`wrangler ${args[0]} failed`);
   return r.stdout ?? "";
 };
+/** `wrangler secret list --format json`: names only (Cloudflare never returns values). */
+const listSecrets = () => {
+  console.log("\n$ wrangler secret list --format json -c wrangler.production.jsonc");
+  const r = spawnSync("npx", ["wrangler", "secret", "list", "--format", "json", "-c", "wrangler.production.jsonc"], {
+    cwd: root,
+    stdio: ["inherit", "pipe", "pipe"],
+    encoding: "utf8",
+  });
+  if (r.stderr) process.stderr.write(r.stderr);
+  return { status: r.error ? null : r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+};
 
 console.log("PaoPass setup — deploys to YOUR Cloudflare account.\n");
 wr(["whoami"]);
 
 // Re-running setup keeps the answers already in wrangler.production.jsonc as defaults.
 const prevPath = join(root, "wrangler.production.jsonc");
-const prev = existsSync(prevPath) ? parseJsonc(readFileSync(prevPath, "utf8")) : {};
+// Setup already ran here: a Worker that "doesn't exist" may still have had users.
+const hadProdConfig = existsSync(prevPath);
+const prev = hadProdConfig ? parseJsonc(readFileSync(prevPath, "utf8")) : {};
 const prevHost = prev.vars?.INSTANCE_ORIGIN ? new URL(prev.vars.INSTANCE_ORIGIN).host : "";
 const EMAIL = /^[^@\s]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 const hasMx = async (domain) => (await resolveMx(domain).catch(() => [])).length > 0;
@@ -136,8 +151,7 @@ Then copy its Site Key and Secret Key.`);
     prevCh.vars?.SITE_KEY && prevCh.vars.SITE_KEY !== "1x00000000000000000000AA" ? prevCh.vars.SITE_KEY : "",
   );
   if (!/^[0-9A-Za-z_-]{10,100}$/.test(siteKey)) throw new Error("that doesn't look like a Turnstile site key");
-  const listed = existsSync(prevPath) ? wr(["secret", "list", "-c", "wrangler.production.jsonc"], { capture: true, allowFail: true }) : "";
-  const haveSecret = listed.includes("TURNSTILE_SECRET");
+  const haveSecret = hadProdConfig && (parseSecretNames(listSecrets().stdout) ?? []).includes("TURNSTILE_SECRET");
   turnstileSecret = await askHidden(`Turnstile secret key (hidden${haveSecret ? "; Enter keeps the current one" : ""})`);
   if (!turnstileSecret && !haveSecret) throw new Error("the Turnstile secret key is required");
   if (turnstileSecret && !/^[\x21-\x7e]{10,200}$/.test(turnstileSecret)) throw new Error("that doesn't look like a Turnstile secret key");
@@ -230,27 +244,42 @@ if (challenge) {
 
 wr(["d1", "migrations", "apply", dbName, "--remote", "-c", "wrangler.production.jsonc"]);
 
-const existing = wr(["secret", "list", "-c", "wrangler.production.jsonc"], { capture: true, allowFail: true });
+// Fail closed: new secrets are generated only when the Worker provably doesn't exist yet, or the
+// operator confirms by typing the hostname. A replaced OPAQUE_SERVER_SETUP locks out every account.
+const plan = secretsPlan(listSecrets(), { workerName: cfg.name, hadProdConfig });
+const keep = join(root, `instance-secrets-${host}.json`);
+if (plan.action === "fatal") {
+  console.error(`\n✖ ${plan.reason}.`);
+  console.error("  Nothing was changed on your secrets. Check `npx wrangler whoami` and your network, then run setup again.");
+  process.exit(1);
+}
+if (plan.action === "confirm") {
+  console.log(`\n⚠ ${plan.reason}.`);
+  console.log(`  Creating NEW secrets replaces ${NEVER_ROTATE}: if this instance ever had accounts, EVERY account is locked`);
+  console.log("  out for good (logins fail, nobody can decrypt anything). If you have the saved instance-secrets file,");
+  console.log("  stop here and upload it first (docs/security/backup-restore.md, procedure C).");
+  const typed = (await ask(`Type the vault hostname (${host}) to create NEW secrets, or Enter to abort`, "")).toLowerCase();
+  if (typed !== host) {
+    console.log("Aborted: secrets unchanged.");
+    process.exit(1);
+  }
+}
+if (plan.action !== "keep" && existsSync(keep)) {
+  console.error(`\n✖ ${keep} already exists: it may be the only copy of this instance's secrets.`);
+  console.error("  Move it to your offline backup (and off this computer) first, then run setup again.");
+  process.exit(1);
+}
 let bootstrap = "";
 let tokenFile = "";
-if (!existing.includes("OPAQUE_SERVER_SETUP")) {
+if (plan.action !== "keep") {
   execFileSync("node", [join(here, "vendor-opaque.mjs")], { stdio: "inherit" });
   const out = execFileSync("node", [join(here, "gen-secrets.mjs"), "--json"], { cwd: root, encoding: "utf8" });
   const secrets = JSON.parse(out);
   bootstrap = secrets.BOOTSTRAP_TOKEN;
-  const tmp = join(root, `.secrets-${randomBytes(6).toString("hex")}.json`);
-  writeFileSync(tmp, out, { mode: 0o600 });
-  try {
-    wr(["secret", "bulk", tmp, "-c", "wrangler.production.jsonc"]);
-  } finally {
-    rmSync(tmp, { force: true });
-  }
-  // The token is printed at the very end, in a long output: keep it in a file too, until sign-up.
-  tokenFile = saveSetupToken(host, bootstrap);
   // Cloudflare secrets can't be read back. Without OPAQUE_SERVER_SETUP nobody can log in again
   // (e.g. after re-creating the Worker), and TOKEN_KEY is needed to rotate keys without breaking
-  // two-factor. Keep a copy offline (docs/security/key-management.md).
-  const keep = join(root, `instance-secrets-${host}.json`);
+  // two-factor. Keep a copy offline (docs/security/key-management.md). Written before the upload,
+  // so no secret ever reaches Cloudflare without a local copy.
   writeFileSync(
     keep,
     JSON.stringify(
@@ -263,8 +292,21 @@ if (!existing.includes("OPAQUE_SERVER_SETUP")) {
       null,
       2,
     ) + "\n",
-    { mode: 0o600 },
+    { mode: 0o600, flag: "wx" }, // never overwrite: it may be the only copy of older secrets
   );
+  const tmp = join(root, `.secrets-${randomBytes(6).toString("hex")}.json`);
+  writeFileSync(tmp, out, { mode: 0o600 });
+  try {
+    wr(["secret", "bulk", tmp, "-c", "wrangler.production.jsonc"]);
+  } catch (e) {
+    console.error(`\n✖ Uploading the secrets failed. ${keep} holds the secrets of this attempt; if no account was`);
+    console.error("  ever created on this instance, delete it and run setup again (it refuses to overwrite it).");
+    throw e;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+  // The token is printed at the very end, in a long output: keep it in a file too, until sign-up.
+  tokenFile = saveSetupToken(host, bootstrap);
   console.log(`\n⚠ Saved the instance secrets to ${keep} (readable only by you, gitignored).`);
   console.log("  Move this file to an offline backup (e.g. a secure note in another password manager, or an encrypted USB stick)");
   console.log("  and then delete it from this computer. You need it to restore the instance; it can't be downloaded from Cloudflare.");
