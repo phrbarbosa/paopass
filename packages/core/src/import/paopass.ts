@@ -52,12 +52,17 @@ export async function decryptExport(b: Uint8Array, password: string, kdf: Export
 
 export function fromPaoPassExport(data: ExportFile): ImportResult {
   if (data?.format !== "paopass-export" || data.version !== 1) throw new ImportError("Not a PaoPass export.", "unsupported");
+  if (!Array.isArray(data.vaults)) throw new ImportError("Not a PaoPass export.", "corrupt");
   let trashed = 0;
+  // The file is untrusted: finalize() normalises every item; only `trashed` is read here.
   const vaults = data.vaults.map((v) => ({
-    name: v.name,
-    items: v.items.map(({ trashed: tr, ...p }) => {
-      if (tr) trashed++;
-      return tr ? { ...p, tags: [...(p.tags ?? []), TRASHED_TAG] } : p;
+    name: v?.name,
+    items: (Array.isArray(v?.items) ? v.items : []).map((it) => {
+      if (!it || typeof it !== "object") return it;
+      const { trashed: tr, ...p } = it;
+      if (tr !== true) return p;
+      trashed++;
+      return { ...p, tags: [...(Array.isArray(p.tags) ? p.tags : []), TRASHED_TAG] };
     }),
   }));
   return finalize("paopass", vaults, [], trashed);

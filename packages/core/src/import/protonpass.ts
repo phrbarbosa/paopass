@@ -52,32 +52,46 @@ async function decrypt(data: Uint8Array, opts: ProtonImportOptions): Promise<str
 }
 
 async function fromZip(bytes: Uint8Array, opts: ProtonImportOptions): Promise<ImportResult> {
-  // Only data.json / data.pgp are decompressed (attachments are just counted), with a size cap:
-  // a crafted ZIP can't exhaust the tab's memory.
+  // Only ONE data.json / data.pgp is decompressed (attachments are just counted), with a size
+  // cap, and the number of entries is capped: a crafted ZIP can't exhaust the tab's memory or
+  // CPU. fflate allocates the declared size up front and never inflates past it, so checking
+  // the declared size bounds the real one. (The entry count comes from the file: a ZIP64
+  // directory can claim billions of entries in a few bytes.)
   const MAX_DATA = 256 * 1024 * 1024;
+  const MAX_ENTRIES = 100_000;
   let files: Record<string, Uint8Array>;
   const names: string[] = [];
   let tooBig = false;
+  let tooMany = false;
+  let picked = false;
   try {
     files = unzipSync(bytes, {
       filter: (f) => {
+        if (names.length >= MAX_ENTRIES) {
+          tooMany = true;
+          throw new Error("too many entries");
+        }
         names.push(f.name);
-        const wanted = /(^|\/)data\.(json|pgp)$/i.test(f.name);
-        if (wanted && f.originalSize > MAX_DATA) tooBig = true;
-        return wanted && !tooBig;
+        if (picked || !/(^|\/)data\.(json|pgp)$/i.test(f.name)) return false;
+        if (f.originalSize > MAX_DATA) {
+          tooBig = true;
+          throw new Error("too big");
+        }
+        picked = true;
+        return true;
       },
     });
   } catch {
+    if (tooBig) throw new ImportError("The export is larger than 256 MB once decompressed.", "corrupt");
+    if (tooMany) throw new ImportError("The ZIP archive has too many files.", "corrupt");
     throw new ImportError("The file is not a valid ZIP archive.", "corrupt");
   }
-  if (tooBig) throw new ImportError("The export is larger than 256 MB once decompressed.", "corrupt");
-  const json = names.find((n) => /(^|\/)data\.json$/i.test(n));
-  const pgp = names.find((n) => /(^|\/)data\.pgp$/i.test(n));
+  const [name, content] = Object.entries(files)[0] ?? [];
   const attachments = names.filter((n) => /(^|\/)files\/.+/i.test(n) && !n.endsWith("/")).length;
   let data: Json;
-  if (json) data = JSON.parse(strFromU8(files[json]!));
-  else if (pgp) data = JSON.parse(await decrypt(files[pgp]!, opts));
-  else throw new ImportError("No Proton Pass data found in this ZIP.", "unsupported");
+  if (!name || !content) throw new ImportError("No Proton Pass data found in this ZIP.", "unsupported");
+  else if (/\.json$/i.test(name)) data = JSON.parse(strFromU8(content));
+  else data = JSON.parse(await decrypt(content, opts));
   return fromJson(data, opts, attachments);
 }
 

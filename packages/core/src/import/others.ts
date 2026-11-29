@@ -108,8 +108,9 @@ export function importBrowserCsv(text: string): ImportResult {
     password: r.password || undefined,
     urls: r.url || r.origin ? [{ url: r.url || r.origin! }] : undefined,
     note: r.note || r.notes || undefined,
-    createdAt: Number(r.timecreated) / 1000 || Date.now(),
-    updatedAt: Number(r.timepasswordchanged) / 1000 || Date.now(),
+    // Firefox writes milliseconds since the epoch; Chrome has no timestamps.
+    createdAt: Number(r.timecreated) || Date.now(),
+    updatedAt: Number(r.timepasswordchanged) || Date.now(),
     importedFrom: "browser-csv",
   }));
   return finalize("browser-csv", [{ name: "Browser", items }], [], 0);
