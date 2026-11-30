@@ -435,7 +435,17 @@ m = 65536, t = 3, p = 4; the parameters are in the header so they can grow witho
   without that server's ciphertext, and dropped by importers.
 - `files` (added later, **additive**): the plaintext of attachments, present only when the user
   ticked "Include attachment files" (the default when they have any). Each entry belongs to the
-  item whose `attachments[].id` equals `attachmentId`. At most 100 MiB of files per export
+  item whose `attachments[].id` equals `attachmentId`, and writers reference each file from one
+  item only: attachment ids aren't secret (any member reads a vault's attachment records, the
+  server knows them all), so when several items reference one id the exporter keeps the reference
+  of the item the server stored the file for (its vault, and its item when the server's
+  attachment listing names it), preferring a vault the exporter owns, then one they verified, and
+  leaves the others' references out (the export screen lists them). References it can't tell
+  apart (a server that doesn't name the item, both in one vault) all stay. Readers MUST NOT give
+  a file whose id more than one item references to any of them: they keep the item without it
+  and say the file is in the export. Exports made before this rule may carry such references
+  (a hostile member could plant a victim's id in an item of a vault that sorts first).
+  At most 100 MiB of files per export
   (`EXPORT_FILES_LIMIT`). An export without `files` (made without the option, or before it
   existed) is the original v1 format and imports unchanged; `version` stays 1, and readers MUST
   ignore fields they don't know.
@@ -448,11 +458,15 @@ lives on the server). Item version history is not exported.
 **Import** (`fromPaoPassExport`): every item is re-validated as untrusted input, attachment
 references are removed, and each file in `files` is encrypted again under a fresh key and id and
 uploaded with its item when the target server has attachment storage; otherwise the item is
-imported and the user is told how many files were not.
+imported and the user is told how many files were not. A file that more than one item claims is
+attached to none and counted apart (`ambiguousFiles`) from references whose file isn't in the
+export.
 
 A **plaintext export** is the same JSON written directly to a `.json` file, behind a warning.
 The **Bitwarden-compatible export** (`packages/core/src/import/bitwarden-export.ts`) is a different,
 lossy format for leaving PaoPass: Bitwarden's unencrypted JSON, no attachments, Trash or passkeys.
+It can't mark a vault `unverified`, so shared vaults whose owner the exporter never confirmed are
+left out (and counted) unless they tick "Include shared vaults you haven't verified".
 
 ### 6.3 Reading an export without PaoPass
 
@@ -463,7 +477,8 @@ pnpm decrypt-export <file.ppx> [--out file.json | --out -] [--files <dir>]
 `scripts/decrypt-export.mjs` re-implements §6.1 on `node:crypto` (Node ≥ 24.7 for Argon2id),
 makes no network request, reads the password without echo (or from piped stdin), writes the
 JSON with mode 0600 without overwriting anything, and with `--files` writes each attachment to
-`<dir>/<vault>/<item>/<name>`. Its test decrypts a frozen export written by PaoPass
+`<dir>/<vault>/<item>/<name>`, or to `<dir>/_ambiguous/<attachmentId>/<name>` when more than one
+item claims it (§6.2). Its test decrypts a frozen export written by PaoPass
 (`scripts/test/fixtures/export-v1-files.ppx`) and the PPX1 golden vector. On Node older than
 24.7 it falls back to `hash-wasm` for Argon2id (after `pnpm install`). Another implementation must
 support Argon2id with 4 lanes (`p = 4`): libsodium's `crypto_pwhash` fixes parallelism at 1 and

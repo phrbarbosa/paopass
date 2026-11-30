@@ -35,9 +35,14 @@
   let mode = $state<"separate" | "merge">("separate");
   let target = $state(app.session?.personalVaultId ?? "");
   let progress = $state(0);
-  let done = $state<{ created: number; trashed: number; files?: number; filesNotRestored?: number; skippedUnverified?: number } | null>(
-    null,
-  );
+  let done = $state<{
+    created: number;
+    trashed: number;
+    files?: number;
+    filesNotRestored?: number;
+    filesAmbiguous?: number;
+    skippedUnverified?: number;
+  } | null>(null);
   /** Vaults the export marks as never verified by its author: skipped unless this is ticked. */
   let includeUnverified = $state(false);
   /** Whether this server stores attachments; asked only when the file carries some. */
@@ -57,6 +62,18 @@
       .then((x) => live && (targets = x))
       .catch(() => {});
     return () => (live = false);
+  });
+  /** The files that will be uploaded: none from vaults left out, nor those claimed by more than one item. */
+  const uploads = $derived.by(() => {
+    let count = 0;
+    let bytes = 0;
+    for (const v of result?.vaults ?? [])
+      if (includeUnverified || !v.unverified)
+        for (const f of (v.files ?? []).flat()) {
+          count++;
+          bytes += f.bytes.length;
+        }
+    return { count, bytes };
   });
   const total = $derived((result?.report.items ?? 0) - (includeUnverified ? 0 : (result?.report.unverified?.items ?? 0)));
   const vaults = $derived.by(() => {
@@ -145,6 +162,11 @@
           <Icon name="warning" size={16} />{tn(done.filesNotRestored, "import.filesNotRestoredOne", "import.filesNotRestored")}
         </p>
       {/if}
+      {#if done.filesAmbiguous}
+        <p class="tip" role="alert">
+          <Icon name="warning" size={16} />{tn(done.filesAmbiguous, "import.filesAmbiguousOne", "import.filesAmbiguous")}
+        </p>
+      {/if}
       <p class="tip"><Icon name="warning" size={16} />{t("import.deleteFile")}</p>
       <div class="row">
         <Button variant="primary" onclick={() => navigate("/items")}>{t("See my items")}</Button><Button
@@ -213,12 +235,17 @@
         <div class="row">
           {#each Object.entries(result.report.byType) as [ty, n] (ty)}<Badge>{typeLabel(ty as ItemType)}: {n}</Badge>{/each}
         </div>
-        {#if result.report.files}
+        {#if uploads.count}
           <p class="small" class:tip={canAttach === false}>
             {#if canAttach === false}<Icon name="warning" size={16} />{/if}
             {canAttach === false
-              ? t("import.filesNoStorage", { n: result.report.files.count, size: fmtSize(result.report.files.bytes) })
-              : t("import.filesWillUpload", { n: result.report.files.count, size: fmtSize(result.report.files.bytes) })}
+              ? t("import.filesNoStorage", { n: uploads.count, size: fmtSize(uploads.bytes) })
+              : t("import.filesWillUpload", { n: uploads.count, size: fmtSize(uploads.bytes) })}
+          </p>
+        {/if}
+        {#if result.report.ambiguousFiles}
+          <p class="small tip" role="alert">
+            <Icon name="warning" size={16} />{tn(result.report.ambiguousFiles, "import.filesAmbiguousOne", "import.filesAmbiguous")}
           </p>
         {/if}
         {#if result.report.unverified}

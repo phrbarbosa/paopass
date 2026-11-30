@@ -123,32 +123,52 @@ function readFiles(list: unknown): { byId: Map<string, ImportedFile>; bad: numbe
   return { byId, bad };
 }
 
+/** The attachment ids an untrusted item references, each once. */
+const refIds = (it: unknown): string[] => {
+  const refs = obj(it).attachments;
+  return [...new Set((Array.isArray(refs) ? refs : []).map((a) => obj(a).id).filter((id): id is string => typeof id === "string"))];
+};
+
 export function fromPaoPassExport(data: ExportFile): ImportResult {
   if (data?.format !== "paopass-export" || data.version !== 1) throw new ImportError("Not a PaoPass export.", "unsupported");
   if (!Array.isArray(data.vaults)) throw new ImportError("Not a PaoPass export.", "corrupt");
   let trashed = 0;
   const warnings: string[] = [];
   const { byId, bad } = readFiles(obj(data).files);
+  const rawItems = (v: unknown): unknown[] => {
+    const items = obj(v).items;
+    return Array.isArray(items) ? items : [];
+  };
+  // A file goes to the one item that references its id. An id that several items reference can't
+  // be told apart (a member of another shared vault can copy any attachment record of a vault they
+  // read into an item of their own, crypto-spec §6.2): no item gets the file, and the report says
+  // so. Exports since then reference each file from one item only.
+  const claims = new Map<string, number>();
+  for (const v of data.vaults) for (const it of rawItems(v)) for (const id of refIds(it)) claims.set(id, (claims.get(id) ?? 0) + 1);
+  const ambiguous = new Set([...byId.keys()].filter((id) => claims.get(id)! > 1));
+  for (const id of ambiguous) byId.delete(id);
   // The file is untrusted: finalize() normalises every item. Only `trashed` and the ids in
-  // `attachments` (to find each item's files; each file goes to one item at most) are read here.
+  // `attachments` (to find each item's files) are read here.
   const vaults = data.vaults.map((v) => {
-    const raw: unknown[] = Array.isArray(v?.items) ? v.items : [];
-    const files = raw.map((it) => {
-      const refs = obj(it).attachments;
-      return (Array.isArray(refs) ? refs : []).flatMap((a) => {
-        const id = obj(a).id;
-        const f = typeof id === "string" ? byId.get(id) : undefined;
+    const raw = rawItems(v);
+    const files = raw.map((it) =>
+      refIds(it).flatMap((id) => {
+        const f = byId.get(id);
         if (!f) return [];
-        byId.delete(id as string);
+        byId.delete(id);
         return [f];
-      });
-    });
+      }),
+    );
     const items = raw.map((it) => {
       if (!it || typeof it !== "object") return it;
       const { trashed: tr, ...p } = it as ItemPayload & { trashed?: unknown };
-      if (tr !== true) return p;
+      // Claims on an ambiguous file are reported as such, not as files the export lacks.
+      const q = refIds(p).some((id) => ambiguous.has(id))
+        ? { ...p, attachments: (p.attachments as unknown[]).filter((a) => !ambiguous.has(obj(a).id as string)) }
+        : p;
+      if (tr !== true) return q;
       trashed++;
-      return { ...p, tags: [...(Array.isArray(p.tags) ? p.tags : []), TRASHED_TAG] };
+      return { ...q, tags: [...(Array.isArray(q.tags) ? q.tags : []), TRASHED_TAG] };
     });
     return {
       name: v?.name,
@@ -157,7 +177,11 @@ export function fromPaoPassExport(data: ExportFile): ImportResult {
       ...(obj(v).unverified === true ? { unverified: true as const } : {}),
     };
   });
+  if (ambiguous.size)
+    warnings.push(`${ambiguous.size} file(s) are claimed by more than one item and were not attached; they are in the export.`);
   const skipped = bad + byId.size; // what is left in byId belongs to no item
   if (skipped) warnings.push(`${skipped} file(s) in the export could not be read or belong to no item and were skipped.`);
-  return finalize("paopass", vaults, warnings, trashed);
+  const r = finalize("paopass", vaults, warnings, trashed);
+  if (ambiguous.size) r.report.ambiguousFiles = ambiguous.size;
+  return r;
 }

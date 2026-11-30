@@ -121,4 +121,14 @@ export const en: Record<string, string> = {
     "{n} attachment file couldn't be restored (no file storage on this server, or the storage limit was reached). Keep the export file.",
   "import.filesNotRestored":
     "{n} attachment files couldn't be restored (no file storage on this server, or the storage limit was reached). Keep the export file.",
+  "import.filesAmbiguousOne":
+    "{n} attachment file in this export is claimed by more than one item (someone may have copied its record into another item), so it was attached to none. It is still in the export file: keep it, and get the file with the offline decrypt-export tool (--files puts it in _ambiguous/).",
+  "import.filesAmbiguous":
+    "{n} attachment files in this export are claimed by more than one item (someone may have copied their records into other items), so they were attached to none. They are still in the export file: keep it, and get the files with the offline decrypt-export tool (--files puts them in _ambiguous/).",
+  "export.duplicateOne":
+    "{n} item references a file that belongs to another item (someone may have copied its record). The file is in the export with the item it belongs to; this reference was left out:",
+  "export.duplicate":
+    "{n} items reference files that belong to other items (someone may have copied their records). Each file is in the export with the item it belongs to; these references were left out:",
+  "export.bitwardenUnverified":
+    "Their owner's safety number was never compared on this device, so their contents may have been planted by a malicious server, and this format can't mark them.",
 };

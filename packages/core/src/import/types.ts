@@ -33,6 +33,12 @@ export interface ImportReport {
   trashed: number;
   /** Attachment files that will be uploaded again (only when the source carried any). */
   files?: { count: number; bytes: number };
+  /**
+   * Files the source carries but attaches to no item, because more than one item claims them
+   * (a PaoPass export made before each file was bound to one item; crypto-spec §6.2). Only when
+   * there are any.
+   */
+  ambiguousFiles?: number;
   /** Vaults marked `unverified` and the items in them (only when there are any). */
   unverified?: { vaults: number; items: number };
   /** Human-readable notes about anything that could not be carried over 1:1. */
@@ -96,7 +102,9 @@ export function finalize(source: string, input: ImportedVault[], warnings: strin
     };
   });
   if (skipped) warnings.push(`${skipped} item(s) could not be read and were skipped.`);
-  if (missing) warnings.push(`${missing} attachment reference(s) were not imported: the export does not contain the files.`);
+  // References whose file the source does carry but can't give to one item are taken out by the
+  // importer before this (and reported as claimed by more than one item): these files are absent.
+  if (missing) warnings.push(`${missing} attachment reference(s) were not imported: their files are not in the export.`);
   const report = emptyReport(source);
   if (fileCount) report.files = { count: fileCount, bytes: fileBytes };
   const unverified = vaults.filter((v) => v.unverified);

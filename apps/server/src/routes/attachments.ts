@@ -85,20 +85,25 @@ attachments.put("/:vid/attachments/:aid", async (c) => {
 const LIST_PAGE = 1000;
 
 /**
- * The stored (encrypted) size of each attachment of a vault, for any member. Item payloads, which
- * any writer of a shared vault chooses, claim a size too: clients budget an export from these
- * sizes instead, and know which referenced files were never uploaded. Paged by id (`after`).
+ * The stored (encrypted) size of each attachment of a vault, and the item it was uploaded for, for
+ * any member. Item payloads, which any writer of a shared vault chooses, claim a size too: clients
+ * budget an export from these sizes instead, and know which referenced files were never uploaded.
+ * `item` (added later; absent from older servers) tells an export which of several items that
+ * reference one attachment id holds the file. Paged by id (`after`).
  */
 attachments.get("/:vid/attachments", async (c) => {
   const vid = v.parse(uuid, c.req.param("vid"));
   await requireVaultRole(c.env, vid, c.get("auth").userId, "read");
   const after = c.req.query("after");
   const from = after === undefined ? "" : v.parse(uuid, after);
-  const rows = await c.env.DB.prepare("SELECT id, size FROM attachments WHERE vault_id = ? AND id > ? ORDER BY id LIMIT ?")
+  const rows = await c.env.DB.prepare("SELECT id, size, item_id FROM attachments WHERE vault_id = ? AND id > ? ORDER BY id LIMIT ?")
     .bind(vid, from, LIST_PAGE + 1)
-    .all<{ id: string; size: number }>();
+    .all<{ id: string; size: number; item_id: string }>();
   const list = rows.results.slice(0, LIST_PAGE);
-  return c.json({ attachments: list.map((r) => ({ id: r.id, size: r.size })), more: rows.results.length > LIST_PAGE });
+  return c.json({
+    attachments: list.map((r) => ({ id: r.id, size: r.size, item: r.item_id })),
+    more: rows.results.length > LIST_PAGE,
+  });
 });
 
 attachments.get("/:vid/attachments/:aid", async (c) => {

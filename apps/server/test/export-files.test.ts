@@ -7,6 +7,7 @@ import {
   encryptExport,
   hkdf,
   importFile,
+  login,
   randomBytes,
   publicKeyFingerprint,
   register,
@@ -257,6 +258,22 @@ describe("export with files from a vault shared with a hostile member", () => {
     expect(outsider.vaults().map((v) => v.name)).toContain("Family");
   });
 
+  it("the Bitwarden-format export leaves out a shared vault whose owner wasn't confirmed, unless asked", async () => {
+    const { reader, mallory } = await family();
+    const inFamily = reader.items().filter((i) => reader.vaults().find((v) => v.id === i.vaultId)!.name === "Family").length;
+    expect(inFamily).toBeGreaterThan(0);
+    const { data, summary } = reader.exportBitwarden();
+    expect(data.folders.map((f) => f.name)).toEqual(["Personal"]);
+    expect(data.items.map((i) => i.name)).toEqual(["Mine"]);
+    expect(summary).toMatchObject({ items: 1, unverified: inFamily });
+    const all = reader.exportBitwarden({ includeUnverified: true });
+    expect(all.data.folders.map((f) => f.name).sort()).toEqual(["Family", "Personal"]);
+    expect(all.summary).toMatchObject({ items: 1 + inFamily, unverified: 0 });
+    // confirmed on this device: an ordinary vault
+    await mallory.sync();
+    expect(mallory.exportBitwarden().summary.unverified).toBe(0);
+  });
+
   it("a shared vault whose owner was confirmed on this device is exported as an ordinary vault", async () => {
     const { mallory } = await family(); // compared alice's safety number
     await mallory.sync();
@@ -315,5 +332,185 @@ describe("export with files from a vault shared with a hostile member", () => {
     for (const a of r.attachments) expect(a.size).toBeGreaterThan(0);
     await expect(outsider.api.request("GET", `/vaults/${S}/attachments`)).rejects.toMatchObject({ status: 404 });
     await expect(outsider.api.request("GET", `/vaults/${alice.personalVaultId}/attachments`)).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("each attachment file is bound to exactly one item (a planted attachment id never captures it)", () => {
+  const evil = (p: Record<string, unknown>) => p as unknown as ItemPayload;
+  const fpOf = async (by: Session, s: Session) => (await by.directory(true)).find((u) => u.id === s.userId)!.fingerprint;
+  const DB = () => (env as unknown as { DB: D1Database }).DB;
+  const plant = (title: string, a: { id: string; key: string }, name = "decoy.bin") =>
+    evil({
+      type: "note",
+      title,
+      createdAt: 0,
+      updatedAt: 0,
+      attachments: [{ id: a.id, name, size: 1, mime: "x/y", key: a.key, chunks: 0 }],
+    });
+  // Every invite costs its issuer a step-up (10 per 15 minutes), and the owner has spent most of
+  // theirs above: these accounts are invited by an admin of their own.
+  let inviterP: Promise<Session> | undefined;
+  const ADMIN_PW = "inviter-bind password";
+  const inviter = () =>
+    (inviterP ??= (async () => {
+      const inv = await (await owner()).createInvite("inviter-bind@example.com", "admin", OWNER_PW);
+      const r = await register(platform(), { email: "inviter-bind@example.com", password: ADMIN_PW, invite: inv.code, deviceName: "d" });
+      return r.session;
+    })());
+  async function signUp(email: string): Promise<{ session: Session; secretKey: string; password: string }> {
+    const inv = await (await inviter()).createInvite(email, "member", ADMIN_PW);
+    const password = `${email} pw`;
+    return { ...(await register(platform(), { email, password, invite: inv.code, deviceName: "laptop" })), password };
+  }
+  const member = async (email: string) => (await signUp(email)).session;
+
+  /**
+   * Alice owns "Zeta" (a shared vault) with a file; Mallory, a read-only member there, copies the
+   * attachment record (id and key: any member can read it) into an item of her own vault "Alpha",
+   * which sorts before "Zeta", and shares Alpha with Alice.
+   */
+  let setupP: ReturnType<typeof setup> | undefined;
+  const planted = () => (setupP ??= setup());
+  async function setup() {
+    const reg = await signUp("alice-bind@example.com");
+    const alice = reg.session;
+    const mallory = await member("mallory-bind@example.com");
+    const zeta = await alice.createVault("Zeta");
+    await alice.shareVault(zeta, mallory.userId, "read", await fpOf(alice, mallory));
+    const deed = randomBytes(4000);
+    const did = await alice.createItem(zeta, { type: "note", title: "House deed", createdAt: 0, updatedAt: 0 });
+    const att = await alice.addAttachment(did, { name: "deed.pdf", mime: "application/pdf", bytes: deed });
+    await mallory.sync();
+    const leaked = mallory.item(did)!.payload.attachments![0]!;
+    expect(leaked.id).toBe(att.id);
+    const alpha = await mallory.createVault("Alpha");
+    await mallory.shareVault(alpha, alice.userId, "read", await fpOf(mallory, alice));
+    await mallory.createItem(alpha, plant("Mallory's decoy", leaked));
+    await alice.sync();
+    return { alice, secretKey: reg.secretKey, password: reg.password, deed, att };
+  }
+
+  it("a member of my vault can't re-point my file onto their item when my export is restored", async () => {
+    const { alice, deed, att } = await planted();
+    const { data, skipped } = await alice.exportData({ files: true });
+    expect(data.vaults.map((v) => v.name)).toEqual(["Personal", "Alpha", "Zeta"]);
+    expect(data.files!.filter((f) => f.attachmentId === att.id)).toHaveLength(1);
+    // the planted reference is left out of the export, and said so
+    const decoy = data.vaults[1]!.items.find((i) => i.title === "Mallory's decoy")!;
+    expect(decoy.attachments ?? []).toEqual([]);
+    expect(data.vaults[2]!.items[0]!.attachments!.map((a) => a.id)).toEqual([att.id]);
+    expect(skipped).toEqual([{ vault: "Alpha", item: "Mallory's decoy", file: "decoy.bin", reason: "duplicate" }]);
+    expect((await alice.exportFilesPlan()).skipped).toEqual(skipped);
+
+    const fresh = await member("fresh-bind@example.com");
+    const r = await importFile(utf8(JSON.stringify(data)));
+    expect(r.report.ambiguousFiles).toBeUndefined();
+    expect(await fresh.importResult(r, { mode: "separate" })).toEqual({ created: 2, trashed: 0, files: 1, filesNotRestored: 0 });
+    const [restored] = fresh.search("house deed");
+    const [copy] = fresh.search("decoy");
+    expect(copy!.payload.attachments ?? []).toEqual([]);
+    expect(restored!.payload.attachments).toHaveLength(1);
+    expect((await fresh.getAttachment(restored!.id, restored!.payload.attachments![0]!.id)).bytes).toEqual(deed);
+  });
+
+  it("on a device where the planter is unconfirmed, the file still goes to my item and the skipped vault takes nothing with it", async () => {
+    const { secretKey, password, deed, att } = await planted();
+    const phone = (await login(platform(), { email: "alice-bind@example.com", password, secretKey, deviceName: "phone" })).session;
+    await phone.sync();
+    const { data } = await phone.exportData({ files: true });
+    expect(data.vaults.find((v) => v.name === "Alpha")!.unverified).toBe(true);
+    expect(data.files!.map((f) => f.attachmentId)).toEqual([att.id]);
+    const fresh = await member("fresh-bind-2@example.com");
+    const r = await importFile(utf8(JSON.stringify(data)));
+    expect(await fresh.importResult(r, { mode: "separate" })).toEqual({
+      created: 1,
+      trashed: 0,
+      files: 1,
+      filesNotRestored: 0,
+      skippedUnverified: 1,
+    });
+    const [restored] = fresh.search("house deed");
+    expect((await fresh.getAttachment(restored!.id, restored!.payload.attachments![0]!.id)).bytes).toEqual(deed);
+  });
+
+  it("an export made before the binding (two items claim the file) restores it onto neither and says so", async () => {
+    const { alice, att } = await planted();
+    const { data } = await alice.exportData({ files: true });
+    // what the old code wrote: the planted reference stayed in the decoy item
+    const old = structuredClone(data);
+    old.vaults[1]!.items.find((i) => i.title === "Mallory's decoy")!.attachments = [
+      { id: att.id, name: "decoy.bin", size: 1, mime: "x/y", key: att.key, chunks: 0 },
+    ];
+    const r = await importFile(utf8(JSON.stringify(old)));
+    expect(r.report.ambiguousFiles).toBe(1);
+    expect(r.report.files).toBeUndefined();
+    expect(r.report.warnings).toContain("1 file(s) are claimed by more than one item and were not attached; they are in the export.");
+    const fresh = await member("fresh-bind-3@example.com");
+    expect(await fresh.importResult(r, { mode: "separate" })).toEqual({ created: 2, trashed: 0, filesAmbiguous: 1 });
+    for (const i of fresh.items()) expect(i.payload.attachments ?? []).toEqual([]);
+  });
+
+  it("a writer of my own vault planting my file's id in another item there doesn't capture it either", async () => {
+    const reg = await signUp("victim-same@example.com");
+    const victim = reg.session;
+    const writer = await member("writer-same@example.com");
+    const v = await victim.createVault("Household");
+    await victim.shareVault(v, writer.userId, "write", await fpOf(victim, writer));
+    const id = await victim.createItem(v, { type: "note", title: "Zz real", createdAt: 0, updatedAt: 0 });
+    const att = await victim.addAttachment(id, { name: "real.pdf", mime: "application/pdf", bytes: randomBytes(1000) });
+    await writer.sync();
+    await writer.confirmOwner(v, publicKeyFingerprint(victim.userId, victim.publicKeys));
+    await writer.createItem(v, plant("Aa decoy", writer.item(id)!.payload.attachments![0]!));
+    await victim.sync();
+    // the server's row says which item holds the file
+    const { data, skipped } = await victim.exportData({ files: true });
+    const items = data.vaults.find((x) => x.name === "Household")!.items;
+    expect(items.find((i) => i.title === "Zz real")!.attachments!.map((a) => a.id)).toEqual([att.id]);
+    expect(items.find((i) => i.title === "Aa decoy")!.attachments ?? []).toEqual([]);
+    expect(skipped).toEqual([{ vault: "Household", item: "Aa decoy", file: "decoy.bin", reason: "duplicate" }]);
+
+    // A server that can't say (no attachment listing): the two can't be told apart, so neither is
+    // dropped, the file is exported once, and an import attaches it to neither.
+    const old = (
+      await login(platform({ noSizeList: true }), {
+        email: "victim-same@example.com",
+        password: reg.password,
+        secretKey: reg.secretKey,
+        deviceName: "old",
+      })
+    ).session;
+    await old.sync();
+    const ex = await old.exportData({ files: true });
+    expect(ex.skipped).toEqual([]);
+    expect(ex.data.files).toHaveLength(1);
+    const r = await importFile(utf8(JSON.stringify(ex.data)));
+    expect(r.report.ambiguousFiles).toBe(1);
+    expect(r.report.files).toBeUndefined();
+  });
+
+  it("a malicious server (an account it controls, ids read from D1) can't capture a file of a vault I own", async () => {
+    const victim = await member("victim-d1@example.com");
+    const op = await member("operator-d1@example.com");
+    const solo = await victim.createVault("Taxes");
+    const did = await victim.createItem(solo, { type: "note", title: "Tax return", createdAt: 0, updatedAt: 0 });
+    const bytes = randomBytes(3000);
+    await victim.addAttachment(did, { name: "return.pdf", mime: "application/pdf", bytes });
+    const ids = (await DB().prepare("SELECT id FROM attachments WHERE vault_id = ?").bind(solo).all<{ id: string }>()).results.map(
+      (r) => r.id,
+    );
+    expect(ids).toHaveLength(1);
+    const notices = await op.createVault("Admin notices");
+    await op.shareVault(notices, victim.userId, "read", await fpOf(op, victim));
+    await op.createItem(notices, plant("Notice", { id: ids[0]!, key: "AA" }, "n"));
+    await victim.sync();
+    const { data, skipped } = await victim.exportData({ files: true });
+    expect(data.files!.map((f) => f.attachmentId)).toEqual(ids);
+    expect(skipped).toEqual([{ vault: "Admin notices", item: "Notice", file: "n", reason: "duplicate" }]);
+    // what an import would upload, and onto which item (uploading is covered above)
+    const r = await importFile(utf8(JSON.stringify(data)));
+    const taxes = r.vaults.find((v) => v.name === "Taxes")!;
+    expect(taxes.files).toEqual([[{ name: "return.pdf", mime: "application/pdf", bytes }]]);
+    expect(r.vaults.find((v) => v.name === "Admin notices")!.files).toBeUndefined();
+    expect(r.report.files).toEqual({ count: 1, bytes: bytes.length });
   });
 });

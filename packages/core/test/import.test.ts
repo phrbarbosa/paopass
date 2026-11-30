@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { strToU8, zipSync } from "fflate";
 import { ImportError, TRASHED_TAG, importBitwardenJson, importBrowserCsv, importFile } from "../src/import/index.ts";
 import { parseCsv } from "../src/import/csv.ts";
-import type { CardItem, IdentityItem, LoginItem, WifiItem } from "../src/items/model.ts";
+import type { CardItem, IdentityItem, ItemPayload, LoginItem, WifiItem } from "../src/items/model.ts";
 import { protonExport } from "./fixtures/protonpass-export.ts";
 import { b64, utf8 } from "../src/crypto/bytes.ts";
 
@@ -224,6 +224,36 @@ describe("PaoPass export with attachment files (additive `files` field)", () => 
     expect(r.vaults[0]!.files).toBeUndefined();
     expect(r.report.files).toBeUndefined();
     expect(r.report.warnings.join(" ")).toMatch(/5 file\(s\) in the export could not be read/);
+  });
+
+  it("never attaches a file whose id more than one item claims, and says the file is in the export", async () => {
+    // An export made before files were bound to one item: a member of another vault planted the
+    // victim's attachment id in items of vaults that sort first (crypto-spec §6.2).
+    const decoy: ItemPayload = { type: "note", title: "decoy", createdAt: 0, updatedAt: 0, attachments: [att(AID, "decoy.bin", 1)] };
+    const claimed: ExportFile = {
+      ...data,
+      vaults: [
+        { name: "Alpha", items: [decoy] },
+        { name: "Beta", unverified: true, items: [{ ...decoy, title: "also decoy" }] },
+        ...data.vaults,
+      ],
+    };
+    const r = await importFile(utf8(JSON.stringify(claimed)));
+    expect(r.vaults.map((v) => v.files)).toEqual([undefined, undefined, undefined]);
+    expect(r.report.files).toBeUndefined();
+    expect(r.report.ambiguousFiles).toBe(1);
+    const w = r.report.warnings.join(" ");
+    expect(w).toMatch(/1 file\(s\) are claimed by more than one item and were not attached; they are in the export/);
+    // the claims are not mistaken for files the export lacks: only "gone.pdf" is missing
+    expect(w).toMatch(/1 attachment reference\(s\) were not imported: their files are not in the export/);
+    expect(w).not.toMatch(/could not be read or belong to no item/);
+
+    // the same id twice in ONE item is one claim: the file still goes to it
+    const twice = structuredClone(data);
+    twice.vaults[0]!.items[0]!.attachments!.push(att(AID, "scan.pdf", bytes.length));
+    const r2 = await importFile(utf8(JSON.stringify(twice)));
+    expect(r2.vaults[0]!.files![0]).toEqual([{ name: "scan.pdf", mime: "application/pdf", bytes }]);
+    expect(r2.report.ambiguousFiles).toBeUndefined();
   });
 });
 

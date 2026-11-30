@@ -16,6 +16,10 @@
  * (Bitwarden exports files separately), passkeys (Bitwarden's fido2Credentials needs a key
  * format PaoPass doesn't store for imported passkeys) and tags. KeePassXC's reader ignores the
  * `sshKey` object, so SSH keys only carry over to Bitwarden-compatible managers.
+ *
+ * Shared vaults whose owner the exporter never confirmed (`unverified`, crypto-spec §4.4) are left
+ * out and counted unless asked for: the format has no way to mark them, and once imported elsewhere
+ * content a malicious server planted would look like the user's own.
  */
 import type { CustomField, ItemPayload } from "../items/model.ts";
 
@@ -92,11 +96,15 @@ export interface BitwardenExportSummary {
   /** Attachment files that are not in the file (Bitwarden exports them separately). */
   attachments: number;
   passkeys: number;
+  /** Items (Trash included) of unverified shared vaults left out; 0 when they were asked for. */
+  unverified: number;
 }
 
 export interface ExportSourceItem {
   vaultName: string;
   trashed: boolean;
+  /** In a shared vault whose owner the exporter never confirmed: left out unless asked for. */
+  unverified?: boolean;
   payload: ItemPayload;
 }
 
@@ -110,15 +118,20 @@ const iso = (ms: number) => new Date(Number.isFinite(ms) && ms > 0 ? ms : Date.n
 export function toBitwardenExport(
   source: ExportSourceItem[],
   newId: () => string = () => crypto.randomUUID(),
+  opts: { includeUnverified?: boolean } = {},
 ): { data: BitwardenExport; summary: BitwardenExportSummary } {
   const folders = new Map<string, string>();
   const folderId = (name: string) => {
     if (!folders.has(name)) folders.set(name, newId());
     return folders.get(name)!;
   };
-  const summary: BitwardenExportSummary = { items: 0, trashed: 0, attachments: 0, passkeys: 0 };
+  const summary: BitwardenExportSummary = { items: 0, trashed: 0, attachments: 0, passkeys: 0, unverified: 0 };
   const items: BitwardenItem[] = [];
-  for (const { vaultName, trashed, payload: p } of source) {
+  for (const { vaultName, trashed, unverified, payload: p } of source) {
+    if (unverified && !opts.includeUnverified) {
+      summary.unverified++;
+      continue;
+    }
     if (trashed) {
       summary.trashed++;
       continue;
