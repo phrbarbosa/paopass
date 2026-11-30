@@ -76,9 +76,6 @@ export async function verifyProof(req: Request, token: string, jwk: { x: string;
   if (!ok) throw new ApiError("unauthorized", "invalid proof");
 }
 
-/** Order of the P-256 group. */
-const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
-
 /**
  * Canonical form of a raw (IEEE P1363) P-256 signature: r ‖ min(s, n − s). ECDSA signatures are
  * malleable, (r, s) and (r, n − s) both verify, and base64url can spell the same bytes more than
@@ -86,9 +83,11 @@ const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc63255
  */
 export function canonicalSignature(sig: Uint8Array): Uint8Array {
   if (sig.length !== 64) return sig;
+  /** Order of the P-256 group. */
+  const n = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
   let s = 0n;
   for (const b of sig.subarray(32)) s = (s << 8n) | BigInt(b);
-  const low = s > P256_N / 2n ? P256_N - s : s;
+  const low = s > n / 2n ? n - s : s;
   const out = new Uint8Array(64);
   out.set(sig.subarray(0, 32));
   let x = low;

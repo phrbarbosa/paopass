@@ -20,7 +20,8 @@
  * defeat its purpose. The non-extractable device signing key can't be written to JSON: only its
  * public JWK is kept, and the test supplies a fresh private key.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { claimFixture } from "./lib/claim-fixture.ts";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -31,10 +32,7 @@ if (!oldTree || !origin) {
   process.exit(2);
 }
 const OUT = new URL("../test/fixtures/device-state-v1-legacy.json", import.meta.url);
-if (existsSync(OUT)) {
-  console.error(`${OUT.pathname} exists. The device-state fixture is generated once; refusing to overwrite.`);
-  process.exit(1);
-}
+const writeOut = claimFixture(OUT, "The device-state fixture is generated once");
 
 const req = createRequire(join(oldTree, "packages/core/package.json"));
 // The point of this script is to run the old tree's code, named on the command line by its developer.
@@ -129,6 +127,6 @@ const fixture = {
   directory,
   kv,
 };
-writeFileSync(OUT, JSON.stringify(fixture, null, 2) + "\n");
+writeOut(JSON.stringify(fixture, null, 2) + "\n");
 console.log(`wrote ${OUT.pathname}`);
 process.exit(0);

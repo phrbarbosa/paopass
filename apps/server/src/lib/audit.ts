@@ -126,7 +126,7 @@ export async function auditBatch<T = unknown>(env: AppEnv, stmts: D1PreparedStat
       if (!CHAIN_MOVED.test(String(e))) throw e;
       if (attempt >= MAX_ATTEMPTS) throw new ApiError("conflict", "the activity log is busy, try again");
       // Jittered pause so concurrent writers of one chain don't keep colliding.
-      await new Promise((r) => setTimeout(r, (crypto.getRandomValues(new Uint8Array(1))[0]! % 10) * attempt));
+      await new Promise((r) => setTimeout(r, (crypto.getRandomValues(new Uint8Array(1))[0]! & 15) * attempt));
       let log: AuditLog | undefined;
       const next: D1PreparedStatement[] = [];
       for (const s of stmts) {

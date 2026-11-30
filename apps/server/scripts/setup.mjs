@@ -83,9 +83,19 @@ wr(["whoami"]);
 
 // Re-running setup keeps the answers already in wrangler.production.jsonc as defaults.
 const prevPath = join(root, "wrangler.production.jsonc");
+/** The parsed file, or undefined if there is none (read directly: no exists-then-read window). */
+const readJsoncIfAny = (path) => {
+  try {
+    return parseJsonc(readFileSync(path, "utf8"));
+  } catch (e) {
+    if (e?.code === "ENOENT") return undefined;
+    throw e;
+  }
+};
+const prevFile = readJsoncIfAny(prevPath);
 // Setup already ran here: a Worker that "doesn't exist" may still have had users.
-const hadProdConfig = existsSync(prevPath);
-const prev = hadProdConfig ? parseJsonc(readFileSync(prevPath, "utf8")) : {};
+const hadProdConfig = prevFile !== undefined;
+const prev = prevFile ?? {};
 const prevHost = prev.vars?.INSTANCE_ORIGIN ? new URL(prev.vars.INSTANCE_ORIGIN).host : "";
 const EMAIL = /^[^@\s]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 const hasMx = async (domain) => (await resolveMx(domain).catch(() => [])).length > 0;
@@ -119,7 +129,7 @@ const dbName = await ask("D1 database name", prev.d1_databases?.[0]?.database_na
 // Bot protection (optional): Cloudflare Turnstile on its own hostname (apps/challenge).
 const challengeDir = join(root, "../challenge");
 const chProdPath = join(challengeDir, "wrangler.production.jsonc");
-const prevCh = existsSync(chProdPath) ? parseJsonc(readFileSync(chProdPath, "utf8")) : {};
+const prevCh = readJsoncIfAny(chProdPath) ?? {};
 const prevChHost = prev.vars?.CHALLENGE_ORIGIN ? new URL(prev.vars.CHALLENGE_ORIGIN).host : "";
 // The parent domain of the vault host (pass.example.com → example.com). The bot-check page must
 // live under it: the extension only frames a challenge page on the vault's own domain.

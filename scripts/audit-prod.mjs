@@ -297,7 +297,7 @@ if (challengeHost) {
   check(
     "Bot check",
     "challenge page refuses another parent (no script)",
-    evilParent.status === 400 && !evilHtml.includes("/challenge.js") && !evilHtml.includes("challenges.cloudflare.com") ? "pass" : "fail",
+    evilParent.status === 400 && !/<script\b/i.test(evilHtml) ? "pass" : "fail",
     `HTTP ${evilParent.status}`,
   );
   const js = await ch("/challenge.js");
@@ -380,7 +380,7 @@ const md = [
   "",
   "| | Area | Check | Detail |",
   "|---|---|---|---|",
-  ...results.map((r) => `| ${icon[r.status]} | ${r.area} | ${r.name} | ${r.detail.replace(/\|/g, "\\|")} |`),
+  ...results.map((r) => `| ${icon[r.status]} | ${r.area} | ${r.name} | ${r.detail.replace(/[\\|]/g, "\\$&")} |`),
   "",
 ].join("\n");
 mkdirSync("reports", { recursive: true });

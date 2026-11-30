@@ -5,7 +5,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { Plugin } from "vite";
 
@@ -35,10 +35,11 @@ export function buildInfoPlugin(): Plugin {
       if (!outDir || !existsSync(outDir)) return;
       const files: Record<string, string> = {};
       (function walk(dir: string) {
-        for (const f of readdirSync(dir).sort()) {
+        for (const d of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+          const f = d.name;
           const p = join(dir, f);
           // ext/: the instance's extension packages (vite/ext.ts), listed in ext/index.json instead.
-          if (statSync(p).isDirectory()) {
+          if (d.isDirectory()) {
             if (dir !== outDir || f !== "ext") walk(p);
           } else if (f !== "build-info.json") files[relative(outDir, p)] = createHash("sha256").update(readFileSync(p)).digest("hex");
         }

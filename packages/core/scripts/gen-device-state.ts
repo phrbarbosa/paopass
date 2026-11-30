@@ -19,7 +19,8 @@
  * The non-extractable device signing key (a CryptoKey kept by structured clone) can't be written
  * to JSON: only its public JWK is frozen, and the test supplies a fresh private key.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { claimFixture } from "./lib/claim-fixture.ts";
 import { aad, decrypt, encrypt, importKey } from "../src/crypto/aead.ts";
 import { b64u, fromB64u, randomBytes, utf8 } from "../src/crypto/bytes.ts";
 import { opaquePassword } from "../src/crypto/opaque-input.ts";
@@ -40,10 +41,7 @@ import { defaultLocalKdf } from "../src/client/session.ts";
 import { generateDeviceKey } from "../src/client/device.ts";
 
 const OUT = new URL("../test/fixtures/device-state-v1.json", import.meta.url);
-if (existsSync(OUT)) {
-  console.error(`${OUT.pathname} exists. The device-state fixture is generated once; refusing to overwrite.`);
-  process.exit(1);
-}
+const writeOut = claimFixture(OUT, "The device-state fixture is generated once");
 
 const pkgVersion = (name: string) =>
   JSON.parse(readFileSync(new URL(`../node_modules/${name}/package.json`, import.meta.url), "utf8")).version as string;
@@ -206,5 +204,5 @@ const fixture = {
   },
 };
 
-writeFileSync(OUT, JSON.stringify(fixture, null, 2) + "\n");
+writeOut(JSON.stringify(fixture, null, 2) + "\n");
 console.log(`wrote ${OUT.pathname}`);

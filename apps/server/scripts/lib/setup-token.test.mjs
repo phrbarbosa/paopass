@@ -19,10 +19,10 @@ describe("setup token", () => {
     const token = newSetupToken();
     const path = saveSetupToken("pass.example.com", token, home);
     assert.equal(path, join(home, "paopass-setup-token-pass.example.com.txt"));
-    assert.equal(statSync(path).mode & 0o777, 0o600);
     const text = readFileSync(path, "utf8");
+    assert.equal(statSync(path).mode & 0o777, 0o600);
     assert.ok(text.split("\n").includes(token));
-    assert.match(text, /https:\/\/pass\.example\.com/);
+    assert.match(text, /^PaoPass setup token for https:\/\/pass\.example\.com \(/);
     assert.match(text, /run bootstrap --done/);
   });
 

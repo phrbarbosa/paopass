@@ -9,7 +9,8 @@
  * test instead of shipping. Synthetic data only. The script refuses to overwrite the fixture:
  * regenerating it would defeat its purpose. A new format version gets a new fixture file.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { claimFixture } from "./lib/claim-fixture.ts";
 import * as opaque from "@serenity-kit/opaque";
 import { ml_kem768_x25519 as xwing } from "@noble/post-quantum/hybrid.js";
 import { aad, encrypt, importKey } from "../src/crypto/aead.ts";
@@ -39,10 +40,7 @@ import { auditHash, type AuditRow } from "../src/crypto/audit-chain.ts";
 import { defaultLocalKdf } from "../src/client/session.ts";
 
 const OUT = new URL("../test/fixtures/v1-golden.json", import.meta.url);
-if (existsSync(OUT) && !process.argv.includes("--force")) {
-  console.error(`${OUT.pathname} exists. Golden vectors are generated once; refusing to overwrite.`);
-  process.exit(1);
-}
+const writeOut = claimFixture(OUT, "Golden vectors are generated once", { force: process.argv.includes("--force") });
 
 const pkgVersion = (name: string) =>
   JSON.parse(readFileSync(new URL(`../node_modules/${name}/package.json`, import.meta.url), "utf8")).version as string;
@@ -271,5 +269,5 @@ const golden = {
   audit: { rows, hashes: [h1, h2] },
 };
 
-writeFileSync(OUT, JSON.stringify(golden, null, 2) + "\n");
+writeOut(JSON.stringify(golden, null, 2) + "\n");
 console.log(`wrote ${OUT.pathname}`);

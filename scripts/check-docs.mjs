@@ -92,15 +92,22 @@ export function links(md) {
   return found;
 }
 
+/** Drop inline HTML tags (<…> with something inside) from a heading; a lone < or > stays. */
+function stripTags(s) {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const end = s[i] === "<" ? s.indexOf(">", i + 2) : -1;
+    if (end === -1 || s.slice(i + 1, end).includes(">")) out += s[i];
+    else i = end;
+  }
+  return out;
+}
+
 /** github-slugger: lowercase, drop everything but letters, marks, numbers, _, - and spaces. */
 export function slugger() {
   const seen = new Map();
   return (heading) => {
-    const text = heading
-      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/<[^>]+>/g, "")
-      .replace(/`/g, "");
+    const text = stripTags(heading.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")).replace(/`/g, "");
     const base = text
       .toLowerCase()
       .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "")

@@ -3,7 +3,7 @@
 // listing) can only be signed by one account in the world. Every operator who signs their own
 // unlisted build gets an ID of their own, generated once and kept in apps/extension/.gecko-id.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 export const DEFAULT_GECKO_ID = "paopass@paopass.dev";
@@ -26,9 +26,20 @@ function check(id, where) {
 export function operatorGeckoId({ file, env = process.env }) {
   if (env.PAOPASS_GECKO_ID)
     return { id: check(env.PAOPASS_GECKO_ID.trim(), "PAOPASS_GECKO_ID"), created: false, source: "PAOPASS_GECKO_ID" };
-  if (existsSync(file)) return { id: check(readFileSync(file, "utf8").trim(), file), created: false, source: file };
-  const id = `{${randomUUID()}}`;
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${id}\n`, { mode: 0o644, flag: "wx" });
-  return { id, created: true, source: file };
+  // Read, or create exclusively: no exists-then-open window (another run may create it meanwhile).
+  for (;;) {
+    try {
+      return { id: check(readFileSync(file, "utf8").trim(), file), created: false, source: file };
+    } catch (e) {
+      if (e?.code !== "ENOENT") throw e;
+    }
+    const id = `{${randomUUID()}}`;
+    mkdirSync(dirname(file), { recursive: true });
+    try {
+      writeFileSync(file, `${id}\n`, { mode: 0o644, flag: "wx" });
+      return { id, created: true, source: file };
+    } catch (e) {
+      if (e?.code !== "EEXIST") throw e;
+    }
+  }
 }

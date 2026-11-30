@@ -102,9 +102,10 @@ with a justification in `.zap/rules.tsv`.
 - **Tools**: scanners run from container images pinned by digest, chosen ≥ 7 days after release
   (`scripts/ci/tools.json`, refreshed with `node scripts/ci/pin-tools.mjs`); GitHub Actions pinned
   by commit SHA. Both are enforced by the config guard.
-- **Updates**: automated update PRs (Renovate) are **planned, not configured**. Today updates are
-  made by hand: at least monthly, and immediately when a scanner reports a reachable High or
-  Critical.
+- **Updates**: Dependabot opens weekly update PRs for npm packages and GitHub Actions
+  (`.github/dependabot.yml`), with the same 7-day cooldown as `minimumReleaseAge`; each PR runs the
+  full CI and is merged by a maintainer. A reachable High or Critical reported by a scanner is
+  fixed immediately, by hand if needed.
 
 ## Disclosure
 

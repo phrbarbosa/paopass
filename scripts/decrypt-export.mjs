@@ -18,7 +18,7 @@
 // repository's dependencies are installed.
 import * as nodeCrypto from "node:crypto";
 import { createRequire } from "node:module";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -130,12 +130,19 @@ export function extractFiles(data, dir) {
     const folder = join(dir, safe(o.vault, "vault"), safe(o.item, "item"));
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const name = safe(f.name, "file");
-    let path = join(folder, name);
-    for (let i = 2; existsSync(path); i++) path = join(folder, `${i} ${name}`);
     const bytes = Buffer.from(String(f.data), "base64");
     if (typeof f.size === "number" && bytes.length !== f.size) throw new UsageError(`"${f.name}" is damaged (size mismatch)`);
-    writeFileSync(path, bytes, { mode: 0o600, flag: "wx" });
-    written.push(path);
+    // Exclusive create, renaming on a clash: never overwrites, with no exists-then-write window.
+    for (let i = 1; ; i++) {
+      const path = join(folder, i === 1 ? name : `${i} ${name}`);
+      try {
+        writeFileSync(path, bytes, { mode: 0o600, flag: "wx" });
+        written.push(path);
+        break;
+      } catch (e) {
+        if (e?.code !== "EEXIST") throw e;
+      }
+    }
   }
   return { written, ambiguous };
 }

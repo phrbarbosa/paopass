@@ -51,8 +51,12 @@ if (args.mode === "decrypt") {
   d.setAuthTag(buf.subarray(buf.length - 16));
   const sql = gunzipSync(Buffer.concat([d.update(buf.subarray(32, buf.length - 16)), d.final()]));
   const out = `${file}.sql`;
-  if (existsSync(out)) throw new Error(`${out} already exists; not overwriting it (move or delete it first)`);
-  writeFileSync(out, sql, { mode: 0o600, flag: "wx" });
+  try {
+    writeFileSync(out, sql, { mode: 0o600, flag: "wx" });
+  } catch (e) {
+    if (e?.code === "EEXIST") throw new Error(`${out} already exists; not overwriting it (move or delete it first)`, { cause: e });
+    throw e;
+  }
   console.log(`decrypted → ${out}`);
   console.log("restore: load it into a NEW, empty database (docs/security/backup-restore.md, procedure B), never over the live one.");
   process.exit(0);

@@ -8,15 +8,14 @@
  *
  * Synthetic data only. Refuses to overwrite the fixture.
  */
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
+import { claimFixture } from "./lib/claim-fixture.ts";
 import { b64 } from "../src/crypto/bytes.ts";
 import { encryptExport, type ExportFile } from "../src/import/paopass.ts";
 
 const OUT = new URL("../../../scripts/test/fixtures/export-v1-files.ppx", import.meta.url);
-if (existsSync(OUT)) {
-  console.error(`${OUT.pathname} exists; refusing to overwrite a frozen fixture.`);
-  process.exit(1);
-}
+mkdirSync(new URL(".", OUT), { recursive: true });
+const writeOut = claimFixture(OUT, "It is a frozen fixture");
 const AID1 = "6f9619ff-8b86-4011-b42d-00c04fc964ff";
 const AID2 = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 const pdf = Uint8Array.from({ length: 70_000 }, (_, i) => (i * 13 + 5) & 0xff);
@@ -69,7 +68,6 @@ const data: ExportFile = {
     { attachmentId: AID2, name: "codes.txt", mime: "text/plain", size: txt.length, data: b64(txt) },
   ],
 };
-mkdirSync(new URL(".", OUT), { recursive: true });
 // NFKC: "ﬁ" (U+FB01) must be read as "fi" by every decryptor.
-writeFileSync(OUT, await encryptExport(data, "ﬁxture export password"));
+writeOut(await encryptExport(data, "ﬁxture export password"));
 console.log(`wrote ${OUT.pathname}`);

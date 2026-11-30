@@ -73,8 +73,8 @@ test("CLI: piped password, JSON written 0600, never overwrites, extracts files s
   const out = join(dir, "export.json");
   const r = run([join(here, "fixtures/export-v1-files.ppx"), "--out", out, "--files", join(dir, "files")], PASSWORD + "\n");
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(statSync(out).mode & 0o777, 0o600);
   assert.equal(JSON.parse(readFileSync(out, "utf8")).files.length, 2);
+  assert.equal(statSync(out).mode & 0o777, 0o600);
   assert.match(r.stderr, /extracted 2 attachment file\(s\)/);
   const scan = join(dir, "files", "Personal", "Example login", "scan.pdf");
   assert.equal(sha(readFileSync(scan)), sha(pdf));

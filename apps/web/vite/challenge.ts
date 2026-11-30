@@ -10,7 +10,7 @@
  * COEP stays `require-corp`: the challenge page sends COEP itself, and Turnstile's script and
  * frame send `Cross-Origin-Resource-Policy: cross-origin` (verified in apps/web/e2e-turnstile).
  */
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "vite";
 
@@ -60,8 +60,15 @@ export function challengePlugin(): Plugin {
     // public/ (with _headers) is on disk by now; build-info hashes it later, in closeBundle.
     writeBundle() {
       const file = join(outDir, "_headers");
-      if (!origin || !existsSync(file)) return;
-      writeFileSync(file, withFrameSrc(readFileSync(file, "utf8"), origin));
+      if (!origin) return;
+      let headers: string;
+      try {
+        headers = readFileSync(file, "utf8");
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+        throw e;
+      }
+      writeFileSync(file, withFrameSrc(headers, origin));
     },
   };
 }

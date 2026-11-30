@@ -79,7 +79,7 @@ outside the code. `TOKEN_KEY_PREVIOUS` is not validated by the guard.
 
 **Residual**: a malicious release that survives the 7-day window, or a compromised maintainer of a
 crypto dependency (`@noble/*`, `@serenity-kit/opaque`, `hash-wasm`), would not be caught by
-scanners. Automated dependency updates (Renovate) are not configured yet. See
+scanners. Dependabot proposes updates weekly, never for versions younger than 7 days. See
 [vuln-management.md](vuln-management.md).
 
 ## A04 Cryptographic Failures

@@ -154,8 +154,14 @@ export function assertSafeSvg(svg: string, file: string): string {
   if (/javascript:|data:|url\(\s*['"]?(?!#)/i.test(body)) fail(`${file}: external or script URLs are not allowed`);
   const tags = [...body.matchAll(/<\/?\s*([a-zA-Z][\w:.-]*)([^>]*)>/g)];
   if (!tags.length || tags[0]![1]!.toLowerCase() !== "svg") fail(`${file}: must start with <svg>`);
-  const stripped = body.replace(/<\/?\s*[a-zA-Z][\w:.-]*[^>]*>/g, "");
-  if (/[<>]/.test(stripped)) fail(`${file}: malformed markup`);
+  // The text between the tags (not a sanitizer: any < or > left there means markup we didn't parse).
+  let between = "";
+  let at = 0;
+  for (const t of tags) {
+    between += body.slice(at, t.index);
+    at = t.index! + t[0].length;
+  }
+  if (/[<>]/.test(between + body.slice(at))) fail(`${file}: malformed markup`);
   for (const [, name, attrs] of tags) {
     if (!SVG_ELEMENTS.has(name!.toLowerCase())) fail(`${file}: element <${name}> is not allowed`);
     for (const m of attrs!.matchAll(/([^\s=/]+)\s*(?:=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g)) {

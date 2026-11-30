@@ -8,7 +8,7 @@
 // SHA-256 of the Chrome zip the instance should be offering.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { zipDir } from "../apps/extension/scripts/lib/zip.mjs";
 
@@ -30,9 +30,9 @@ const targets = { web: "apps/web/dist", chrome: "apps/extension/.output/chrome-m
 function hashes(dir) {
   const map = {};
   (function walk(d) {
-    for (const f of readdirSync(d).sort()) {
-      const p = join(d, f);
-      if (statSync(p).isDirectory()) walk(p);
+    for (const e of readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
       else map[relative(dir, p)] = createHash("sha256").update(readFileSync(p)).digest("hex");
     }
   })(dir);
