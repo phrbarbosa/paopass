@@ -209,7 +209,46 @@
     owners[vaultId] = r;
     const readOnly = shared.find((v) => v.id === vaultId)?.role === "read";
     shared = await rpc<SharedVault[]>({ t: "sharedVaults" });
+    // A save this tab was refused for (owner not verified) goes through now, without asking again.
+    const waiting = tab?.id ? await rpc<PendingSave | null>({ t: "pendingSave", tabId: tab.id }).catch(() => null) : null;
+    if (waiting?.refused && tab?.id) {
+      view = "list";
+      const saved = await savePending();
+      if (saved) {
+        flash = t("shared.doneSaved", { host: new URL(waiting.url).hostname, vault: waiting.vault ?? "" });
+        setTimeout(() => (flash = ""), 6000);
+      }
+      return;
+    }
     flash = readOnly ? t("shared.doneRead") : t("shared.done");
+    setTimeout(() => (flash = ""), 4000);
+  }
+
+  /**
+   * Save the waiting password where it was offered. A refused save (an unverified shared vault)
+   * keeps the offer, now marked `refused`, with "Save in my personal vault instead".
+   */
+  async function savePending(): Promise<boolean> {
+    const ok = await run(async () => {
+      await rpc({ t: "savePending", tabId: tab!.id! });
+      return true;
+    });
+    if (ok) {
+      pendingSave = null;
+      await load();
+    } else pendingSave = await rpc<PendingSave | null>({ t: "pendingSave", tabId: tab!.id! }).catch(() => pendingSave);
+    return !!ok;
+  }
+
+  async function savePendingPersonal() {
+    const ok = await run(async () => {
+      await rpc({ t: "savePendingPersonal", tabId: tab!.id! });
+      return true;
+    });
+    if (!ok) return;
+    pendingSave = null;
+    await load();
+    flash = t("pending.savedPersonal");
     setTimeout(() => (flash = ""), 4000);
   }
   refresh().catch((e) => (error = errorText(e)));
@@ -720,19 +759,13 @@
                 {#if pendingSave.existingId && pendingSave.vault}<br /><b>{t("inline.sharedVault", { vault: pendingSave.vault })}</b>{/if}
               </span>
               <div class="row">
-                <button
-                  class="primary sm"
-                  onclick={() =>
-                    run(async () => {
-                      // A refused save (e.g. an unverified shared vault) keeps the offer, and the
-                      // typed password with it, until it is saved, dismissed or the tab closes.
-                      await rpc({ t: "savePending", tabId: tab!.id! });
-                      pendingSave = null;
-                      await load();
-                    })}
-                >
+                <button class="primary sm" onclick={() => savePending()}>
                   {pendingSave.existingId ? t("update") : t("save")}
                 </button>
+                {#if pendingSave.refused}
+                  <!-- The waiting password is lost when PaoPass locks or the tab closes; comparing numbers can wait. -->
+                  <button class="sm" onclick={savePendingPersonal}>{t("pending.personal")}</button>
+                {/if}
                 <button
                   class="sm"
                   onclick={async () => {

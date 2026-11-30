@@ -69,6 +69,11 @@ export interface PendingSave {
   existingId?: string;
   /** Name of the shared vault that item is in: the prompt says where the password goes. */
   vault?: string;
+  /**
+   * Saving it was refused because that shared vault's owner isn't verified on this device: the
+   * person can save it in the personal vault instead, and it is saved by itself once they confirm.
+   */
+  refused?: true;
 }
 
 export interface ConfirmInfo {
@@ -120,6 +125,8 @@ export type PopupRequest =
   | { t: "fill"; id: string; tabId: number; confirm?: boolean }
   | { t: "pendingSave"; tabId: number }
   | { t: "savePending"; tabId: number }
+  /** A new login in the personal vault, for a save a shared vault refused (`PendingSave.refused`). */
+  | { t: "savePendingPersonal"; tabId: number }
   | { t: "dismissPending"; tabId: number }
   | { t: "neverPending"; tabId: number }
   | { t: "createLogin"; draft: LoginDraft }
@@ -157,6 +164,7 @@ export const isPopupRequest = union<PopupRequest>({
   fill: shape({ t: lit("fill"), id, tabId, confirm: opt(bool) }),
   pendingSave: shape({ t: lit("pendingSave"), tabId }),
   savePending: shape({ t: lit("savePending"), tabId }),
+  savePendingPersonal: shape({ t: lit("savePendingPersonal"), tabId }),
   dismissPending: shape({ t: lit("dismissPending"), tabId }),
   neverPending: shape({ t: lit("neverPending"), tabId }),
   createLogin: shape({ t: lit("createLogin"), draft: isDraft }),
@@ -218,10 +226,11 @@ export type InlineState =
       items: InlineItem[];
       /** E-mail field: offer "Create alias". */
       email: boolean;
-      save?: { host: string; username: string; update: boolean; vault?: string };
+      save?: { host: string; username: string; update: boolean; vault?: string; refused?: true };
     };
 
-export type SaveAction = "save" | "never" | "dismiss";
+/** "personal": a login in the personal vault instead (after a refused save). */
+export type SaveAction = "save" | "never" | "dismiss" | "personal";
 
 /** Inline frame (inline.html) → background. Every request carries its session token. */
 export type InlineRequest =
@@ -239,7 +248,7 @@ export const isInlineRequest = union<InlineRequest>({
   "inline.fill": shape({ t: lit("inline.fill"), token, id, confirm: opt(bool) }),
   "inline.fillPassword": shape({ t: lit("inline.fillPassword"), token, password: str(256, 8) }),
   "inline.alias": shape({ t: lit("inline.alias"), token }),
-  "inline.save": shape({ t: lit("inline.save"), token, action: lit("save", "never", "dismiss") }),
+  "inline.save": shape({ t: lit("inline.save"), token, action: lit("save", "never", "dismiss", "personal") }),
   "inline.unlock": shape({ t: lit("inline.unlock"), token }),
   "inline.resize": shape({ t: lit("inline.resize"), token, height: int(0, 2000) }),
   "inline.close": shape({ t: lit("inline.close"), token }),

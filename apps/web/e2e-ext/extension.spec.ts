@@ -322,13 +322,42 @@ test("a shared vault from another account is read-only here until its owner is c
   expect((await rpc(popup, { t: "pendingSave", tabId: siteTab.id })).data).toMatchObject({ password: "new-shared-pass" });
   expect((await rpc(popup, { t: "item", id: sharedId })).data.password).toBe("old-shared-pass");
 
-  // ---- the popup says why and leads to the Shared vaults view
+  // ---- the popup says why, and can keep the new password in the personal vault instead (comparing
+  // numbers takes a call, and the waiting password is gone when the extension locks or the tab closes)
+  const pending = async () => (await rpc(popup, { t: "pendingSave", tabId: siteTab.id })).data;
+  const sharedUrls = (await rpc(popup, { t: "item", id: sharedId })).data.urls;
   const ui = await ctx.newPage();
   await ui.goto(`chrome-extension://${extId}/popup.html?tab=${siteTab.id}`);
   await expect(ui.getByTestId("unverified-banner")).toBeVisible({ timeout: 30_000 });
   await ui.getByRole("button", { name: "Update", exact: true }).click();
   await expect(ui.getByRole("alert")).toContainText("choose “Verify shared vaults” and compare safety numbers with the owner");
   await expect(ui.getByText("Update the saved password for shared.test?")).toBeVisible();
+  await ui.getByRole("button", { name: "Save in my personal vault instead" }).click();
+  await expect(ui.getByText("Update the saved password for shared.test?")).toBeHidden();
+  await expect(ui.getByText("Saved in your personal vault")).toBeVisible();
+  expect(await pending()).toBeNull();
+  const copy = ((await rpc(popup, { t: "list", tabUrl: "https://shared.test/login" })).data as any[]).find(
+    (i) => i.title === "Shared site" && !i.sharedVault,
+  );
+  expect(copy).toMatchObject({ matches: true, subtitle: "ada@shared.test" });
+  expect((await rpc(popup, { t: "item", id: copy.id })).data).toMatchObject({
+    title: "Shared site",
+    username: "ada@shared.test",
+    password: "new-shared-pass",
+    urls: sharedUrls,
+  });
+  expect((await rpc(popup, { t: "item", id: sharedId })).data.password).toBe("old-shared-pass");
+
+  // ---- the copy moves to another site, so the next new password is offered for the shared login again
+  const moved = { title: "Shared site (mine)", username: "ada@shared.test", password: "new-shared-pass", url: "https://mine.test" };
+  expect((await rpc(popup, { t: "updateLogin", id: copy.id, draft: moved })).ok).toBe(true);
+  await site.locator("input[name=pw]").fill("newest-shared-pass");
+  await site.getByRole("button", { name: "Sign in" }).click();
+  await expect.poll(pending, { timeout: 10_000 }).toMatchObject({ existingId: sharedId, password: "newest-shared-pass" });
+  await ui.reload();
+  await expect(ui.getByText("Update the saved password for shared.test?")).toBeVisible({ timeout: 30_000 });
+  await ui.getByRole("button", { name: "Update", exact: true }).click();
+  await expect(ui.getByRole("alert")).toContainText("choose “Verify shared vaults”");
   await ui.getByRole("button", { name: "Verify shared vaults" }).first().click();
   await expect(ui.getByRole("heading", { level: 1, name: "Shared vaults" })).toBeVisible();
   const card = ui.getByTestId("shared-vault").filter({ hasText: "Sharer vault" });
@@ -348,17 +377,15 @@ test("a shared vault from another account is read-only here until its owner is c
   expect((await rpc(popup, { t: "sharedVaults" })).data[0].verified).toBe(false);
   await card.getByLabel("The numbers match").check();
   await confirm.click();
-  await expect(ui.getByText("Verified. You can save in this vault now.")).toBeVisible();
-  await expect(card).toContainText("Verified");
-  expect((await rpc(popup, { t: "sharedVaults" })).data[0].verified).toBe(true);
 
-  // ---- confirmed on this device: the waiting save goes through
-  await ui.getByRole("button", { name: "Back" }).click();
+  // ---- confirmed on this device: the refused save goes through by itself, back on the list
+  await expect(ui.getByText("Verified. The new password for shared.test is saved in “Sharer vault”.")).toBeVisible();
+  await expect(ui.getByPlaceholder("Search")).toBeVisible();
+  expect((await rpc(popup, { t: "sharedVaults" })).data[0].verified).toBe(true);
   await expect(ui.getByTestId("unverified-banner")).toHaveCount(0);
-  await ui.getByRole("button", { name: "Update", exact: true }).click();
   await expect(ui.getByText("Update the saved password for shared.test?")).toBeHidden();
-  expect((await rpc(popup, { t: "item", id: sharedId })).data.password).toBe("new-shared-pass");
-  expect((await rpc(popup, { t: "pendingSave", tabId: siteTab.id })).data).toBeNull();
+  expect((await rpc(popup, { t: "item", id: sharedId })).data.password).toBe("newest-shared-pass");
+  expect(await pending()).toBeNull();
   await ui.close();
   await site.close();
   await other.close();

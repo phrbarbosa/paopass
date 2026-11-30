@@ -73,6 +73,7 @@ const en = {
     "Ask {email} to read you their safety number, in person or on a call: in their PaoPass extension (Settings → Your safety number), or in their web vault (Settings → Account) if they don't use the extension. Compare it with this one:",
   "shared.done": "Verified. You can save in this vault now.",
   "shared.doneRead": "Verified.",
+  "shared.doneSaved": "Verified. The new password for {host} is saved in “{vault}”.",
   "owner.match": "The numbers match",
   "owner.noMatch": "They don't match",
   "owner.mismatch": "Don't save anything in this vault. Tell {email} and whoever runs your server: the server may have been changed.",
@@ -89,6 +90,8 @@ const en = {
 
   "pending.new": "Save the login for {host}?",
   "pending.update": "Update the saved password for {host}?",
+  "pending.personal": "Save in my personal vault instead",
+  "pending.savedPersonal": "Saved in your personal vault.",
   notNow: "Not now",
   never: "Never for this site",
 
@@ -325,6 +328,7 @@ const ptBR: Record<Key, string> = {
     "Peça a {email} que leia para você o número de segurança dessa pessoa, pessoalmente ou por ligação: na extensão do PaoPass (Configurações → Seu número de segurança) ou, se ela não usa a extensão, no cofre web (Configurações → Conta). Compare com este:",
   "shared.done": "Verificado. Agora você pode salvar neste cofre.",
   "shared.doneRead": "Verificado.",
+  "shared.doneSaved": "Verificado. A nova senha de {host} foi salva em “{vault}”.",
   "owner.match": "Os números são iguais",
   "owner.noMatch": "Não são iguais",
   "owner.mismatch": "Não salve nada neste cofre. Avise {email} e quem administra o seu servidor: o servidor pode ter sido alterado.",
@@ -341,6 +345,8 @@ const ptBR: Record<Key, string> = {
 
   "pending.new": "Salvar o login de {host}?",
   "pending.update": "Atualizar a senha salva de {host}?",
+  "pending.personal": "Salvar no meu cofre pessoal",
+  "pending.savedPersonal": "Salvo no seu cofre pessoal.",
   notNow: "Agora não",
   never: "Nunca neste site",
 
