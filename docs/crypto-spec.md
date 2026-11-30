@@ -42,9 +42,14 @@ Binary values are encoded as unpadded base64url (RFC 4648 §5) in JSON. Text is 
 ### 1.1 Review status of the implementations
 
 Read from each package's README in `node_modules` at the pinned version (2026-11-29). The
-versions of `@serenity-kit/opaque` and `@noble/post-quantum` are pinned exactly (no caret) and
-every stored format has frozen vectors (`packages/core/test/fixtures/v1-golden.json`), so an
-upgrade that changes bytes fails a test before it can strand production data.
+versions of `@serenity-kit/opaque`, `@noble/post-quantum`, `@noble/curves`, `@noble/hashes` and
+`hash-wasm` are pinned exactly (no caret) and the stored formats have frozen vectors: what the
+server stores and exports in `packages/core/test/fixtures/v1-golden.json`, and what a device
+keeps (§5.3 local unlock, sealed refresh token, pins, confirmed safety numbers, vault pins,
+versions seen, vault caches) in `packages/core/test/fixtures/device-state-v1.json`, unlocked
+through `LockedDevice`. So an upgrade that changes bytes fails a test before it can strand
+production data. Not frozen: the device signing key (a non-extractable `CryptoKey`, never
+serialised) and the device's activity-log pin, which is only compared with the server's log.
 
 | Library                            | Version | Review status                                                                                                                                                                                                                                                                                                                   |
 | ---------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -405,6 +410,7 @@ m = 65536, t = 3, p = 4; the parameters are in the header so they can grow witho
   "version":    1,
   "exportedAt": <ms since the Unix epoch>,
   "vaults": [ { "name": <vault name>,
+                "unverified": true   (optional, additive: shared with the exporter, owner not confirmed §4.4; importers skip it unless asked)
                 "items": [ <item payload (§4.2)> + optional "trashed": true ] } ],
   "files":  [ { "attachmentId": <uuid>, "name": <file name>, "mime": <media type>,
                 "size": <bytes>, "data": <standard padded base64, RFC 4648 §4> } ]   (optional)

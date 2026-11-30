@@ -40,7 +40,7 @@ import { KEY_STRETCHING, opaquePassword } from "../crypto/opaque-input.ts";
 import { formatSecretKey, generateSecretKey, parseSecretKey } from "../crypto/secret-key.ts";
 import { formatSetupCode } from "../crypto/setup-code.ts";
 import { sealSend } from "../crypto/send.ts";
-import { decryptFile, encryptFile } from "../crypto/attachment.ts";
+import { decryptFile, encryptFile, plaintextSize } from "../crypto/attachment.ts";
 import type { Attachment } from "../items/model.ts";
 import {
   formatRecoveryKey,
@@ -202,6 +202,8 @@ interface DeviceState {
 }
 
 const STATE_KEY = "paopass:state";
+/** How long the server treats a step-up as fresh (apps/server/src/routes/reauth.ts FRESH_MS). */
+const STEP_UP_FRESH_MS = 5 * 60_000;
 /** Activity-log paging for chain verification (the server caps a page at 500 rows). */
 const AUDIT_PAGE = 500;
 const AUDIT_MAX_PAGES = 40;
@@ -321,6 +323,31 @@ export interface IntegrityWarning {
   vaultId: string;
   itemId?: string;
   reason: "rollback" | "decrypt_failed" | "manifest_invalid" | "manifest_rollback" | "key_changed" | "owner_changed" | "vault_key_invalid";
+}
+
+/** A file an export with files left out (only ever from a vault someone else owns). */
+export interface SkippedExportFile {
+  vault: string;
+  item: string;
+  file: string;
+  /** Not on the server; couldn't be downloaded or opened; or over the export's size budget. */
+  reason: "missing" | "unavailable" | "too_large";
+}
+
+/** `exportData`'s result: the export itself, and what it left out (never part of the file). */
+export interface ExportResult {
+  data: ExportFile;
+  skipped: SkippedExportFile[];
+}
+
+interface ExportPlanEntry {
+  item: DecryptedItem;
+  att: Attachment;
+  /** In a vault this account owns. */
+  own: boolean;
+  /** Expected plaintext size: the server's when it lists sizes, else the item's claim. */
+  size: number;
+  label: Omit<SkippedExportFile, "reason">;
 }
 
 /** An attachment could not be downloaded or decrypted while building an export with files. */
@@ -649,6 +676,18 @@ export async function recoverAccount(
   return { session, secretKey: formatSecretKey(sk), recoveryKey: formatRecoveryKey(newRk) };
 }
 
+/** The raw Account Key from this device's local unlock wrap (§5.3); a wrong password is `invalid_credentials`. */
+async function localAccountKey(p: Platform, st: DeviceState, password: string): Promise<Uint8Array> {
+  const pw = opaquePassword(password, fromB64u(st.secretKey));
+  const luk = await importKey(await (p.localKdf ?? defaultLocalKdf)(pw, fromB64u(st.local.salt)));
+  try {
+    return await decrypt(luk, fromB64u(st.local.wrappedAk), aad("local-account-key", st.userId));
+  } catch (e) {
+    if (e instanceof DecryptError) throw new ApiError(401, "invalid_credentials", "wrong master password");
+    throw e;
+  }
+}
+
 async function wipeDevice(kv: KV, st: DeviceState) {
   for (const id of st.vaultIds) await kv.del(vaultKeyName(id));
   await kv.del(STATE_KEY);
@@ -689,15 +728,7 @@ export class LockedDevice {
    * The caller owns the returned buffer and must wipe it when locking.
    */
   async unlockKeepingKey(password: string): Promise<{ session: Session; akRaw: Uint8Array }> {
-    const pw = opaquePassword(password, fromB64u(this.st.secretKey));
-    const luk = await importKey(await (this.p.localKdf ?? defaultLocalKdf)(pw, fromB64u(this.st.local.salt)));
-    let akRaw: Uint8Array;
-    try {
-      akRaw = await decrypt(luk, fromB64u(this.st.local.wrappedAk), aad("local-account-key", this.st.userId));
-    } catch (e) {
-      if (e instanceof DecryptError) throw new ApiError(401, "invalid_credentials", "wrong master password");
-      throw e;
-    }
+    const akRaw = await localAccountKey(this.p, this.st, password);
     return { session: await this.resume(akRaw), akRaw };
   }
 
@@ -1606,8 +1637,14 @@ export class Session {
    * With `files`, the attachments are downloaded, decrypted on this device and included as
    * `files` (crypto-spec §6); the total is capped at EXPORT_FILES_LIMIT. Not included either
    * way: aliases' server-side settings, Sends, the activity log, devices and account settings.
+   *
+   * Files in vaults this account owns must all make it: one that is missing or unreadable aborts
+   * the export (`AttachmentExportError`), as do more of them than fit. In a vault someone else
+   * owns, any writer chooses the attachment records and this account may not be able to fix
+   * them, so a file that is missing, undownloadable or over the remaining budget is left out
+   * and listed in `skipped` instead (see `exportFilesPlan`).
    */
-  async exportData(o: { files?: boolean; onProgress?: (done: number, total: number) => void } = {}): Promise<ExportFile> {
+  async exportData(o: { files?: boolean; onProgress?: (done: number, total: number) => void } = {}): Promise<ExportResult> {
     const items = this.items();
     const data: ExportFile = {
       format: "paopass-export",
@@ -1615,30 +1652,117 @@ export class Session {
       exportedAt: Date.now(),
       vaults: this.vaults().map((v) => ({
         name: v.name,
+        // Not confirmed here: its key and contents may be the server's. Re-imported, it would
+        // become a vault the importer owns and trusts, so it is marked (crypto-spec §6.2).
+        ...(v.verified ? {} : { unverified: true as const }),
         items: items.filter((i) => i.vaultId === v.id).map((i) => (i.trashed ? { ...i.payload, trashed: true } : i.payload)),
       })),
     };
-    if (!o.files) return data;
-    const stats = this.attachmentStats();
-    if (stats.bytes > EXPORT_FILES_LIMIT) throw new Error("attachments too large for one export");
+    if (!o.files) return { data, skipped: [] };
+    const plan = await this.filesPlan();
+    if (plan.ownBytes > EXPORT_FILES_LIMIT) throw new Error("attachments too large for one export");
+    const skipped = [...plan.skipped];
     const files: ExportedFile[] = [];
+    let used = 0;
     let done = 0;
-    o.onProgress?.(0, stats.bytes);
-    for (const i of items) {
-      for (const a of i.payload.attachments ?? []) {
-        let f: { name: string; mime: string; bytes: Uint8Array };
-        try {
-          f = await this.getAttachment(i.id, a.id);
-        } catch (e) {
-          // A backup that silently lacks a file is worse than no backup: stop and say which one.
-          throw new AttachmentExportError(i.payload.title, a.name, e);
-        }
-        files.push({ attachmentId: a.id, name: f.name, mime: f.mime, size: f.bytes.length, data: b64(f.bytes) });
-        done += a.size;
-        o.onProgress?.(done, stats.bytes);
+    o.onProgress?.(0, plan.bytes);
+    for (const e of plan.entries) {
+      const skip = (reason: SkippedExportFile["reason"]) => skipped.push({ ...e.label, reason });
+      let f: { name: string; mime: string; bytes: Uint8Array } | undefined;
+      try {
+        f = await this.getAttachment(e.item.id, e.att.id);
+      } catch (err) {
+        // A backup that silently lacks a file is worse than no backup: stop and say which one.
+        if (e.own) throw new AttachmentExportError(e.item.payload.title, e.att.name, err);
+        skip(err instanceof ApiError && err.status === 404 ? "missing" : "unavailable");
+      }
+      if (f && used + f.bytes.length > EXPORT_FILES_LIMIT) {
+        // Only when the size listing was unavailable: the record understated the file.
+        if (e.own) throw new Error("attachments too large for one export");
+        skip("too_large");
+        f = undefined;
+      }
+      if (f) {
+        used += f.bytes.length;
+        files.push({ attachmentId: e.att.id, name: f.name, mime: f.mime, size: f.bytes.length, data: b64(f.bytes) });
+      }
+      done = Math.min(plan.bytes, done + e.size);
+      o.onProgress?.(done, plan.bytes);
+    }
+    return { data: { ...data, files }, skipped };
+  }
+
+  /**
+   * What an export with files would carry, before anything is downloaded: how many files and
+   * bytes, whether this account's own files are over EXPORT_FILES_LIMIT (`tooBig`: such an export
+   * is refused), and the files of others' vaults already known to be left out.
+   */
+  async exportFilesPlan(): Promise<{ count: number; bytes: number; tooBig: boolean; skipped: SkippedExportFile[] }> {
+    const p = await this.filesPlan();
+    return { count: p.entries.length, bytes: p.bytes, tooBig: p.ownBytes > EXPORT_FILES_LIMIT, skipped: p.skipped };
+  }
+
+  /**
+   * The size of each attachment as stored on the server (plaintext, from the blob's length), or
+   * null when the server can't list them (older server, offline): the item's claim is used then.
+   */
+  private async storedSizes(vaultId: string): Promise<Map<string, number> | null> {
+    const sizes = new Map<string, number>();
+    let after = "";
+    try {
+      for (let page = 0; page < 1000; page++) {
+        const q = after ? `?after=${encodeURIComponent(after)}` : "";
+        const r = await this.api.request<{ attachments: { id: string; size: number }[]; more: boolean }>(
+          "GET",
+          `/vaults/${encodeURIComponent(vaultId)}/attachments${q}`,
+        );
+        for (const a of r.attachments) if (Number.isSafeInteger(a.size) && a.size > 0) sizes.set(a.id, plaintextSize(a.size));
+        if (!r.more || !r.attachments.length) return sizes;
+        after = r.attachments[r.attachments.length - 1]!.id;
+      }
+    } catch {
+      /* not available: fall back to the sizes the items claim */
+    }
+    return null;
+  }
+
+  /**
+   * Which files an export takes, in download order: those of my own vaults first (all of them),
+   * then those of others' vaults while they fit in what is left of EXPORT_FILES_LIMIT.
+   */
+  private async filesPlan(): Promise<{ entries: ExportPlanEntry[]; skipped: SkippedExportFile[]; bytes: number; ownBytes: number }> {
+    const names = new Map(this.vaults().map((v) => [v.id, v.name]));
+    const all: Omit<ExportPlanEntry, "size">[] = [];
+    for (const item of this.items()) {
+      const own = this.vaultCaches.get(item.vaultId)?.ownerId === this.userId;
+      for (const att of item.payload.attachments ?? []) {
+        all.push({ item, att, own, label: { vault: names.get(item.vaultId) ?? "", item: item.payload.title, file: att.name } });
       }
     }
-    return { ...data, files };
+    const sizes = new Map<string, Map<string, number> | null>();
+    for (const vaultId of new Set(all.map((e) => e.item.vaultId))) sizes.set(vaultId, await this.storedSizes(vaultId));
+    const entries: ExportPlanEntry[] = [];
+    const skipped: SkippedExportFile[] = [];
+    let ownBytes = 0;
+    for (const e of all.filter((x) => x.own)) {
+      // Not listed: not on the server, so its download fails and says which file (no size claim).
+      const listed = sizes.get(e.item.vaultId);
+      const size = listed ? (listed.get(e.att.id) ?? 0) : e.att.size;
+      ownBytes += size;
+      entries.push({ ...e, size });
+    }
+    let bytes = ownBytes;
+    for (const e of all.filter((x) => !x.own)) {
+      const listed = sizes.get(e.item.vaultId);
+      const size = listed ? listed.get(e.att.id) : e.att.size;
+      if (size === undefined) skipped.push({ ...e.label, reason: "missing" });
+      else if (bytes + size > EXPORT_FILES_LIMIT) skipped.push({ ...e.label, reason: "too_large" });
+      else {
+        bytes += size;
+        entries.push({ ...e, size });
+      }
+    }
+    return { entries, skipped, bytes, ownBytes };
   }
 
   /** Everything this account can read as Bitwarden's unencrypted JSON (see import/bitwarden-export.ts). */
@@ -1748,6 +1872,29 @@ export class Session {
     await this.reauthExportKey(masterPassword);
   }
 
+  /** When this session last passed the server's step-up (it counts as fresh for STEP_UP_FRESH_MS). */
+  private steppedUpAt = 0;
+
+  /**
+   * Step-up for what happens on this device only, such as an export: the master password is
+   * always asked for. It is checked by the server's re-authentication (rate-limited, in the
+   * activity log), except while an earlier one is still fresh for the server (5 min), when this
+   * device checks it against its local unlock instead of spending another attempt of the
+   * server's step-up budget. Also checked on the device when the server can't be reached or this
+   * device's session is gone, so an export still works without the server (crypto-spec §6): the
+   * same check the lock screen makes, which anyone holding this device's storage can run anyway.
+   */
+  async confirmMasterPassword(masterPassword: string): Promise<void> {
+    const local = async () => (await localAccountKey(this.p, this.st, masterPassword)).fill(0);
+    if (Date.now() - this.steppedUpAt < STEP_UP_FRESH_MS) return void (await local());
+    try {
+      await this.reauthenticate(masterPassword);
+    } catch (e) {
+      if (e instanceof ApiError && e.code !== "unauthorized" && e.code !== "session_lost") throw e;
+      await local();
+    }
+  }
+
   /** Step-up that also returns the OPAQUE export key (the current KEK's input). */
   private async reauthExportKey(masterPassword: string): Promise<string> {
     await this.p.opaque.ready;
@@ -1767,6 +1914,7 @@ export class Session {
     });
     if (!fin) throw new ApiError(401, "invalid_credentials", "wrong master password");
     await this.api.request("POST", "/account/reauth/finish", { ticket: start.ticket, finishLoginRequest: fin.finishLoginRequest });
+    this.steppedUpAt = Date.now();
     return fin.exportKey;
   }
 
@@ -1940,14 +2088,7 @@ export class Session {
 
   /** Create (or replace) the Recovery Kit. Needs the master password to reach the raw Account Key. */
   async setupRecovery(masterPassword: string): Promise<string> {
-    const pw = opaquePassword(masterPassword, fromB64u(this.st.secretKey));
-    const luk = await importKey(await (this.p.localKdf ?? defaultLocalKdf)(pw, fromB64u(this.st.local.salt)));
-    let akRaw: Uint8Array;
-    try {
-      akRaw = await decrypt(luk, fromB64u(this.st.local.wrappedAk), aad("local-account-key", this.st.userId));
-    } catch {
-      throw new ApiError(401, "invalid_credentials", "wrong master password");
-    }
+    const akRaw = await localAccountKey(this.p, this.st, masterPassword);
     const rk = generateRecoveryKey();
     try {
       await this.reauthenticate(masterPassword);
@@ -2056,11 +2197,65 @@ export class Session {
    * when this server stores attachments; otherwise, or when an upload fails (quota, size), the
    * item is still imported and the file is counted in `filesNotRestored`. Those two counters are
    * present only when the import carried files.
+   *
+   * Vaults the source marks `unverified` (shared with the exporter, owner never confirmed: the
+   * contents may be a malicious server's) are skipped, their items counted in `skippedUnverified`,
+   * unless `includeUnverified` is set.
    */
   async importResult(
     r: ImportResult,
+    opts: {
+      mode: "separate" | "merge";
+      targetVaultId?: string;
+      includeUnverified?: boolean;
+      onProgress?: (done: number, total: number) => void;
+    },
+  ): Promise<{ created: number; trashed: number; files?: number; filesNotRestored?: number; skippedUnverified?: number }> {
+    const skippedUnverified = opts.includeUnverified ? 0 : r.vaults.filter((v) => v.unverified).reduce((n, v) => n + v.items.length, 0);
+    const result = await this.importVaults(opts.includeUnverified ? r.vaults : r.vaults.filter((v) => !v.unverified), opts);
+    return skippedUnverified ? { ...result, skippedUnverified } : result;
+  }
+
+  /**
+   * Where "Keep the original vaults" (`mode: "separate"`) puts each vault of an import: `into` an
+   * existing vault, or null for a new one. Vaults marked unverified that `importResult` would skip
+   * are left out (see its `includeUnverified`).
+   */
+  async importTargets(
+    r: ImportResult,
+    opts: { includeUnverified?: boolean } = {},
+  ): Promise<{ name: string; items: number; into: { vaultId: string; name: string } | null }[]> {
+    const out = [];
+    for (const v of r.vaults) {
+      if (!v.items.length || (v.unverified && !opts.includeUnverified)) continue;
+      const x = await this.sameNameVault(v.name);
+      out.push({ name: v.name, items: v.items.length, into: x ? { vaultId: x.id, name: x.name } : null });
+    }
+    return out;
+  }
+
+  /**
+   * A source vault whose name matches one of mine (e.g. Proton's "Personal") goes into it instead
+   * of a duplicate, but only into a vault nobody else can read: my personal vault, or a vault of
+   * mine whose owner-signed manifest lists me alone. A name match must never put an import (and
+   * its files) where other members see it.
+   */
+  private async sameNameVault(name: string): Promise<VaultInfo | undefined> {
+    const key = name.trim().toLowerCase();
+    for (const x of this.vaults()) {
+      if (x.ownerId !== this.userId || this.untrusted.has(x.id) || x.name.trim().toLowerCase() !== key) continue;
+      if (x.kind === "personal" && x.id === this.personalVaultId) return x;
+      const sm = x.kind === "shared" ? await this.manifestValid(this.vaultCaches.get(x.id)!) : null;
+      if (sm && sm.m.members.length === 1 && sm.m.members[0]!.userId === this.userId) return x;
+    }
+    return undefined;
+  }
+
+  private async importVaults(
+    vaults: ImportResult["vaults"],
     opts: { mode: "separate" | "merge"; targetVaultId?: string; onProgress?: (done: number, total: number) => void },
   ): Promise<{ created: number; trashed: number; files?: number; filesNotRestored?: number }> {
+    const r = { vaults };
     const total = r.vaults.reduce((n, v) => n + v.items.length, 0);
     const withFiles = r.vaults.some((v) => v.files?.some((f) => f.length));
     const canAttach = withFiles && (await this.attachmentsEnabled().catch(() => false));
@@ -2070,11 +2265,7 @@ export class Session {
     let filesNotRestored = 0;
     for (const v of r.vaults) {
       if (!v.items.length) continue;
-      // In "separate" mode, a source vault whose name matches one of ours (e.g. Proton's
-      // "Personal") goes into that vault instead of creating a duplicate.
-      const sameName = this.vaults().find(
-        (x) => x.ownerId === this.userId && !this.untrusted.has(x.id) && x.name.trim().toLowerCase() === v.name.trim().toLowerCase(),
-      );
+      const sameName = opts.mode === "separate" ? await this.sameNameVault(v.name) : undefined;
       const vaultId =
         opts.mode === "merge"
           ? (opts.targetVaultId ??

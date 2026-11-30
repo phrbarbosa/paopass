@@ -226,3 +226,40 @@ describe("PaoPass export with attachment files (additive `files` field)", () => 
     expect(r.report.warnings.join(" ")).toMatch(/5 file\(s\) in the export could not be read/);
   });
 });
+
+describe("PaoPass export with unverified shared vaults (additive `unverified` field)", () => {
+  const data: ExportFile = {
+    format: "paopass-export",
+    version: 1,
+    exportedAt: 1,
+    vaults: [
+      { name: "Personal", items: [{ type: "note", title: "mine", createdAt: 0, updatedAt: 0 }] },
+      {
+        name: "Family",
+        unverified: true,
+        items: [
+          { type: "note", title: "planted?", createdAt: 0, updatedAt: 0 },
+          { type: "login", title: "also planted?", createdAt: 0, updatedAt: 0 },
+        ],
+      },
+    ],
+  };
+
+  it("keeps the flag on the vault and counts what it holds in the report", async () => {
+    const r = await importFile(utf8(JSON.stringify(data)));
+    expect(r.vaults.map((v) => [v.name, v.unverified])).toEqual([
+      ["Personal", undefined],
+      ["Family", true],
+    ]);
+    expect(r.report.unverified).toEqual({ vaults: 1, items: 2 });
+  });
+
+  it("only a literal true marks a vault, and an export without the field has no unverified vaults", async () => {
+    const odd = { ...data, vaults: data.vaults.map((v) => ({ ...v, unverified: "no" })) };
+    expect((await importFile(utf8(JSON.stringify(odd)))).report.unverified).toBeUndefined();
+    const old = { ...data, vaults: data.vaults.map(({ unverified: _u, ...v }) => v) };
+    const r = await importFile(utf8(JSON.stringify(old)));
+    expect(r.report.unverified).toBeUndefined();
+    expect(r.vaults.every((v) => v.unverified === undefined)).toBe(true);
+  });
+});

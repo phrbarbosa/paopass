@@ -3,13 +3,17 @@ import { env, exports } from "cloudflare:workers";
 import {
   AttachmentExportError,
   MemoryKV,
+  b64u,
   encryptExport,
   hkdf,
   importFile,
   randomBytes,
+  publicKeyFingerprint,
   register,
   utf8,
+  type ItemPayload,
   type Platform,
+  type Session,
 } from "@paopass/core";
 import * as opaque from "../src/vendor/opaque/index.js";
 
@@ -18,14 +22,24 @@ import * as opaque from "../src/vendor/opaque/index.js";
 const fast = async (pw: string, salt: Uint8Array) => hkdf(new TextEncoder().encode(pw), salt, "test-kdf");
 const exportKdf = (pw: string, salt: Uint8Array) => fast(pw, salt);
 
-function platform(o: { attachments?: boolean } = {}): Platform {
+type PlatformOpts = { attachments?: boolean; noSizeList?: boolean };
+let devices = 0;
+function platform(o: PlatformOpts = {}): Platform {
   const worker = (exports as unknown as { default: Fetcher }).default;
+  // Each person signs up from their own device (the sign-up limit is per IP address).
+  const ip = `198.51.100.${++devices}`;
   return {
     baseUrl: "https://pass.test/api/v1",
     opaque: opaque,
     kv: new MemoryKV(),
     fetch: async (i: RequestInfo | URL, init?: RequestInit) => {
-      const res = await worker.fetch(i, init);
+      const req = new Request(i, init);
+      // A server from before the attachment listing existed: no such route.
+      if (o.noSizeList && req.method === "GET" && /\/vaults\/[^/]+\/attachments(\?|$)/.test(req.url)) {
+        return Response.json({ error: "not_found", message: "not found" }, { status: 404 });
+      }
+      req.headers.set("CF-Connecting-IP", ip);
+      const res = await worker.fetch(req);
       // An instance without an R2 bucket answers features.attachments = false.
       if (o.attachments === false && new Request(i).url.endsWith("/instance")) {
         const j = (await res.json()) as { features: Record<string, unknown> };
@@ -51,7 +65,7 @@ const owner = async () =>
       deviceName: "laptop",
     }))
   ).session;
-async function invited(email: string, o: { attachments?: boolean } = {}) {
+async function invited(email: string, o: PlatformOpts = {}) {
   const inv = await (await owner()).createInvite(email, "member", OWNER_PW);
   return (await register(platform(o), { email, password: `${email} password`, invite: inv.code, deviceName: "tablet" })).session;
 }
@@ -69,10 +83,11 @@ describe("export with attachment files → import into a fresh account", () => {
     expect(a.attachmentStats()).toEqual({ count: 2, bytes: scan.length + note.length });
 
     // without files: the original v1 export, no `files` key at all
-    expect(await a.exportData()).not.toHaveProperty("files");
+    expect((await a.exportData()).data).not.toHaveProperty("files");
 
     const progress: number[] = [];
-    const data = await a.exportData({ files: true, onProgress: (d) => progress.push(d) });
+    const { data, skipped } = await a.exportData({ files: true, onProgress: (d) => progress.push(d) });
+    expect(skipped).toEqual([]);
     expect(progress.at(-1)).toBe(scan.length + note.length);
     expect(data.files).toHaveLength(2);
     expect(data.files![0]).toMatchObject({ attachmentId: attScan.id, name: "passport.pdf", mime: "application/pdf", size: scan.length });
@@ -101,7 +116,7 @@ describe("export with attachment files → import into a fresh account", () => {
     const a = await invited("deeds@example.com");
     const id = await a.createItem(a.personalVaultId!, { type: "note", title: "Deed", createdAt: 0, updatedAt: 0 });
     await a.addAttachment(id, { name: "deed.pdf", mime: "application/pdf", bytes: randomBytes(1000) });
-    const data = await a.exportData({ files: true });
+    const { data } = await a.exportData({ files: true });
     const c = await invited("nofiles@example.com", { attachments: false });
     expect(await c.attachmentsEnabled()).toBe(false);
     const r = await importFile(utf8(JSON.stringify(data)));
@@ -116,5 +131,189 @@ describe("export with attachment files → import into a fresh account", () => {
     await R2().delete(`v/${a.personalVaultId}/${att.id}`);
     await expect(a.exportData({ files: true })).rejects.toBeInstanceOf(AttachmentExportError);
     await expect(a.exportData({ files: true })).rejects.toMatchObject({ itemTitle: "Will", fileName: "will.pdf" });
+  });
+});
+
+describe("export with files from a vault shared with a hostile member", () => {
+  const evil = (p: Record<string, unknown>) => p as unknown as ItemPayload;
+  let fam: ReturnType<typeof setup> | undefined;
+  const family = () => (fam ??= setup());
+  async function setup() {
+    const alice = await invited("alice-owner@example.com");
+    const reader = await invited("reader@example.com");
+    const legacy = await invited("legacy-reader@example.com", { noSizeList: true });
+    const mallory = await invited("mallory-files@example.com");
+    // someone with no access to the vault, who later imports the reader's export
+    const outsider = await invited("outsider-files@example.com");
+    const S = await alice.createVault("Family");
+    const dir = await alice.directory(true);
+    const fp = (s: Session) => dir.find((u) => u.id === s.userId)!.fingerprint;
+    await alice.shareVault(S, reader.userId, "read", fp(reader));
+    await alice.shareVault(S, legacy.userId, "read", fp(legacy));
+    await alice.shareVault(S, mallory.userId, "write", fp(mallory));
+    await mallory.sync();
+    await mallory.confirmOwner(S, publicKeyFingerprint(alice.userId, alice.publicKeys));
+
+    // honest files: alice's in the shared vault, the reader's in their own vault
+    const photo = randomBytes(2000);
+    const pid = await alice.createItem(S, { type: "note", title: "Photos", createdAt: 0, updatedAt: 0 });
+    await alice.addAttachment(pid, { name: "photo.jpg", mime: "image/jpeg", bytes: photo });
+    const own = utf8("my own file");
+    const oid = await reader.createItem(reader.personalVaultId!, { type: "note", title: "Mine", createdAt: 0, updatedAt: 0 });
+    await reader.addAttachment(oid, { name: "own.txt", mime: "text/plain", bytes: own });
+
+    // mallory: a real file that claims to be 2^53 - 1 bytes (over every export budget) ...
+    const small = randomBytes(500);
+    const hid = await mallory.createItem(S, { type: "note", title: "Huge", createdAt: 0, updatedAt: 0 });
+    const hatt = await mallory.addAttachment(hid, { name: "huge.bin", mime: "application/octet-stream", bytes: small });
+    await mallory.updateItem(hid, { ...mallory.item(hid)!.payload, attachments: [{ ...hatt, size: Number.MAX_SAFE_INTEGER }] });
+    // ... a reference to a file that was never uploaded ...
+    await mallory.createItem(
+      S,
+      evil({
+        type: "note",
+        title: "Ghost",
+        createdAt: 0,
+        updatedAt: 0,
+        attachments: [{ id: crypto.randomUUID(), name: "ghost.bin", size: 10, mime: "x/y", key: b64u(randomBytes(32)), chunks: 0 }],
+      }),
+    );
+    // ... and a real file recorded with a key that doesn't open it
+    const bid = await mallory.createItem(S, { type: "note", title: "Broken", createdAt: 0, updatedAt: 0 });
+    const batt = await mallory.addAttachment(bid, { name: "broken.bin", mime: "x/y", bytes: randomBytes(300) });
+    await mallory.updateItem(bid, { ...mallory.item(bid)!.payload, attachments: [{ ...batt, key: b64u(randomBytes(32)) }] });
+
+    for (const s of [alice, reader, legacy]) await s.sync();
+    return { alice, reader, legacy, mallory, outsider, S, photo, own, small };
+  }
+
+  it("a read-only member who never confirmed the owner still exports: the hostile files are left out and reported", async () => {
+    const { reader, photo, own, small } = await family();
+    expect(reader.vaults().find((v) => v.name === "Family")).toMatchObject({ role: "read", verified: false });
+
+    const progress: number[] = [];
+    const { data, skipped } = await reader.exportData({ files: true, onProgress: (d) => progress.push(d) });
+    expect(data.files!.map((f) => `${f.name}:${f.size}`).sort()).toEqual(
+      [`huge.bin:${small.length}`, `own.txt:${own.length}`, `photo.jpg:${photo.length}`].sort(),
+    );
+    expect(skipped).toEqual([
+      { vault: "Family", item: "Ghost", file: "ghost.bin", reason: "missing" },
+      { vault: "Family", item: "Broken", file: "broken.bin", reason: "unavailable" },
+    ]);
+
+    // what the export screen shows before anything is downloaded: sizes are the server's
+    const plan = await reader.exportFilesPlan();
+    // the broken file is on the server: only downloading it shows that its key is wrong
+    expect(plan).toMatchObject({ count: 4, bytes: own.length + photo.length + small.length + 300, tooBig: false });
+    expect(plan.skipped).toEqual([{ vault: "Family", item: "Ghost", file: "ghost.bin", reason: "missing" }]);
+    expect(progress.at(-1)).toBe(plan.bytes);
+  });
+
+  it("against a server without the size listing, a file claiming an absurd size is skipped without being downloaded", async () => {
+    const { legacy, photo } = await family();
+    const plan = await legacy.exportFilesPlan();
+    expect(plan.tooBig).toBe(false);
+    expect(plan.skipped).toEqual([{ vault: "Family", item: "Huge", file: "huge.bin", reason: "too_large" }]);
+    const { data, skipped } = await legacy.exportData({ files: true });
+    expect(data.files!.map((f) => f.name)).toEqual(["photo.jpg"]);
+    expect(data.files![0]!.size).toBe(photo.length);
+    expect(skipped).toEqual([
+      { vault: "Family", item: "Huge", file: "huge.bin", reason: "too_large" },
+      { vault: "Family", item: "Ghost", file: "ghost.bin", reason: "missing" },
+      { vault: "Family", item: "Broken", file: "broken.bin", reason: "unavailable" },
+    ]);
+  });
+
+  it("the owner of the vault still gets a hard failure: a backup of their own vault never silently lacks a file", async () => {
+    const { alice } = await family();
+    await expect(alice.exportData({ files: true })).rejects.toBeInstanceOf(AttachmentExportError);
+    await expect(alice.exportData({ files: true })).rejects.toMatchObject({ itemTitle: "Ghost", fileName: "ghost.bin" });
+  });
+
+  it("a shared vault whose owner wasn't confirmed is marked unverified, and an import skips it unless asked", async () => {
+    const { reader, outsider } = await family();
+    const { data } = await reader.exportData();
+    const family_ = data.vaults.find((v) => v.name === "Family")!;
+    expect(family_.unverified).toBe(true);
+    expect(data.vaults.find((v) => v.name !== "Family")).not.toHaveProperty("unverified");
+    // after a round trip through a file, as a person would do it
+    const r = await importFile(utf8(JSON.stringify(data)));
+    expect(r.report.unverified).toEqual({ vaults: 1, items: family_.items.length });
+
+    const own = data.vaults.filter((v) => !v.unverified).reduce((n, v) => n + v.items.length, 0);
+    expect(await outsider.importResult(r, { mode: "separate" })).toEqual({
+      created: own,
+      trashed: 0,
+      skippedUnverified: family_.items.length,
+    });
+    expect(outsider.vaults().map((v) => v.name)).not.toContain("Family");
+    expect(outsider.search("ghost")).toEqual([]);
+
+    // an explicit choice imports it (into a new vault of the importer's)
+    expect(await outsider.importResult(r, { mode: "separate", includeUnverified: true })).toEqual({
+      created: own + family_.items.length,
+      trashed: 0,
+    });
+    expect(outsider.vaults().map((v) => v.name)).toContain("Family");
+  });
+
+  it("a shared vault whose owner was confirmed on this device is exported as an ordinary vault", async () => {
+    const { mallory } = await family(); // compared alice's safety number
+    await mallory.sync();
+    const { data } = await mallory.exportData();
+    expect(data.vaults.find((v) => v.name === "Family")).not.toHaveProperty("unverified");
+  });
+
+  it("'Keep the original vaults' never puts an import into a shared vault because its name matches", async () => {
+    const { alice, S } = await family();
+    const solo = await alice.createVault("Solo");
+    const note = (title: string) => ({ type: "note", title, createdAt: 0, updatedAt: 0 });
+    const file = {
+      format: "paopass-export",
+      version: 1,
+      exportedAt: 1,
+      vaults: [
+        { name: "family ", items: [note("Meant for my own copy")] },
+        { name: "Solo", items: [note("Into my solo vault")] },
+        { name: "personal", items: [note("Into my personal vault")] },
+      ],
+    };
+    const r = await importFile(utf8(JSON.stringify(file)));
+    const inFamily = () => alice.items().filter((i) => i.vaultId === S).length;
+    const before = inFamily();
+
+    // what the import screen shows before anything is written
+    expect(await alice.importTargets(r)).toEqual([
+      { name: "family ", items: 1, into: null },
+      { name: "Solo", items: 1, into: { vaultId: solo, name: "Solo" } },
+      { name: "personal", items: 1, into: { vaultId: alice.personalVaultId, name: "Personal" } },
+    ]);
+    expect(await alice.importResult(r, { mode: "separate" })).toEqual({ created: 3, trashed: 0 });
+    expect(inFamily()).toBe(before); // nothing landed where the reader and mallory can see it
+    const [copy] = alice.search("meant for my own copy");
+    expect(copy!.vaultId).not.toBe(S);
+    expect(alice.vaults().find((v) => v.id === copy!.vaultId)).toMatchObject({ name: "family ", ownerId: alice.userId, memberCount: 1 });
+    expect(alice.search("into my solo vault")[0]!.vaultId).toBe(solo);
+    expect(alice.search("into my personal vault")[0]!.vaultId).toBe(alice.personalVaultId);
+  });
+
+  it("the master-password step-up before an export is the server's re-authentication when it answers", async () => {
+    const { reader } = await family();
+    await expect(reader.confirmMasterPassword("not my password")).rejects.toMatchObject({ code: "invalid_credentials" });
+    await reader.confirmMasterPassword("reader@example.com password");
+    // while that step-up is fresh for the server, the next exports check the password on the device
+    await reader.confirmMasterPassword("reader@example.com password");
+    await expect(reader.confirmMasterPassword("not my password")).rejects.toMatchObject({ code: "invalid_credentials" });
+    expect((await reader.activity()).filter((e) => e.event === "reauth")).toHaveLength(1);
+  });
+
+  it("the server lists a vault's attachment sizes to its members only", async () => {
+    const { reader, alice, outsider, S } = await family();
+    const r = await reader.api.request<{ attachments: { id: string; size: number }[]; more: boolean }>("GET", `/vaults/${S}/attachments`);
+    expect(r.more).toBe(false);
+    expect(r.attachments).toHaveLength(3); // photo, huge, broken (the ghost was never uploaded)
+    for (const a of r.attachments) expect(a.size).toBeGreaterThan(0);
+    await expect(outsider.api.request("GET", `/vaults/${S}/attachments`)).rejects.toMatchObject({ status: 404 });
+    await expect(outsider.api.request("GET", `/vaults/${alice.personalVaultId}/attachments`)).rejects.toMatchObject({ status: 404 });
   });
 });

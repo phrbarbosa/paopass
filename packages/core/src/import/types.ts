@@ -17,6 +17,12 @@ export interface ImportedVault {
    * server), so each file is re-encrypted under a fresh key and id when it is stored.
    */
   files?: ImportedFile[][];
+  /**
+   * The source marked this vault as not verified by whoever exported it (a PaoPass export of a
+   * shared vault whose owner they never confirmed): its items may come from a malicious server.
+   * `Session.importResult` skips such vaults unless told otherwise.
+   */
+  unverified?: true;
 }
 
 export interface ImportReport {
@@ -27,6 +33,8 @@ export interface ImportReport {
   trashed: number;
   /** Attachment files that will be uploaded again (only when the source carried any). */
   files?: { count: number; bytes: number };
+  /** Vaults marked `unverified` and the items in them (only when there are any). */
+  unverified?: { vaults: number; items: number };
   /** Human-readable notes about anything that could not be carried over 1:1. */
   warnings: string[];
 }
@@ -80,12 +88,19 @@ export function finalize(source: string, input: ImportedVault[], warnings: strin
       }
     });
     const name = typeof v.name === "string" && v.name.trim() ? v.name : "Imported";
-    return files.some((f) => f.length) ? { name, items, files } : { name, items };
+    return {
+      name,
+      items,
+      ...(files.some((f) => f.length) ? { files } : {}),
+      ...(v.unverified === true ? { unverified: true as const } : {}),
+    };
   });
   if (skipped) warnings.push(`${skipped} item(s) could not be read and were skipped.`);
   if (missing) warnings.push(`${missing} attachment reference(s) were not imported: the export does not contain the files.`);
   const report = emptyReport(source);
   if (fileCount) report.files = { count: fileCount, bytes: fileBytes };
+  const unverified = vaults.filter((v) => v.unverified);
+  if (unverified.length) report.unverified = { vaults: unverified.length, items: unverified.reduce((n, v) => n + v.items.length, 0) };
   report.vaults = vaults.length;
   report.trashed = trashed;
   report.warnings = warnings;

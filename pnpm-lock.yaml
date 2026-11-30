@@ -202,10 +202,10 @@ importers:
   packages/core:
     dependencies:
       '@noble/curves':
-        specifier: ^2.4.0
+        specifier: 2.4.0
         version: 2.4.0
       '@noble/hashes':
-        specifier: ^2.4.0
+        specifier: 2.4.0
         version: 2.4.0
       '@noble/post-quantum':
         specifier: 0.7.1
@@ -217,7 +217,7 @@ importers:
         specifier: ^0.8.3
         version: 0.8.3
       hash-wasm:
-        specifier: ^4.13.0
+        specifier: 4.13.0
         version: 4.13.0
       tldts:
         specifier: ^7.5.5

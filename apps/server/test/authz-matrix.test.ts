@@ -20,6 +20,7 @@
  *   auth      GET /vaults/:vid/items/:iid/history    → read; item must be in :vid
  *   auth      POST /vaults/:vid/members, PUT /vaults/:vid/members/:uid, POST /vaults/:vid/rotate → vault owner, shared
  *   auth      PUT|GET|DELETE /vaults/:vid/attachments/:aid → write|read|write; object key is per vault
+ *   auth      GET /vaults/:vid/attachments          → read; sizes of that vault's attachments only
  *   auth      GET /account/devices, POST /account/sessions/revoke-others, GET /account/audit → own rows
  *   auth+up   DELETE /account/devices/:id            → own device
  *   auth      GET /account/users/:id/public-keys, GET /account/directory → any enabled user (family scope)
@@ -391,6 +392,12 @@ const vaultCases: Case[] = [];
   });
   add("rotate / remove the owner", "POST", (f) => `/vaults/${f.S}/rotate`, rotate, [...outsiders, ["W", 403], ["R", 403]]);
   // attachments
+  add("list shared attachments", "GET", (f) => `/vaults/${f.S}/attachments`, undefined, outsiders);
+  add("list personal attachments", "GET", (f) => `/vaults/${pv(f.X)}/attachments`, undefined, [
+    ["M", 404],
+    ["O", 404],
+    ["W", 404],
+  ]);
   add("download shared attachment", "GET", (f) => `/vaults/${f.S}/attachments/${f.attS}`, undefined, outsiders);
   add("download personal attachment", "GET", (f) => `/vaults/${pv(f.X)}/attachments/${f.attX}`, undefined, [
     ["M", 404],
@@ -449,6 +456,10 @@ describe("authorization matrix: vault-scoped routes", () => {
     expect(await status(req(f.R, "GET", `/vaults/${f.S}/items/${f.itemS.id}/history`))).toBe(200);
     expect(await status(req(f.R, "GET", `/vaults/${f.S}/attachments/${f.attS}`))).toBe(200);
     expect(await status(req(f.M, "GET", `/vaults/${f.S}/attachments/${f.attS}`))).toBe(200);
+    expect(await jsonOf(await req(f.R, "GET", `/vaults/${f.S}/attachments`))).toEqual({
+      attachments: [{ id: f.attS, size: expect.any(Number) }],
+      more: false,
+    });
     const extra = await addItem(f.W, f.S);
     expect(await status(req(f.W, "DELETE", `/vaults/${f.S}/items/${extra.id}?expectedRev=${extra.rev}`))).toBe(200);
   });
@@ -675,6 +686,7 @@ describe("authorization matrix: who the caller is", () => {
     ["POST", "/vaults/00000000-0000-4000-8000-000000000000/members"],
     ["PUT", "/vaults/00000000-0000-4000-8000-000000000000/members/00000000-0000-4000-8000-000000000001"],
     ["POST", "/vaults/00000000-0000-4000-8000-000000000000/rotate"],
+    ["GET", "/vaults/00000000-0000-4000-8000-000000000000/attachments"],
     ["GET", "/vaults/00000000-0000-4000-8000-000000000000/attachments/00000000-0000-4000-8000-000000000001"],
     ["DELETE", "/vaults/00000000-0000-4000-8000-000000000000/attachments/00000000-0000-4000-8000-000000000001"],
     ["GET", "/account/devices"],
@@ -926,6 +938,7 @@ describe("authorization matrix: middleware scope", () => {
     const f = await fixture();
     const noR2 = { env: { FILES: undefined } as unknown as Partial<AppEnv> };
     expect(await status(req(f.X, "GET", `/vaults/${pv(f.X)}/attachments/${f.attX}`, undefined, noR2))).toBe(403);
+    expect(await status(req(f.X, "GET", `/vaults/${pv(f.X)}/attachments`, undefined, noR2))).toBe(403);
     expect(await status(req(f.X, "POST", `/vaults/${pv(f.X)}/items`, { items: [item(crypto.randomUUID())] }, noR2))).toBe(201);
     expect(await status(req(f.X, "GET", `/vaults/${pv(f.X)}/items/${f.itemX.id}/history`, undefined, noR2))).toBe(200);
     expect(await status(req(f.X, "POST", "/vaults", { id: crypto.randomUUID(), meta: B, sealedKey: B }, noR2))).toBe(201);
