@@ -207,21 +207,24 @@ compares them from outside).
 
 <a id="branch-protection"></a>
 
-## 9. Branch protection (to configure once the repository is public)
+## 9. Branch protection
 
-Recommended settings for `main`; none of them can be enforced from inside the repository:
+Configured on `main` (GitHub settings, not enforceable from inside the repository):
 
-- Require pull requests; require the `CI`, `CodeQL` and `Dependency review` checks to pass and the
-  branch to be up to date.
-- Require linear history; disallow force pushes and deletion. Signed commits: planned; the history
-  so far is unsigned.
+- **In force:** pull requests required for everyone without admin rights, with the `CI` full
+  pipeline and both `CodeQL` analyses as required checks; linear history; no force pushes; no
+  deletion; open review conversations block the merge. Dependabot PRs go through this path.
+- **Not yet:** the single maintainer is an admin and can still push to `main` directly (no second
+  person exists to approve a PR), so the required review count is 0. Once there is a second
+  maintainer: require 1 approving review, include admins, and require the branch to be up to date.
+- Signed commits: planned; the history so far is unsigned.
 - Require review from a code owner for `packages/core/src/crypto/`, `apps/server/src/lib/`,
   `apps/extension/entrypoints/`, `.github/workflows/` and `pnpm-workspace.yaml` once there is more
   than one maintainer.
 - Protect `v*` tags (only maintainers create them) and use a `release` environment with required
   reviewers for `release.yml`.
-- Enable private vulnerability reporting, secret scanning with push protection, and Dependabot
-  alerts (alerts only; updates are planned through Renovate, not configured yet).
+- Private vulnerability reporting, secret scanning with push protection, and Dependabot alerts
+  are enabled; update PRs come from `.github/dependabot.yml`.
 - Maintainer accounts: hardware-key 2FA; no long-lived personal access tokens with `repo` scope.
 
 ## 10. Operations hand-off
