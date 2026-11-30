@@ -1646,6 +1646,9 @@ export class Session {
       exportedAt: Date.now(),
       vaults: this.vaults().map((v) => ({
         name: v.name,
+        // Not confirmed here: its key and contents may be the server's. Re-imported, it would
+        // become a vault the importer owns and trusts, so it is marked (crypto-spec §6.2).
+        ...(v.verified ? {} : { unverified: true as const }),
         items: items.filter((i) => i.vaultId === v.id).map((i) => (i.trashed ? { ...i.payload, trashed: true } : i.payload)),
       })),
     };
@@ -2171,11 +2174,30 @@ export class Session {
    * when this server stores attachments; otherwise, or when an upload fails (quota, size), the
    * item is still imported and the file is counted in `filesNotRestored`. Those two counters are
    * present only when the import carried files.
+   *
+   * Vaults the source marks `unverified` (shared with the exporter, owner never confirmed: the
+   * contents may be a malicious server's) are skipped, their items counted in `skippedUnverified`,
+   * unless `includeUnverified` is set.
    */
   async importResult(
     r: ImportResult,
+    opts: {
+      mode: "separate" | "merge";
+      targetVaultId?: string;
+      includeUnverified?: boolean;
+      onProgress?: (done: number, total: number) => void;
+    },
+  ): Promise<{ created: number; trashed: number; files?: number; filesNotRestored?: number; skippedUnverified?: number }> {
+    const skippedUnverified = opts.includeUnverified ? 0 : r.vaults.filter((v) => v.unverified).reduce((n, v) => n + v.items.length, 0);
+    const result = await this.importVaults(opts.includeUnverified ? r.vaults : r.vaults.filter((v) => !v.unverified), opts);
+    return skippedUnverified ? { ...result, skippedUnverified } : result;
+  }
+
+  private async importVaults(
+    vaults: ImportResult["vaults"],
     opts: { mode: "separate" | "merge"; targetVaultId?: string; onProgress?: (done: number, total: number) => void },
   ): Promise<{ created: number; trashed: number; files?: number; filesNotRestored?: number }> {
+    const r = { vaults };
     const total = r.vaults.reduce((n, v) => n + v.items.length, 0);
     const withFiles = r.vaults.some((v) => v.files?.some((f) => f.length));
     const canAttach = withFiles && (await this.attachmentsEnabled().catch(() => false));

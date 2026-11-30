@@ -409,6 +409,7 @@ m = 65536, t = 3, p = 4; the parameters are in the header so they can grow witho
   "version":    1,
   "exportedAt": <ms since the Unix epoch>,
   "vaults": [ { "name": <vault name>,
+                "unverified": true   (optional, additive: shared with the exporter, owner not confirmed §4.4; importers skip it unless asked)
                 "items": [ <item payload (§4.2)> + optional "trashed": true ] } ],
   "files":  [ { "attachmentId": <uuid>, "name": <file name>, "mime": <media type>,
                 "size": <bytes>, "data": <standard padded base64, RFC 4648 §4> } ]   (optional)

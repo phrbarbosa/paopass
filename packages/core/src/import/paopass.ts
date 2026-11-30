@@ -1,10 +1,11 @@
 /**
  * PaoPass export format (crypto-spec §6).
- *   plaintext: JSON { format: "paopass-export", version: 1, exportedAt, vaults: [{ name, items }], files? }
+ *   plaintext: JSON { format: "paopass-export", version: 1, exportedAt, vaults: [{ name, unverified?, items }], files? }
  *   encrypted: "PPX1" ‖ salt[16] ‖ u32be(memKiB) ‖ u32be(iterations) ‖ u32be(parallelism)
  *              ‖ enc(Argon2id(NFKC(password), salt), json, aad("export"))
- * `files` (attachment contents) is an optional, additive field: an export without it is the
- * original v1 format and imports unchanged, and a reader that doesn't know it ignores it.
+ * `files` (attachment contents) and `vaults[].unverified` are optional, additive fields: an export
+ * without them is the original v1 format and imports unchanged, and a reader that doesn't know
+ * them ignores them.
  */
 import { argon2id } from "hash-wasm";
 import { aad, decrypt, encrypt, importKey } from "../crypto/aead.ts";
@@ -29,7 +30,15 @@ export interface ExportFile {
   format: "paopass-export";
   version: 1;
   exportedAt: number;
-  vaults: { name: string; items: (ItemPayload & { trashed?: boolean })[] }[];
+  vaults: {
+    name: string;
+    /**
+     * A vault shared with the exporter whose owner they never confirmed (crypto-spec §4.4), or that
+     * failed verification: its contents may have been planted by the server. Absent otherwise.
+     */
+    unverified?: true;
+    items: (ItemPayload & { trashed?: boolean })[];
+  }[];
   /** Attachment contents. Absent when exported without files (and in every export made before it existed). */
   files?: ExportedFile[];
 }
@@ -141,7 +150,12 @@ export function fromPaoPassExport(data: ExportFile): ImportResult {
       trashed++;
       return { ...p, tags: [...(Array.isArray(p.tags) ? p.tags : []), TRASHED_TAG] };
     });
-    return { name: v?.name, items: items as ItemPayload[], ...(files.some((f) => f.length) ? { files } : {}) };
+    return {
+      name: v?.name,
+      items: items as ItemPayload[],
+      ...(files.some((f) => f.length) ? { files } : {}),
+      ...(obj(v).unverified === true ? { unverified: true as const } : {}),
+    };
   });
   const skipped = bad + byId.size; // what is left in byId belongs to no item
   if (skipped) warnings.push(`${skipped} file(s) in the export could not be read or belong to no item and were skipped.`);

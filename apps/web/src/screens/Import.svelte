@@ -3,6 +3,7 @@
   import { type IconName } from "@paopass/ui";
   import Badge from "@paopass/ui/components/Badge.svelte";
   import Button from "@paopass/ui/components/Button.svelte";
+  import Checkbox from "@paopass/ui/components/Checkbox.svelte";
   import Icon from "@paopass/ui/components/Icon.svelte";
   import SecretField from "@paopass/ui/components/SecretField.svelte";
   import Section from "@paopass/ui/components/Section.svelte";
@@ -34,11 +35,15 @@
   let mode = $state<"separate" | "merge">("separate");
   let target = $state(app.session?.personalVaultId ?? "");
   let progress = $state(0);
-  let done = $state<{ created: number; trashed: number; files?: number; filesNotRestored?: number } | null>(null);
+  let done = $state<{ created: number; trashed: number; files?: number; filesNotRestored?: number; skippedUnverified?: number } | null>(
+    null,
+  );
+  /** Vaults the export marks as never verified by its author: skipped unless this is ticked. */
+  let includeUnverified = $state(false);
   /** Whether this server stores attachments; asked only when the file carries some. */
   let canAttach = $state<boolean | null>(null);
   let dragging = $state(false);
-  const total = $derived(result?.report.items ?? 0);
+  const total = $derived((result?.report.items ?? 0) - (includeUnverified ? 0 : (result?.report.unverified?.items ?? 0)));
   const vaults = $derived.by(() => {
     void app.rev;
     return app.session?.vaults().filter((v) => v.role !== "read") ?? [];
@@ -56,6 +61,7 @@
     if (!bytes) return;
     error = "";
     result = null;
+    includeUnverified = false;
     busy = true;
     try {
       result = await importFile(bytes, "auto", { decryptPgp, passphrase: passphrase || undefined });
@@ -79,7 +85,12 @@
     busy = true;
     error = "";
     try {
-      done = await app.session.importResult(result, { mode, targetVaultId: target, onProgress: (d) => (progress = d) });
+      done = await app.session.importResult(result, {
+        mode,
+        targetVaultId: target,
+        includeUnverified,
+        onProgress: (d) => (progress = d),
+      });
       bytes = null;
       result = null;
     } catch (e) {
@@ -109,6 +120,11 @@
           {tn(done.trashed, "{n} went to Trash, as in the original.", "{n} went to Trash, as in the original.")}{/if}
         {#if done.files}{tn(done.files, "{n} attachment file restored.", "{n} attachment files restored.")}{/if}
       </p>
+      {#if done.skippedUnverified}
+        <p class="tip">
+          <Icon name="warning" size={16} />{tn(done.skippedUnverified, "import.unverifiedSkippedOne", "import.unverifiedSkipped")}
+        </p>
+      {/if}
       {#if done.filesNotRestored}
         <p class="tip" role="alert">
           <Icon name="warning" size={16} />{tn(done.filesNotRestored, "import.filesNotRestoredOne", "import.filesNotRestored")}
@@ -190,6 +206,20 @@
               : t("import.filesWillUpload", { n: result.report.files.count, size: fmtSize(result.report.files.bytes) })}
           </p>
         {/if}
+        {#if result.report.unverified}
+          <div class="tip stack-sm" role="alert">
+            <p>
+              <Icon name="warning" size={16} />{tn(result.report.unverified.vaults, "import.unverifiedOne", "import.unverified", {
+                names: result.vaults
+                  .filter((v) => v.unverified)
+                  .map((v) => `“${v.name}”`)
+                  .join(", "),
+                items: result.report.unverified.items,
+              })}
+            </p>
+            <Checkbox label={t("Import them anyway")} bind:checked={includeUnverified} disabled={busy} />
+          </div>
+        {/if}
         {#if result.report.warnings.length}
           <details class="warns">
             <summary>{tn(result.report.warnings.length, "{n} note about this import", "{n} notes about this import")}</summary>
@@ -219,7 +249,7 @@
         {/if}
         <div>
           <Button variant="primary" size="lg" icon="upload" loading={busy} onclick={runImport}>
-            {tn(result.report.items, "Import {n} item", "Import {n} items")}
+            {tn(total, "Import {n} item", "Import {n} items")}
           </Button>
         </div>
       </Section>

@@ -102,6 +102,12 @@ export const en: Record<string, string> = {
     "Bitwarden-compatible JSON, which Bitwarden, Vaultwarden, Proton Pass and KeePassXC can import. Each vault becomes a folder. It is not encrypted and has no attachment files, Trash or passkeys.",
   "export.bitwardenWarn":
     "The JSON file will contain all your passwords in plain text. Anyone who gets the file can read them. Import it right away, then delete it.",
+  "import.unverifiedOne":
+    "The vault {names} ({items} items) was shared with whoever made this export, and they never confirmed its owner's safety number: its contents may have been planted by a malicious server. It is not imported unless you choose to.",
+  "import.unverified":
+    "The vaults {names} ({items} items) were shared with whoever made this export, and they never confirmed their owners' safety numbers: their contents may have been planted by a malicious server. They are not imported unless you choose to.",
+  "import.unverifiedSkippedOne": "{n} item from an unverified shared vault was not imported.",
+  "import.unverifiedSkipped": "{n} items from unverified shared vaults were not imported.",
   "import.filesWillUpload": "{n} attachment file(s) ({size}) will be encrypted again and uploaded with their items.",
   "import.filesNoStorage":
     "This server doesn't store attachments: the {n} file(s) ({size}) in this export won't be imported. The items will. Keep the export file to get the files back.",

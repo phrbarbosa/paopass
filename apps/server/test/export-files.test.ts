@@ -23,8 +23,11 @@ const fast = async (pw: string, salt: Uint8Array) => hkdf(new TextEncoder().enco
 const exportKdf = (pw: string, salt: Uint8Array) => fast(pw, salt);
 
 type PlatformOpts = { attachments?: boolean; noSizeList?: boolean };
+let devices = 0;
 function platform(o: PlatformOpts = {}): Platform {
   const worker = (exports as unknown as { default: Fetcher }).default;
+  // Each person signs up from their own device (the sign-up limit is per IP address).
+  const ip = `198.51.100.${++devices}`;
   return {
     baseUrl: "https://pass.test/api/v1",
     opaque: opaque,
@@ -35,7 +38,8 @@ function platform(o: PlatformOpts = {}): Platform {
       if (o.noSizeList && req.method === "GET" && /\/vaults\/[^/]+\/attachments(\?|$)/.test(req.url)) {
         return Response.json({ error: "not_found", message: "not found" }, { status: 404 });
       }
-      const res = await worker.fetch(i, init);
+      req.headers.set("CF-Connecting-IP", ip);
+      const res = await worker.fetch(req);
       // An instance without an R2 bucket answers features.attachments = false.
       if (o.attachments === false && new Request(i).url.endsWith("/instance")) {
         const j = (await res.json()) as { features: Record<string, unknown> };
@@ -139,6 +143,8 @@ describe("export with files from a vault shared with a hostile member", () => {
     const reader = await invited("reader@example.com");
     const legacy = await invited("legacy-reader@example.com", { noSizeList: true });
     const mallory = await invited("mallory-files@example.com");
+    // someone with no access to the vault, who later imports the reader's export
+    const outsider = await invited("outsider-files@example.com");
     const S = await alice.createVault("Family");
     const dir = await alice.directory(true);
     const fp = (s: Session) => dir.find((u) => u.id === s.userId)!.fingerprint;
@@ -178,7 +184,7 @@ describe("export with files from a vault shared with a hostile member", () => {
     await mallory.updateItem(bid, { ...mallory.item(bid)!.payload, attachments: [{ ...batt, key: b64u(randomBytes(32)) }] });
 
     for (const s of [alice, reader, legacy]) await s.sync();
-    return { alice, reader, legacy, S, photo, own, small };
+    return { alice, reader, legacy, mallory, outsider, S, photo, own, small };
   }
 
   it("a read-only member who never confirmed the owner still exports: the hostile files are left out and reported", async () => {
@@ -224,13 +230,46 @@ describe("export with files from a vault shared with a hostile member", () => {
     await expect(alice.exportData({ files: true })).rejects.toMatchObject({ itemTitle: "Ghost", fileName: "ghost.bin" });
   });
 
+  it("a shared vault whose owner wasn't confirmed is marked unverified, and an import skips it unless asked", async () => {
+    const { reader, outsider } = await family();
+    const { data } = await reader.exportData();
+    const family_ = data.vaults.find((v) => v.name === "Family")!;
+    expect(family_.unverified).toBe(true);
+    expect(data.vaults.find((v) => v.name !== "Family")).not.toHaveProperty("unverified");
+    // after a round trip through a file, as a person would do it
+    const r = await importFile(utf8(JSON.stringify(data)));
+    expect(r.report.unverified).toEqual({ vaults: 1, items: family_.items.length });
+
+    const own = data.vaults.filter((v) => !v.unverified).reduce((n, v) => n + v.items.length, 0);
+    expect(await outsider.importResult(r, { mode: "separate" })).toEqual({
+      created: own,
+      trashed: 0,
+      skippedUnverified: family_.items.length,
+    });
+    expect(outsider.vaults().map((v) => v.name)).not.toContain("Family");
+    expect(outsider.search("ghost")).toEqual([]);
+
+    // an explicit choice imports it (into a new vault of the importer's)
+    expect(await outsider.importResult(r, { mode: "separate", includeUnverified: true })).toEqual({
+      created: own + family_.items.length,
+      trashed: 0,
+    });
+    expect(outsider.vaults().map((v) => v.name)).toContain("Family");
+  });
+
+  it("a shared vault whose owner was confirmed on this device is exported as an ordinary vault", async () => {
+    const { mallory } = await family(); // compared alice's safety number
+    await mallory.sync();
+    const { data } = await mallory.exportData();
+    expect(data.vaults.find((v) => v.name === "Family")).not.toHaveProperty("unverified");
+  });
+
   it("the server lists a vault's attachment sizes to its members only", async () => {
-    const { reader, alice, S } = await family();
+    const { reader, alice, outsider, S } = await family();
     const r = await reader.api.request<{ attachments: { id: string; size: number }[]; more: boolean }>("GET", `/vaults/${S}/attachments`);
     expect(r.more).toBe(false);
     expect(r.attachments).toHaveLength(3); // photo, huge, broken (the ghost was never uploaded)
     for (const a of r.attachments) expect(a.size).toBeGreaterThan(0);
-    const outsider = await invited("outsider-files@example.com");
     await expect(outsider.api.request("GET", `/vaults/${S}/attachments`)).rejects.toMatchObject({ status: 404 });
     await expect(outsider.api.request("GET", `/vaults/${alice.personalVaultId}/attachments`)).rejects.toMatchObject({ status: 404 });
   });

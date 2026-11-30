@@ -840,6 +840,13 @@ export const pt: Record<string, string> = {
     "JSON compatível com o Bitwarden, que Bitwarden, Vaultwarden, Proton Pass e KeePassXC conseguem importar. Cada cofre vira uma pasta. O arquivo não é criptografado e não leva anexos, Lixeira nem passkeys.",
   "export.bitwardenWarn":
     "O arquivo JSON terá todas as suas senhas em texto puro. Qualquer pessoa com o arquivo consegue lê-las. Importe logo e depois apague o arquivo.",
+  "import.unverifiedOne":
+    "O cofre {names} ({items} itens) foi compartilhado com quem fez esta exportação, e essa pessoa nunca confirmou o número de segurança do dono: o conteúdo pode ter sido plantado por um servidor malicioso. Ele só é importado se você escolher.",
+  "import.unverified":
+    "Os cofres {names} ({items} itens) foram compartilhados com quem fez esta exportação, e essa pessoa nunca confirmou os números de segurança dos donos: o conteúdo pode ter sido plantado por um servidor malicioso. Eles só são importados se você escolher.",
+  "import.unverifiedSkippedOne": "{n} item de um cofre compartilhado não verificado não foi importado.",
+  "import.unverifiedSkipped": "{n} itens de cofres compartilhados não verificados não foram importados.",
+  "Import them anyway": "Importar mesmo assim",
   "import.filesWillUpload": "{n} arquivo(s) anexo(s) ({size}) serão criptografados de novo e enviados junto com os itens.",
   "import.filesNoStorage":
     "Este servidor não guarda anexos: os {n} arquivo(s) ({size}) desta exportação não serão importados. Os itens, sim. Guarde o arquivo de exportação para recuperar os anexos.",
