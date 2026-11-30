@@ -194,7 +194,7 @@ export async function provisionExtension({ root, repo, args, env = process.env, 
       if (g.update_url !== updateUrl) throw new Error(`the Firefox build has update_url ${g.update_url}, not ${updateUrl}`);
     }
     const code = readdirSync(dirs[browser], { recursive: true }).filter((f) => String(f).endsWith(".js"));
-    if (!code.some((f) => readFileSync(join(dirs[browser], String(f)), "utf8").includes(JSON.stringify(origin))))
+    if (!code.some((f) => bundleHasLiteral(readFileSync(join(dirs[browser], String(f)), "utf8"), origin)))
       throw new Error(`the ${browser} build doesn't contain ${origin}`);
   }
   const chromeZip = zipDir(dirs.chrome);
@@ -240,4 +240,12 @@ export async function provisionExtension({ root, repo, args, env = process.env, 
   if (!credentials) log("  --no-sign: the Firefox package is NOT signed (regular Firefox refuses it, and updates.json doesn't offer it).");
   log("Next: pnpm --filter @paopass/server run deploy  (then your family installs it from /extension)");
   return r;
+}
+
+/**
+ * Does bundled code contain `value` as a string literal? Minifiers pick the quote: "…", '…' or a
+ * template literal `…`.
+ */
+export function bundleHasLiteral(code, value) {
+  return ['"', "'", "`"].some((q) => code.includes(q + value + q));
 }

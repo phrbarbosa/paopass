@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { compareVersions, provisionExtension, publish, updatesManifest } from "./provision.mjs";
+import { bundleHasLiteral, compareVersions, provisionExtension, publish, updatesManifest } from "./provision.mjs";
 import { zipDir, zipEntries } from "./zip.mjs";
 
 const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "paopass-provision-test-"));
@@ -241,4 +241,10 @@ describe("provisionExtension (builds and AMO mocked)", () => {
       /--server/,
     );
   });
+});
+
+it("the baked server is found whatever quote the minifier chose", () => {
+  const o = "https://vault.example.com";
+  for (const code of [`x="${o}"`, `x='${o}'`, "x=`" + o + "`"]) assert.equal(bundleHasLiteral(code, o), true, code);
+  assert.equal(bundleHasLiteral(`x="${o}.evil"`, o), false);
 });
