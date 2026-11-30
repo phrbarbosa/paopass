@@ -593,12 +593,23 @@ export default defineBackground({
       }
     }
 
-    async function openPopup() {
+    /**
+     * The toolbar popup, or the same page as a small window when the browser can't open it (no
+     * focused window, older Firefox). The window gets the page's tab, so the popup still knows
+     * which page it is for (matches, fill, "Use here", the waiting save).
+     */
+    async function openPopup(tabId?: number) {
       const ok = await chrome.action
         .openPopup?.()
         .then(() => true)
         .catch(() => false);
-      if (!ok) await chrome.windows.create({ url: chrome.runtime.getURL("/popup.html"), type: "popup", width: 400, height: 600 });
+      if (!ok)
+        await chrome.windows.create({
+          url: chrome.runtime.getURL(tabId !== undefined ? `/popup.html?tab=${tabId}` : "/popup.html"),
+          type: "popup",
+          width: 400,
+          height: 600,
+        });
     }
 
     async function handleInline(m: InlineRequest, sender: chrome.runtime.MessageSender): Promise<unknown> {
@@ -684,7 +695,7 @@ export default defineBackground({
         case "inline.unlock":
           await toContent(s, { t: "inline.close", token: m.token });
           await dropInline(m.token);
-          await openPopup();
+          await openPopup(s.tabId);
           return true;
         case "inline.resize":
           await toContent(s, { t: "inline.resize", token: m.token, height: m.height });
@@ -1068,10 +1079,10 @@ export default defineBackground({
         void (async () => {
           if (cmd !== "autofill" || !tab?.id || !tab.url) return;
           await ensureResumed();
-          if (!session) return openPopup();
+          if (!session) return openPopup(tab.id);
           const match = live(session).filter((i) => i.payload.type === "login" && loginMatches(i.payload, tab.url!));
           const r = match.length === 1 ? await fillTab(match[0]!.id, tab.id, false).catch(() => null) : null;
-          if (r !== true) await openPopup();
+          if (r !== true) await openPopup(tab.id);
         })(),
     );
 

@@ -381,6 +381,38 @@ test("a wrong master password points to the web vault's recovery, on this server
   await ui.close();
 });
 
+test("“Unlock PaoPass” in a page opens a popup that knows the page", async () => {
+  const page = await ctx.newPage();
+  await page.goto("https://login.test/roomy");
+  const tab = await tabFor("https://login.test/roomy");
+  expect((await rpc(popup, { t: "lock" })).data.state).toBe("locked");
+  await clickIcon(page, page.locator("input[name=email]"));
+  const menu = await inlineMenu(page);
+  // When the browser can't open the toolbar popup (no focused window, some Firefox versions), the
+  // popup opens as a window for that tab instead. Make openPopup fail the way it does there.
+  const [sw] = ctx.serviceWorkers();
+  await sw!.evaluate(() => {
+    const a = chrome.action as unknown as { openPopup: unknown; realOpenPopup?: unknown };
+    a.realOpenPopup = a.openPopup;
+    a.openPopup = () => Promise.reject(new Error("Could not find an active browser window."));
+  });
+  const opened = ctx.waitForEvent("page", { timeout: 15_000 });
+  await menu.getByRole("button", { name: "Unlock PaoPass" }).click();
+  const win = await opened;
+  await sw!.evaluate(() => {
+    const a = chrome.action as unknown as { openPopup: unknown; realOpenPopup?: unknown };
+    a.openPopup = a.realOpenPopup;
+  });
+  await win.waitForURL(/\/popup\.html/);
+  expect(new URL(win.url()).searchParams.get("tab")).toBe(String(tab.id));
+  await win.getByPlaceholder("Master password").fill(PASSWORD);
+  await win.getByRole("button", { name: "Unlock" }).click();
+  await expect(win.getByRole("heading", { name: /This site/ })).toContainText("login.test", { timeout: 60_000 });
+  await expect(win.locator(".list.site").getByText("Login Test")).toBeVisible();
+  await win.close();
+  await page.close();
+});
+
 test("malformed messages are rejected by the per-type guards", async () => {
   expect((await rpc(popup, { t: "item" })).ok).toBe(false);
   expect((await rpc(popup, { t: "status", extra: 1 })).ok).toBe(false);
