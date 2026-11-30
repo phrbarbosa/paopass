@@ -11,12 +11,19 @@ const geckoId = process.env.PAOPASS_GECKO_ID?.trim() || "paopass@paopass.dev";
 if (!/^(\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}|[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+)$/i.test(geckoId))
   throw new Error(`PAOPASS_GECKO_ID "${geckoId}" is not a Firefox add-on ID ({GUID} or name@domain)`);
 
+// Version override for a signed private Firefox build (`run sign:firefox`: package version plus a
+// local build number, scripts/lib/sign-version.mjs), so the tracked package.json never changes.
+const version = process.env.PAOPASS_EXT_VERSION?.trim();
+if (version !== undefined && !/^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){0,3}$/.test(version))
+  throw new Error(`PAOPASS_EXT_VERSION "${version}" is not an extension version (up to four numbers, e.g. 0.2.0.3)`);
+
 export default defineConfig({
   modules: ["@wxt-dev/module-svelte"],
   outDir: e2e ? ".output/e2e" : ".output",
   manifest: ({ browser, command }) => ({
     name: "__MSG_extName__",
     description: "__MSG_extDescription__",
+    ...(version ? { version } : {}),
     default_locale: "en",
     // Every permission is explained for store review in PERMISSIONS.md.
     permissions: [

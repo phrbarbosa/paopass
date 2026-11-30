@@ -60,6 +60,22 @@ const en = {
 
   "locked.title": "Locked",
   unlock: "Unlock",
+  "forgot.hint": "Forgot it? Open the web vault and choose “Forgot your master password?” with your Recovery Kit.",
+
+  "shared.title": "Shared vaults",
+  "shared.open": "Verify shared vaults",
+  "shared.banner": "Some shared vaults aren't verified on this device: you can use their logins, but not save in them.",
+  "shared.none": "No one else has shared a vault with you.",
+  "shared.by": "Shared by {email}",
+  "shared.verified": "Verified",
+  "shared.unverified": "Not verified",
+  "shared.how":
+    "Ask {email} to read you the safety number in their web vault (Settings → Account), in person or on a call, and compare it with this one:",
+  "shared.done": "Verified. You can save in this vault now.",
+  "owner.match": "The numbers match",
+  "owner.noMatch": "They don't match",
+  "owner.mismatch": "Don't save anything in this vault. Tell {email} and whoever runs your server: the server may have been changed.",
+  confirm: "Confirm",
 
   thisSite: "This site",
   allItems: "All items",
@@ -119,6 +135,7 @@ const en = {
     "This login is saved for {saved}. This page is {page}: a different site. Fake sites copy the names of real ones. Only continue if you know {page} is genuine.",
   "site.askShared": "It is in the shared vault “{vault}”: everyone in that vault will have it offered on this site.",
   "site.askYes": "Yes, {page} is genuine",
+  "site.askNoSite": "This login has no website yet. Is {page} the real site for “{title}”? Fake sites copy the names of real ones.",
   "err.linkHttp": "PaoPass only links logins to secure (https) pages.",
   "site.new": "Save a login for this site",
   title: "Title",
@@ -216,7 +233,10 @@ const en = {
   "err.wrongMaster": "Wrong master password.",
   "err.personalVault": "Your personal vault failed verification. Open the web vault and check Settings → Activity.",
   "err.vaultUnverified":
-    "This login is in a shared vault you haven't verified yet. Open the web vault and compare safety numbers with the person who shared that vault.",
+    "This login is in a shared vault whose owner isn't verified on this device yet. In the PaoPass popup, open “Shared vaults” and compare safety numbers with the owner.",
+  "err.ownerCheck":
+    "Couldn't check who owns this vault right now. Try again when you're online; if it keeps failing, don't save in this vault.",
+  "err.ownerChanged": "The owner's safety number changed while you were comparing. Don't save anything in this vault yet; compare again.",
   "err.notLogin": "This item is not a login.",
   "err.noTotp": "This login has no one-time code.",
   "err.nothingToSave": "Nothing to save.",
@@ -286,6 +306,23 @@ const ptBR: Record<Key, string> = {
 
   "locked.title": "Bloqueado",
   unlock: "Desbloquear",
+  "forgot.hint": "Esqueceu? Abra o cofre web e escolha “Esqueceu a senha mestra?”, com o seu Kit de Recuperação em mãos.",
+
+  "shared.title": "Cofres compartilhados",
+  "shared.open": "Verificar cofres compartilhados",
+  "shared.banner":
+    "Há cofres compartilhados ainda não verificados neste dispositivo: você pode usar os logins deles, mas não salvar neles.",
+  "shared.none": "Ninguém compartilhou um cofre com você ainda.",
+  "shared.by": "Compartilhado por {email}",
+  "shared.verified": "Verificado",
+  "shared.unverified": "Não verificado",
+  "shared.how":
+    "Peça a {email} que leia para você o número de segurança que aparece no cofre web dessa pessoa (Configurações → Conta), pessoalmente ou por ligação, e compare com este:",
+  "shared.done": "Verificado. Agora você pode salvar neste cofre.",
+  "owner.match": "Os números são iguais",
+  "owner.noMatch": "Não são iguais",
+  "owner.mismatch": "Não salve nada neste cofre. Avise {email} e quem administra o seu servidor: o servidor pode ter sido alterado.",
+  confirm: "Confirmar",
 
   thisSite: "Este site",
   allItems: "Todos os itens",
@@ -345,6 +382,7 @@ const ptBR: Record<Key, string> = {
     "Este login está salvo para {saved}. Esta página é {page}: outro site. Sites falsos copiam o nome dos verdadeiros. Só continue se tiver certeza de que {page} é legítimo.",
   "site.askShared": "Ele está no cofre compartilhado “{vault}”: todos desse cofre passarão a vê-lo oferecido neste site.",
   "site.askYes": "Sim, {page} é legítimo",
+  "site.askNoSite": "Este login ainda não tem site. {page} é mesmo o site de “{title}”? Sites falsos copiam o nome dos verdadeiros.",
   "err.linkHttp": "O PaoPass só vincula logins a páginas seguras (https).",
   "site.new": "Salvar um login para este site",
   title: "Título",
@@ -442,7 +480,11 @@ const ptBR: Record<Key, string> = {
   "err.wrongMaster": "Senha mestra incorreta.",
   "err.personalVault": "Seu cofre pessoal falhou na verificação. Abra o cofre web e veja Configurações → Atividade.",
   "err.vaultUnverified":
-    "Este login está num cofre compartilhado que você ainda não verificou. Abra o cofre web e compare os números de segurança com quem compartilhou esse cofre.",
+    "Este login está num cofre compartilhado cujo dono ainda não foi verificado neste dispositivo. No popup do PaoPass, abra “Cofres compartilhados” e compare os números de segurança com o dono.",
+  "err.ownerCheck":
+    "Não foi possível verificar agora quem é o dono deste cofre. Tente de novo quando estiver on-line; se continuar falhando, não salve nada neste cofre.",
+  "err.ownerChanged":
+    "O número de segurança do dono mudou enquanto você comparava. Não salve nada neste cofre por enquanto; compare de novo.",
   "err.notLogin": "Este item não é um login.",
   "err.noTotp": "Este login não tem código de uso único.",
   "err.nothingToSave": "Nada para salvar.",

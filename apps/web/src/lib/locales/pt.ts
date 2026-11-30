@@ -450,6 +450,7 @@ export const pt: Record<string, string> = {
   Other: "Outro",
   "Other devices signed out": "Outros dispositivos desconectados",
   Owner: "Dono",
+  "owner.mismatch": "Não salve nada neste cofre. Avise {email} e quem administra o seu servidor: o servidor pode ter sido alterado.",
   "Page not found": "Página não encontrada",
   "passkey.reference": "Só referência: crie uma nova passkey neste site",
   Passkeys: "Passkeys",
@@ -638,6 +639,7 @@ export const pt: Record<string, string> = {
   "The item will move when you save.": "O item será movido quando você salvar.",
   "The owner of this server can't delete their own account.": "O dono deste servidor não pode excluir a própria conta.",
   "The passwords don't match.": "As senhas não são iguais.",
+  "They don't match": "Não são iguais",
   "The security key step was cancelled. Sign in again to use a one-time code instead.":
     "A etapa da chave de segurança foi cancelada. Entre de novo para usar um código de uso único.",
   "The sender gave it to you separately.": "Quem enviou passou para você separadamente.",
@@ -720,7 +722,6 @@ export const pt: Record<string, string> = {
   "Vault not found": "Cofre não encontrado",
   "Verified. You can save in this vault now.": "Verificado. Agora você pode salvar neste cofre.",
   "Verify {email}": "Verificar {email}",
-  "We compared these numbers in person or on a call": "Comparamos estes números pessoalmente ou por ligação",
   "Keys changed": "Chaves alteradas",
   "Vault shared": "Cofre compartilhado",
   "vault.deleteWarn": "Todos os itens deste cofre são apagados para todos que têm acesso. Não dá para desfazer.",

@@ -44,8 +44,22 @@ export interface ItemSummary {
   hasTotp: boolean;
 }
 
-/** Answer of `linkSite`: linked, or a confirmation to show first (another site is saved). */
-export type LinkResult = { linked: true } | { confirm: { page: string; saved: string[]; vault?: string } };
+/**
+ * Answer of `linkSite`: linked, or a confirmation to show first (always, unless the login already
+ * matches). `origin` is the page it was asked for: the popup sends it back as `confirm`, and the
+ * background links nothing if the tab has moved to another origin in between.
+ */
+export type LinkResult = { linked: true } | { confirm: { page: string; origin: string; saved: string[]; vault?: string } };
+
+/** A shared vault someone else owns (lib/shared-vaults.ts). */
+export type { SharedVault } from "./shared-vaults.ts";
+
+/** Owner of a shared vault, with the safety number recomputed on this device. */
+export interface VaultOwner {
+  email: string;
+  fingerprint: string;
+  verified: boolean;
+}
 
 export interface PendingSave {
   url: string;
@@ -110,7 +124,11 @@ export type PopupRequest =
   | { t: "neverPending"; tabId: number }
   | { t: "createLogin"; draft: LoginDraft }
   | { t: "updateLogin"; id: string; draft: LoginDraft }
-  | { t: "linkSite"; id: string; tabId: number; confirm?: boolean }
+  /** `confirm`: the origin from the `LinkResult` confirmation the person accepted. */
+  | { t: "linkSite"; id: string; tabId: number; confirm?: string }
+  | { t: "sharedVaults" }
+  | { t: "vaultOwner"; vaultId: string }
+  | { t: "confirmOwner"; vaultId: string; fingerprint: string }
   | { t: "createAlias"; tabUrl?: string }
   | { t: "copy"; text: string }
   | { t: "settings" }
@@ -141,7 +159,10 @@ export const isPopupRequest = union<PopupRequest>({
   neverPending: shape({ t: lit("neverPending"), tabId }),
   createLogin: shape({ t: lit("createLogin"), draft: isDraft }),
   updateLogin: shape({ t: lit("updateLogin"), id, draft: isDraft }),
-  linkSite: shape({ t: lit("linkSite"), id, tabId, confirm: opt(bool) }),
+  linkSite: shape({ t: lit("linkSite"), id, tabId, confirm: opt(str(2048, 1)) }),
+  sharedVaults: shape({ t: lit("sharedVaults") }),
+  vaultOwner: shape({ t: lit("vaultOwner"), vaultId: id }),
+  confirmOwner: shape({ t: lit("confirmOwner"), vaultId: id, fingerprint: str(128, 1) }),
   createAlias: shape({ t: lit("createAlias"), tabUrl }),
   copy: shape({ t: lit("copy"), text: str(4096, 1) }),
   settings: shape({ t: lit("settings") }),

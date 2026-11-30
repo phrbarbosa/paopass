@@ -12,7 +12,9 @@
  *   WEB_EXT_API_SECRET=…
  *
  * They reach web-ext through its environment, never the command line. Mozilla requires a new
- * version for every upload: bump "version" in apps/extension/package.json first.
+ * version for every upload, so the build is signed as "<package.json version>.<n>", with n from
+ * apps/extension/.sign-counter (gitignored), counted up after each successful sign: the tracked
+ * package.json stays as it is and `git pull` never conflicts (scripts/lib/sign-version.mjs).
  *
  * Add-on ID: AMO requires it to be unique across all developers, so this build uses an ID of
  * your own instead of paopass@paopass.dev (reserved for an official listing): PAOPASS_GECKO_ID
@@ -25,6 +27,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { operatorGeckoId } from "./lib/gecko-id.mjs";
+import { nextSignVersion, recordSigned } from "./lib/sign-version.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const file = process.env.AMO_CREDENTIALS ?? join(homedir(), ".amo-credentials");
@@ -56,16 +59,23 @@ try {
 if (gecko.created) console.log(`Generated your add-on ID ${gecko.id} in ${gecko.source} (gitignored: keep it, updates need the same ID).`);
 else console.log(`Add-on ID ${gecko.id} (from ${gecko.source}).`);
 
-const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
+const counter = join(root, ".sign-counter");
+let version, n;
+try {
+  ({ version, n } = nextSignVersion({ file: counter, pkgVersion: JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version }));
+} catch (e) {
+  die(e.message);
+}
 console.log(`Building the Firefox extension ${version}…`);
 execFileSync("pnpm", ["exec", "wxt", "build", "-b", "firefox", "--mv3"], {
   cwd: root,
   stdio: "inherit",
-  env: { ...process.env, PAOPASS_GECKO_ID: gecko.id },
+  env: { ...process.env, PAOPASS_GECKO_ID: gecko.id, PAOPASS_EXT_VERSION: version },
 });
 const built = JSON.parse(readFileSync(join(root, ".output", "firefox-mv3", "manifest.json"), "utf8"));
 if (built.browser_specific_settings?.gecko?.id !== gecko.id)
   die(`the build has add-on ID ${built.browser_specific_settings?.gecko?.id}, not ${gecko.id}`);
+if (built.version !== version) die(`the build has version ${built.version}, not ${version}`);
 
 const out = join(root, ".output", "signed");
 console.log("Uploading to addons.mozilla.org for signing (unlisted; usually a few minutes)…");
@@ -79,13 +89,16 @@ try {
   die(
     [
       "signing failed.",
-      `  • "version already exists": bump "version" in apps/extension/package.json (now ${version}).`,
+      `  • "version already exists": ${version} was uploaded before (a sign that failed after the upload?). Write a`,
+      `    higher number than ${n} into ${counter} and run this again.`,
       `  • "Duplicate add-on ID" / the ID is already in use: ${gecko.id} belongs to another AMO account. Each`,
       `    operator needs an ID of their own: unset PAOPASS_GECKO_ID or delete ${join(root, ".gecko-id")} to get a`,
       "    new one (Firefox then treats it as a different add-on: install the new .xpi, remove the old one).",
     ].join("\n"),
   );
 }
+// Mozilla has this version now: the next sign must use another one.
+recordSigned(counter, n);
 const xpi = existsSync(out)
   ? readdirSync(out)
       .filter((f) => f.endsWith(".xpi"))

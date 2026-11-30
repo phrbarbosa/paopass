@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { DICTS, detectLang, errorText, setLang, t } from "../lib/i18n.ts";
+// The web vault's strings: where both show the same check, the extension says the same thing.
+import { en as webEn } from "../../web/src/lib/locales/en.ts";
+import { pt as webPt } from "../../web/src/lib/locales/pt.ts";
 
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
@@ -30,5 +33,44 @@ describe("i18n", () => {
     expect(t("copied", { s: 30 })).toContain("30 s");
     expect(errorText(new Error("err.locked"))).toBe("PaoPass is locked.");
     expect(errorText(new Error("server said no"))).toBe("server said no");
+  });
+});
+
+describe("shared-vault owner and link wording", () => {
+  it("err.vaultUnverified points to the popup's Shared vaults view, not the web vault", () => {
+    setLang("en");
+    expect(t("err.vaultUnverified")).toContain("“Shared vaults”");
+    expect(t("err.vaultUnverified")).not.toMatch(/web vault/i);
+    setLang("pt-BR");
+    expect(t("err.vaultUnverified")).toContain("“Cofres compartilhados”");
+    expect(t("err.vaultUnverified")).not.toMatch(/cofre web/i);
+    setLang("en");
+  });
+
+  it("the owner check attests the same thing as the web vault's", () => {
+    expect(DICTS.en["owner.match"]).toBe(webEn["share.compared"]);
+    expect(DICTS["pt-BR"]["owner.match"]).toBe(webPt["share.compared"]);
+    expect(DICTS.en["owner.mismatch"]).toBe(webEn["owner.mismatch"]);
+    expect(DICTS["pt-BR"]["owner.mismatch"]).toBe(webPt["owner.mismatch"]);
+    setLang("en");
+    expect(t("owner.mismatch", { email: "ana@example.com" })).toBe(
+      "Don't save anything in this vault. Tell ana@example.com and whoever runs your server: the server may have been changed.",
+    );
+  });
+
+  it("asks before linking a login that has no website yet", () => {
+    setLang("en");
+    expect(t("site.askNoSite", { page: "acme.example", title: "Acme intranet" })).toBe(
+      "This login has no website yet. Is acme.example the real site for “Acme intranet”? Fake sites copy the names of real ones.",
+    );
+  });
+
+  it("names the recovery path after a wrong master password, in the web vault's own words", () => {
+    setLang("en");
+    expect(t("forgot.hint")).toBe("Forgot it? Open the web vault and choose “Forgot your master password?” with your Recovery Kit.");
+    setLang("pt-BR");
+    expect(t("forgot.hint")).toContain(`“${webPt["Forgot your master password?"]}”`);
+    expect(t("forgot.hint")).toContain(webPt["Recovery Kit"]!);
+    setLang("en");
   });
 });

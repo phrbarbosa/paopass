@@ -17,7 +17,13 @@
   let error = $state("");
   let open = $state(false);
   let compared = $state(false);
+  /** The person said the numbers differ: nothing is confirmed, and they are told what to do. */
+  let mismatch = $state(false);
   let busy = $state(false);
+
+  $effect(() => {
+    if (compared) mismatch = false;
+  });
 
   $effect(() => {
     const id = vaultId;
@@ -30,7 +36,12 @@
 
   function start() {
     compared = false;
+    mismatch = false;
     open = true;
+  }
+  function differ() {
+    compared = false;
+    mismatch = true;
   }
   async function confirm() {
     if (!owner) return;
@@ -53,13 +64,15 @@
     <SafetyCompare
       email={owner.email}
       fingerprint={owner.fingerprint}
-      label={t("We compared these numbers in person or on a call")}
+      label={t("share.compared")}
       testid="owner-safety-number"
       bind:compared
     />
+    {#if mismatch}<p class="error-text small mismatch" role="alert">{t("owner.mismatch", { email: owner.email })}</p>{/if}
   {/if}
   {#snippet actions()}
     <Button variant="ghost" onclick={() => (open = false)}>{t("Cancel")}</Button>
+    <Button variant="danger-ghost" disabled={!owner} onclick={differ}>{t("They don't match")}</Button>
     <Button variant="primary" icon="check" disabled={!compared} loading={busy} onclick={confirm}>{t("Confirm")}</Button>
   {/snippet}
 </Dialog>
@@ -76,6 +89,9 @@
   }
   .unverified p {
     margin: 0;
+  }
+  .mismatch {
+    margin: var(--sp-3) 0 0;
   }
   @media (max-width: 480px) {
     .unverified {

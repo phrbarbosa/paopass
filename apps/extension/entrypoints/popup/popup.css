@@ -211,6 +211,20 @@ body {
   padding: 0.75rem;
   border-color: var(--warn);
 }
+/* A shared vault's owner safety number: eight groups of five digits, wrapping between groups. */
+.safety {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.6;
+  word-spacing: 0.2em;
+  padding: 0.5rem 0.6rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.shared-vault {
+  padding: 0.75rem;
+}
 .center {
   margin: auto 0;
 }

@@ -26,4 +26,5 @@ backups/
 .svelte-kit/
 apps/server/instance-secrets-*.json
 apps/extension/.gecko-id
+apps/extension/.sign-counter
 .sota/

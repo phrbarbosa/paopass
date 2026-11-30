@@ -44,6 +44,24 @@ describe("message guards", () => {
     expect(isPopupRequest({ t: "__proto__" })).toBe(false);
   });
 
+  it("checks the shared-vault owner messages and the origin-bound link confirmation", () => {
+    expect(isPopupRequest({ t: "sharedVaults" })).toBe(true);
+    expect(isPopupRequest({ t: "vaultOwner", vaultId: "v1" })).toBe(true);
+    expect(isPopupRequest({ t: "vaultOwner", vaultId: "" })).toBe(false);
+    expect(isPopupRequest({ t: "vaultOwner" })).toBe(false);
+    const fp = "12345 67890 12345 67890 12345 67890 12345 67890";
+    expect(isPopupRequest({ t: "confirmOwner", vaultId: "v1", fingerprint: fp })).toBe(true);
+    expect(isPopupRequest({ t: "confirmOwner", vaultId: "v1" })).toBe(false);
+    expect(isPopupRequest({ t: "confirmOwner", vaultId: "v1", fingerprint: "" })).toBe(false);
+    expect(isPopupRequest({ t: "confirmOwner", vaultId: "v1", fingerprint: 42 })).toBe(false);
+    expect(isPopupRequest({ t: "confirmOwner", vaultId: "v1", fingerprint: fp, extra: 1 })).toBe(false);
+    // "Use here": the confirmation names the origin it was given for, not just "yes".
+    expect(isPopupRequest({ t: "linkSite", id: "x", tabId: 1 })).toBe(true);
+    expect(isPopupRequest({ t: "linkSite", id: "x", tabId: 1, confirm: "https://bank.test" })).toBe(true);
+    expect(isPopupRequest({ t: "linkSite", id: "x", tabId: 1, confirm: true })).toBe(false);
+    expect(isPopupRequest({ t: "linkSite", id: "x", tabId: 1, confirm: "" })).toBe(false);
+  });
+
   it("keeps the content-script API small (no URL from the page)", () => {
     expect(isContentRequest({ t: "submitted", username: "u", password: "p" })).toBe(true);
     expect(isContentRequest({ t: "submitted", url: "https://x", username: "u", password: "p" })).toBe(false);
