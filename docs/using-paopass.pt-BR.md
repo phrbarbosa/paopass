@@ -33,7 +33,10 @@ ela lê o número dela na extensão do PaoPass (Configurações → Seu número 
 usa a extensão, no cofre web (Configurações → Conta). Se for igual, marque **Os números são iguais**. Se
 for diferente, não salve nada ali e avise o administrador: o servidor pode ter sido alterado. O
 link de convite com que você criou a conta já confirma quem convidou você, nesse primeiro
-aparelho. Sair da conta num aparelho faz ele esquecer as confirmações.
+aparelho. Sair da conta num aparelho faz ele esquecer as confirmações. Se a extensão do navegador
+não conseguir salvar uma senha nova num cofre assim, escolha **Salvar no meu cofre pessoal** para
+não perdê-la enquanto combina a ligação; uma senha que ainda estiver esperando quando você
+confirmar a pessoa é salva sozinha.
 
 ## Celular ou computador novo
 

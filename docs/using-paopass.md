@@ -33,7 +33,9 @@ PaoPass extension (Settings → Your safety number), or in their web vault (Sett
 they don't use the extension. If it is the same, tick **The numbers match**. If it is different, don't save
 anything there and tell the administrator: the server may have been changed. The invite link you
 signed up with already confirms the person who invited you, on that first device. Signing out of a
-device makes it forget its confirmations.
+device makes it forget its confirmations. If the browser extension can't save a new password into
+such a vault, choose **Save in my personal vault instead** so it isn't lost while you arrange the
+call; a password still waiting when you confirm the person is saved by itself.
 
 ## A new phone or computer
 
