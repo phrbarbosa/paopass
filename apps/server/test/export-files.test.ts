@@ -297,6 +297,16 @@ describe("export with files from a vault shared with a hostile member", () => {
     expect(alice.search("into my personal vault")[0]!.vaultId).toBe(alice.personalVaultId);
   });
 
+  it("the master-password step-up before an export is the server's re-authentication when it answers", async () => {
+    const { reader } = await family();
+    await expect(reader.confirmMasterPassword("not my password")).rejects.toMatchObject({ code: "invalid_credentials" });
+    await reader.confirmMasterPassword("reader@example.com password");
+    // while that step-up is fresh for the server, the next exports check the password on the device
+    await reader.confirmMasterPassword("reader@example.com password");
+    await expect(reader.confirmMasterPassword("not my password")).rejects.toMatchObject({ code: "invalid_credentials" });
+    expect((await reader.activity()).filter((e) => e.event === "reauth")).toHaveLength(1);
+  });
+
   it("the server lists a vault's attachment sizes to its members only", async () => {
     const { reader, alice, outsider, S } = await family();
     const r = await reader.api.request<{ attachments: { id: string; size: number }[]; more: boolean }>("GET", `/vaults/${S}/attachments`);

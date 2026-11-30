@@ -160,7 +160,11 @@ protection requirements are met by end-to-end encryption, while several "client"
   ceilings (tests "slows down one IP without locking the account owner out from another", "treats
   a whole IPv6 /64 as one client").
 - Step-up re-authentication (fresh OPAQUE proof, 5 min) for recovery, 2FA, security keys, device
-  revocation, vault deletion, admin actions, password change and account deletion.
+  revocation, vault deletion, admin actions (invites included), password change, account deletion
+  and every export (encrypted `.ppx`, plaintext JSON, Bitwarden JSON). An export is built on the
+  device: its password prompt is checked by the server's step-up, or on the device against the
+  local unlock while an earlier step-up is still fresh or when the server can't be reached
+  (`Session.confirmMasterPassword`), so exports keep working without the server.
 - Alerts by e-mail for new-device logins, recovery, password and 2FA changes
   (`apps/server/src/lib/alerts.ts`).
 - Recovery never uses e-mail; the Recovery Kit is a 256-bit key and using it revokes every session

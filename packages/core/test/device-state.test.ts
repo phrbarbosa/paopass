@@ -51,6 +51,9 @@ describe("frozen device state v1", () => {
     await expect(locked.unlock("not the password")).rejects.toMatchObject({ code: "invalid_credentials" } satisfies Partial<ApiError>);
     const s = await locked.unlock(fixture.masterPassword);
     expect(s.personalVaultId).toBe(V.personal);
+    // the master-password step-up before an export is checked on this device while offline
+    await expect(s.confirmMasterPassword("not the password")).rejects.toMatchObject({ code: "invalid_credentials" });
+    await s.confirmMasterPassword(fixture.masterPassword);
   }, 60_000);
 
   it("reads the pins, confirmed safety numbers, vault pins and highest versions seen", async () => {

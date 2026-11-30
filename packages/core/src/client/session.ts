@@ -202,6 +202,8 @@ interface DeviceState {
 }
 
 const STATE_KEY = "paopass:state";
+/** How long the server treats a step-up as fresh (apps/server/src/routes/reauth.ts FRESH_MS). */
+const STEP_UP_FRESH_MS = 5 * 60_000;
 /** Activity-log paging for chain verification (the server caps a page at 500 rows). */
 const AUDIT_PAGE = 500;
 const AUDIT_MAX_PAGES = 40;
@@ -674,6 +676,18 @@ export async function recoverAccount(
   return { session, secretKey: formatSecretKey(sk), recoveryKey: formatRecoveryKey(newRk) };
 }
 
+/** The raw Account Key from this device's local unlock wrap (§5.3); a wrong password is `invalid_credentials`. */
+async function localAccountKey(p: Platform, st: DeviceState, password: string): Promise<Uint8Array> {
+  const pw = opaquePassword(password, fromB64u(st.secretKey));
+  const luk = await importKey(await (p.localKdf ?? defaultLocalKdf)(pw, fromB64u(st.local.salt)));
+  try {
+    return await decrypt(luk, fromB64u(st.local.wrappedAk), aad("local-account-key", st.userId));
+  } catch (e) {
+    if (e instanceof DecryptError) throw new ApiError(401, "invalid_credentials", "wrong master password");
+    throw e;
+  }
+}
+
 async function wipeDevice(kv: KV, st: DeviceState) {
   for (const id of st.vaultIds) await kv.del(vaultKeyName(id));
   await kv.del(STATE_KEY);
@@ -714,15 +728,7 @@ export class LockedDevice {
    * The caller owns the returned buffer and must wipe it when locking.
    */
   async unlockKeepingKey(password: string): Promise<{ session: Session; akRaw: Uint8Array }> {
-    const pw = opaquePassword(password, fromB64u(this.st.secretKey));
-    const luk = await importKey(await (this.p.localKdf ?? defaultLocalKdf)(pw, fromB64u(this.st.local.salt)));
-    let akRaw: Uint8Array;
-    try {
-      akRaw = await decrypt(luk, fromB64u(this.st.local.wrappedAk), aad("local-account-key", this.st.userId));
-    } catch (e) {
-      if (e instanceof DecryptError) throw new ApiError(401, "invalid_credentials", "wrong master password");
-      throw e;
-    }
+    const akRaw = await localAccountKey(this.p, this.st, password);
     return { session: await this.resume(akRaw), akRaw };
   }
 
@@ -1866,6 +1872,29 @@ export class Session {
     await this.reauthExportKey(masterPassword);
   }
 
+  /** When this session last passed the server's step-up (it counts as fresh for STEP_UP_FRESH_MS). */
+  private steppedUpAt = 0;
+
+  /**
+   * Step-up for what happens on this device only, such as an export: the master password is
+   * always asked for. It is checked by the server's re-authentication (rate-limited, in the
+   * activity log), except while an earlier one is still fresh for the server (5 min), when this
+   * device checks it against its local unlock instead of spending another attempt of the
+   * server's step-up budget. Also checked on the device when the server can't be reached or this
+   * device's session is gone, so an export still works without the server (crypto-spec §6): the
+   * same check the lock screen makes, which anyone holding this device's storage can run anyway.
+   */
+  async confirmMasterPassword(masterPassword: string): Promise<void> {
+    const local = async () => (await localAccountKey(this.p, this.st, masterPassword)).fill(0);
+    if (Date.now() - this.steppedUpAt < STEP_UP_FRESH_MS) return void (await local());
+    try {
+      await this.reauthenticate(masterPassword);
+    } catch (e) {
+      if (e instanceof ApiError && e.code !== "unauthorized" && e.code !== "session_lost") throw e;
+      await local();
+    }
+  }
+
   /** Step-up that also returns the OPAQUE export key (the current KEK's input). */
   private async reauthExportKey(masterPassword: string): Promise<string> {
     await this.p.opaque.ready;
@@ -1885,6 +1914,7 @@ export class Session {
     });
     if (!fin) throw new ApiError(401, "invalid_credentials", "wrong master password");
     await this.api.request("POST", "/account/reauth/finish", { ticket: start.ticket, finishLoginRequest: fin.finishLoginRequest });
+    this.steppedUpAt = Date.now();
     return fin.exportKey;
   }
 
@@ -2058,14 +2088,7 @@ export class Session {
 
   /** Create (or replace) the Recovery Kit. Needs the master password to reach the raw Account Key. */
   async setupRecovery(masterPassword: string): Promise<string> {
-    const pw = opaquePassword(masterPassword, fromB64u(this.st.secretKey));
-    const luk = await importKey(await (this.p.localKdf ?? defaultLocalKdf)(pw, fromB64u(this.st.local.salt)));
-    let akRaw: Uint8Array;
-    try {
-      akRaw = await decrypt(luk, fromB64u(this.st.local.wrappedAk), aad("local-account-key", this.st.userId));
-    } catch {
-      throw new ApiError(401, "invalid_credentials", "wrong master password");
-    }
+    const akRaw = await localAccountKey(this.p, this.st, masterPassword);
     const rk = generateRecoveryKey();
     try {
       await this.reauthenticate(masterPassword);

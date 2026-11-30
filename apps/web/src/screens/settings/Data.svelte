@@ -1,7 +1,6 @@
 <script lang="ts">
   import brand from "virtual:brand";
   import { AttachmentExportError, EXPORT_FILES_LIMIT, encryptExport, type ExportFile, type SkippedExportFile } from "@paopass/core";
-  import { confirmAction } from "@paopass/ui";
   import Button from "@paopass/ui/components/Button.svelte";
   import Checkbox from "@paopass/ui/components/Checkbox.svelte";
   import SecretField from "@paopass/ui/components/SecretField.svelte";
@@ -11,6 +10,7 @@
   import { friendlyError } from "../../lib/errors.ts";
   import { t, tn } from "../../lib/i18n.svelte.ts";
   import { fmtSize } from "../../lib/items.ts";
+  import { withMasterPassword } from "../../lib/reauth.ts";
   import { navigate } from "../../lib/router.svelte.ts";
 
   type Plan = Awaited<ReturnType<typeof s.exportFilesPlan>>;
@@ -82,9 +82,22 @@
   }
   const message = (e: unknown) => (e instanceof Error && e.cause instanceof AttachmentExportError ? e.message : friendlyError(e));
 
+  /**
+   * Every export holds everything this account can read, so it asks for the master password first,
+   * like creating an invite: an unlocked vault left unattended must not be copied out in a click.
+   * The encrypted one too: its password is chosen by whoever is at the keyboard.
+   */
+  const stepUp = (o: { title: string; message?: string; confirmLabel?: string; danger?: boolean }) =>
+    withMasterPassword(o, async (pw) => {
+      await s.confirmMasterPassword(pw);
+      return true;
+    });
+
   async function encrypted(e: SubmitEvent) {
     e.preventDefault();
     if (exportPw.length < 8) return (error = t("Use at least 8 characters."));
+    error = "";
+    if (!(await stepUp({ title: t("Download encrypted export") }))) return;
     exporting = true;
     error = "";
     try {
@@ -97,9 +110,9 @@
     }
   }
   async function plain() {
-    const ok = await confirmAction({
+    const ok = await stepUp({
       title: t("Download without encryption?"),
-      message: t("export.plainWarn"),
+      message: `${t("export.plainWarn")} ${t("Confirm with your master password to continue.")}`,
       confirmLabel: t("Download anyway"),
       danger: true,
     });
@@ -121,9 +134,13 @@
       summary.attachments ? tn(summary.attachments, "{n} attachment file", "{n} attachment files") : "",
       summary.passkeys ? tn(summary.passkeys, "{n} passkey", "{n} passkeys") : "",
     ].filter(Boolean);
-    const ok = await confirmAction({
+    const ok = await stepUp({
       title: t("Download without encryption?"),
-      message: [t("export.bitwardenWarn"), left.length ? t("Not included: {list}.", { list: left.join(", ") }) : ""]
+      message: [
+        t("export.bitwardenWarn"),
+        left.length ? t("Not included: {list}.", { list: left.join(", ") }) : "",
+        t("Confirm with your master password to continue."),
+      ]
         .filter(Boolean)
         .join(" "),
       confirmLabel: t("Download anyway"),

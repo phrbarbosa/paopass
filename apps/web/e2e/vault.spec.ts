@@ -255,19 +255,29 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await page.getByLabel("Password for the export file", { exact: true }).fill("export-password-1");
   const dl = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download encrypted export" }).click();
+  await stepUp(page); // every export asks for the master password, like creating an invite
   const file = await dl;
   expect(file.suggestedFilename()).toMatch(/^paopass-export-\d{4}-\d{2}-\d{2}\.ppx$/);
   const ppx = await readFile(await file.path());
   expect(ppx.subarray(0, 4).toString()).toBe("PPX1");
 
-  // ---- export for another password manager (Bitwarden JSON), behind the same danger confirmation
+  // ---- export for another password manager (Bitwarden JSON), behind the danger warning and the step-up
   await page.getByRole("button", { name: "Download Bitwarden-compatible JSON (unencrypted)" }).click();
   await expect(page.getByRole("dialog").getByText(/Not included: .*1 attachment file/)).toBeVisible();
   const bwDl = page.waitForEvent("download");
-  await page.getByRole("dialog").getByRole("button", { name: "Download anyway" }).click();
+  await stepUp(page, "Download anyway");
   const bw = JSON.parse((await readFile(await (await bwDl).path())).toString()) as { encrypted: boolean; items: { name: string }[] };
   expect(bw.encrypted).toBe(false);
   expect(bw.items.map((i) => i.name)).toContain("Example Forum");
+
+  // ---- unencrypted PaoPass JSON: the warning and the step-up in one dialog
+  await page.getByRole("button", { name: "Download unencrypted JSON" }).click();
+  await expect(page.getByRole("dialog").getByText(/all your passwords in plain text/)).toBeVisible();
+  const jsonDl = page.waitForEvent("download");
+  await stepUp(page, "Download anyway");
+  const plainJson = JSON.parse((await readFile(await (await jsonDl).path())).toString()) as { format: string; files?: unknown[] };
+  expect(plainJson.format).toBe("paopass-export");
+  expect(plainJson.files).toHaveLength(1);
 
   // ---- invite flow
   await page.getByRole("link", { name: /^Family & invites/ }).click();
