@@ -199,7 +199,7 @@ order:
 3. Enable secret scanning with push protection and Dependabot alerts.
 4. Decide what the commit history shows (author e-mails are public once the repository is).
 
-**Gaps**: no release has been tagged yet; extension packages are not in the browser stores, by
+**Gaps**: extension packages are not in the browser stores, by
 design (each instance hands out its own: Firefox signed by Mozilla as unlisted, Chrome/Edge loaded
 unpacked); there is no in-browser verification
 of the web-vault bundle (Settings → About links the build's file hashes; `pnpm run verify-served`
