@@ -5,7 +5,9 @@
   import Button from "@paopass/ui/components/Button.svelte";
   import Section from "@paopass/ui/components/Section.svelte";
   import Skeleton from "@paopass/ui/components/Skeleton.svelte";
+  import { app } from "../lib/app.svelte.ts";
   import { copy } from "../lib/clipboard.ts";
+  import { revealSetupCode } from "../lib/reauth.ts";
   import { loadExtIndex, type ExtIndex } from "../lib/ext-index.ts";
   import { fmtDate, t } from "../lib/i18n.svelte.ts";
   import { fmtSize } from "../lib/items.ts";
@@ -18,6 +20,18 @@
   const installed = route.query.get("installed") === "1";
   const firefoxFirst = /Firefox\//.test(navigator.userAgent);
   const host = location.host;
+  // One setup code for the extension's Secret Key field (the Add a device flow), hidden after 2 minutes.
+  let setup = $state("");
+  let setupTimer: ReturnType<typeof setTimeout> | undefined;
+  async function showSetup() {
+    const code = app.session ? await revealSetupCode(app.session) : undefined;
+    if (!code) return;
+    setup = code;
+    clearTimeout(setupTimer);
+    setupTimer = setTimeout(() => (setup = ""), 120_000);
+  }
+  $effect(() => () => clearTimeout(setupTimer));
+
   const repro = $derived(
     index ? `PAOPASS_SERVER=${index.server || location.origin} PAOPASS_EXT_VERSION=${index.version} pnpm run repro` : "",
   );
@@ -133,6 +147,32 @@
     </Section>
   {/if}
 
+  {#if index !== undefined}
+    <Section title={t("Sign in to the extension")} icon="qr">
+      {#if app.session}
+        <p class="small">{t("ext.setupCode")}</p>
+        <div class="row">
+          <Button icon="key" onclick={showSetup}>{t("Get a setup code for the extension")}</Button>
+        </div>
+        {#if setup}
+          <div class="setup stack-sm">
+            <p class="secret-code code" data-testid="ext-setup-code">{setup}</p>
+            <div class="row">
+              <Button size="sm" icon="copy" onclick={() => copy(setup, t("Setup code"))}>{t("Copy")}</Button>
+              <Button size="sm" variant="ghost" onclick={() => (setup = "")}>{t("Hide")}</Button>
+            </div>
+            <p class="muted xsmall">{t("Hidden automatically in 2 minutes.")}</p>
+          </div>
+        {/if}
+      {:else}
+        <p class="small">{t("ext.setupSignedOut")}</p>
+        <div class="row">
+          <Button icon="unlock" onclick={() => (app.signInForExtension = true)}>{t("Sign in to get a setup code")}</Button>
+        </div>
+      {/if}
+    </Section>
+  {/if}
+
   {#if standalone}
     <div class="row">
       <Button variant="ghost" icon="chevron-left" href="/" onclick={link}>{t("Back to sign in")}</Button>
@@ -154,6 +194,15 @@
     border-radius: var(--radius);
     background: var(--accent-soft);
     font-size: var(--fs-sm);
+  }
+  .setup {
+    padding: var(--sp-3) var(--sp-4);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+  }
+  .code {
+    font-size: var(--fs-sm);
+    word-break: break-all;
   }
   .steps {
     margin: 0;

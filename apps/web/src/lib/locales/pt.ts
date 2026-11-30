@@ -918,7 +918,7 @@ export const pt: Record<string, string> = {
   "ext.chromeUpdate":
     "O Chrome e o Edge não a atualizam sozinhos (a extensão avisa quando este servidor precisa de uma versão mais nova). Baixe o zip novo, substitua o conteúdo da mesma pasta e clique em Recarregar na extensão. Carregar de outra pasta cria uma extensão nova, que começa desconectada.",
   "ext.installed":
-    "Fixe-a na barra de ferramentas (ícone de quebra-cabeça → PaoPass), abra e entre com seu e-mail, sua senha mestra e sua Secret Key.",
+    "Fixe-a na barra de ferramentas (ícone de quebra-cabeça → PaoPass). Depois gere um código de configuração abaixo e cole no campo Secret Key da extensão: você digita só a senha mestra.",
   "ext.none": "Quem administra este servidor ainda não publicou a extensão aqui. No computador de onde faz o deploy, é só rodar:",
   "ext.verify":
     "Estes hashes vêm deste servidor, então sozinhos não provam nada. Para conferir o pacote do Chrome e do Edge, gere o mesmo commit você mesmo: este comando mostra o SHA-256 que ele precisa ter.",
@@ -941,4 +941,11 @@ export const pt: Record<string, string> = {
   "Install the extension": "Instalar a extensão",
   "Not now": "Agora não",
   "Browser extension": "Extensão do navegador",
+  "ext.setupCode":
+    "Cole o código no campo Secret Key da extensão: ele preenche este servidor, seu e-mail e sua Secret Key, e você digita só a senha mestra. O código contém sua Secret Key, então só o mostre onde ninguém mais veja a tela.",
+  "ext.setupSignedOut":
+    "Usa o cofre web neste computador? Entre aqui e gere um código de configuração para a extensão. Ou digite na extensão seu e-mail, sua senha mestra e sua Secret Key (do seu Kit de Emergência).",
+  "Sign in to the extension": "Entrar na extensão",
+  "Get a setup code for the extension": "Gerar um código de configuração para a extensão",
+  "Sign in to get a setup code": "Entrar para gerar um código de configuração",
 };

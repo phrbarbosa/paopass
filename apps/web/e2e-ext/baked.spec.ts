@@ -27,6 +27,14 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => ctx?.close());
 
+test("on first install it opens the instance's next-steps page (nothing else is loaded from the server)", async ({ baseURL }) => {
+  const want = `${new URL(baseURL!).origin}/extension?installed=1`;
+  await expect.poll(() => ctx.pages().map((p) => p.url()), { timeout: 15_000 }).toContain(want);
+  const page = ctx.pages().find((p) => p.url() === want)!;
+  await expect(page.getByText("The extension is installed.")).toBeVisible();
+  await page.close();
+});
+
 async function openPopup(): Promise<Page> {
   const popup = await ctx.newPage();
   await popup.goto(`chrome-extension://${extId}/popup.html`);

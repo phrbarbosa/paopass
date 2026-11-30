@@ -263,6 +263,16 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await expect(page.getByRole("heading", { level: 1, name: "Install the browser extension" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Install in Firefox" })).toHaveAttribute("href", "/ext/paopass-0.2.0.3.xpi");
   await audit(page, "extension-install");
+  // One setup code for the extension's Secret Key field, behind the master password (the
+  // Add a device flow): this server, the e-mail and the Secret Key, never the password.
+  await page.getByRole("button", { name: "Get a setup code for the extension" }).click();
+  await stepUp(page);
+  const extCode = (await page.getByTestId("ext-setup-code").innerText()).trim();
+  expect(extCode).toMatch(/^PPS1-/);
+  expect(extCode).not.toContain(PASSWORD);
+  await audit(page, "extension-setup-code");
+  await page.getByRole("button", { name: "Hide" }).click();
+  await expect(page.getByTestId("ext-setup-code")).toHaveCount(0);
   await page.unroute("**/ext/index.json");
   await page.goBack();
   await expect(page.getByText("This device", { exact: true })).toBeVisible();
@@ -621,6 +631,10 @@ test("Install the extension: packages, steps and hashes to check, signed out; a 
   await p.goto("/extension?installed=1");
   await expect(p.getByRole("status").filter({ hasText: "The extension is installed." })).toBeVisible();
   await audit(p, "extension-installed");
+  // Signed out, the setup code needs a sign-in first, and the page comes back after it.
+  await p.getByRole("button", { name: "Sign in to get a setup code" }).click();
+  await expect(p.getByRole("tab", { name: "Sign in" })).toBeVisible();
+  await expect(p).toHaveURL(/\/extension\?installed=1$/);
 
   index = null;
   await p.goto("/extension");
