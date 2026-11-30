@@ -20,6 +20,7 @@
     Status,
     VaultOwner,
   } from "../../lib/messages.ts";
+  import type { LinkAsk } from "../../lib/policy.ts";
   import { groupSafetyNumber } from "../../lib/shared-vaults.ts";
   import { copy, rpc } from "../../lib/rpc.ts";
   import { currentLang, errorText, t, type Key } from "../../lib/i18n.ts";
@@ -254,7 +255,7 @@
    * "Use here" always asks first (lib/policy.ts `linkPlan`). The answer goes back with the origin
    * the question was asked for, so nothing is linked if the tab has moved on meanwhile.
    */
-  let linkAsk = $state<{ id: string; title: string; page: string; origin: string; saved: string[]; vault?: string } | null>(null);
+  let linkAsk = $state<({ id: string; title: string } & LinkAsk) | null>(null);
 
   async function linkHere(id: string, confirmOrigin?: string) {
     if (!tab?.id) return;
@@ -809,6 +810,7 @@
                     <p id="link-ask-body" class="small" style="margin:0">
                       {#if linkAsk.saved.length}{t("site.askOther", { saved: linkAsk.saved.join(", "), page: linkAsk.page })}
                       {:else}{t("site.askNoSite", { page: linkAsk.page, title: linkAsk.title })}{/if}
+                      {#if linkAsk.domain}{t("site.askDomain", { page: linkAsk.page, domain: linkAsk.domain })}{/if}
                       {#if linkAsk.vault}{t("site.askShared", { vault: linkAsk.vault })}{/if}
                     </p>
                     <div class="row">

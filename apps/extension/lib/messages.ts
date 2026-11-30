@@ -14,7 +14,7 @@
 import type { ItemType, UrlMatch } from "@paopass/core";
 import { arr, bool, dict, int, lit, opt, shape, str, union } from "./guard.ts";
 import { FIELD_KEYS, MENU_KINDS, type FieldKey, type MenuKind } from "./fields.ts";
-import type { ConfirmReason } from "./policy.ts";
+import type { ConfirmReason, LinkAsk } from "./policy.ts";
 import { isSettingsPatch, type Settings } from "./settings.ts";
 
 /** `outdated`: this extension is older than the server's oldest supported client (minClient). */
@@ -49,7 +49,7 @@ export interface ItemSummary {
  * matches). `origin` is the page it was asked for: the popup sends it back as `confirm`, and the
  * background links nothing if the tab has moved to another origin in between.
  */
-export type LinkResult = { linked: true } | { confirm: { page: string; origin: string; saved: string[]; vault?: string } };
+export type LinkResult = { linked: true } | { confirm: LinkAsk };
 
 /** A shared vault someone else owns (lib/shared-vaults.ts). */
 export type { SharedVault } from "./shared-vaults.ts";

@@ -60,9 +60,14 @@ describe("shared-vault owner and link wording", () => {
 
   it("asks before linking a login that has no website yet", () => {
     setLang("en");
-    expect(t("site.askNoSite", { page: "acme.example", title: "Acme intranet" })).toBe(
-      "This login has no website yet. Is acme.example the real site for “Acme intranet”? Fake sites copy the names of real ones.",
+    expect(t("site.askNoSite", { page: "intranet.acme.example", title: "Acme intranet" })).toBe(
+      "This login has no website yet. Is intranet.acme.example the real site for “Acme intranet”? Fake sites copy the names of real ones.",
     );
+    // The exact host is what gets linked; its domain is context only.
+    expect(t("site.askDomain", { page: "promo.bank.example", domain: "bank.example" })).toBe(
+      "promo.bank.example is an address under bank.example; only promo.bank.example will be linked.",
+    );
+    expect(t("site.askYes", { page: "promo.bank.example" })).toBe("Yes, promo.bank.example is genuine");
   });
 
   it("names the recovery path after a wrong master password, in the web vault's own words", () => {

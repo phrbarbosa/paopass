@@ -605,11 +605,13 @@ test("the popup puts this site's logins first, covers subdomains, and links a re
   await expect(ui.getByText("Nothing saved for intranet.acme.example.")).toBeVisible({ timeout: 30_000 });
   await ui.getByRole("button", { name: "Use here" }).click();
   const ask = ui.getByRole("alertdialog");
+  // The question names the exact host that will be linked, with its domain as context.
   await expect(ask).toContainText(
-    "This login has no website yet. Is acme.example the real site for “Acme intranet”? Fake sites copy the names of real ones.",
+    "This login has no website yet. Is intranet.acme.example the real site for “Acme intranet”? Fake sites copy the names of real ones.",
   );
+  await expect(ask).toContainText("intranet.acme.example is an address under acme.example; only intranet.acme.example will be linked.");
   expect((await rpc(popup, { t: "item", id: created.data })).data.urls).toBeUndefined();
-  await ask.getByRole("button", { name: "Yes, acme.example is genuine" }).click();
+  await ask.getByRole("button", { name: "Yes, intranet.acme.example is genuine" }).click();
   await expect(ui.getByRole("heading", { name: /This site/ })).toBeVisible();
   await expect(ui.locator(".list.site").getByText("Acme intranet")).toBeVisible();
   // Linked to this host only, never to the whole domain.

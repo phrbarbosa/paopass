@@ -158,8 +158,9 @@ below for frames embedded by other sites and invisible fields.
 When nothing matches, the popup may suggest logins whose title or saved site has the same name
 as the page (`example.com` ↔ `example.app`): that is also what a look-alike phishing domain looks
 like. A suggestion is never filled. Linking it to the page ("Use here") is refused on http pages,
-and for a login saved for another site, or kept in a shared vault, it first shows both domains
-and asks; the link then covers that host only. Pages on free hosting suffixes (`github.io`,
+and for a login saved for another site, or kept in a shared vault, it first shows the saved
+domains and the exact host it would link (with its registrable domain as context) and asks; the
+link then covers that host only. Pages on free hosting suffixes (`github.io`,
 `netlify.app`, `pages.dev`…) get no suggestions at all. Tested in `packages/core/test/match.test.ts`
 and `apps/web/e2e-ext/extension.spec.ts`.
 
