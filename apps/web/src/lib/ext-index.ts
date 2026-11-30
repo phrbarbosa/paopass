@@ -33,6 +33,7 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 function pkg(f: unknown, name: string): ExtPackage | undefined {
+  // nosemgrep: ajinabraham.njsscan.dos.regex_dos.regex_dos -- anchored, fixed-length character class: linear time
   if (!isObj(f) || f.name !== name || typeof f.sha256 !== "string" || !SHA256.test(f.sha256)) return undefined;
   const size = typeof f.size === "number" && Number.isSafeInteger(f.size) && f.size >= 0 ? f.size : 0;
   return { name, href: `/ext/${name}`, sha256: f.sha256, size };

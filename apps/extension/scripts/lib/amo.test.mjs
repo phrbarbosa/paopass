@@ -72,7 +72,8 @@ describe("signUnlisted (web-ext sign --channel unlisted, mocked)", () => {
     assert.equal(xpi, join(out, "paopass-0.2.0.1.xpi"));
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0].args.slice(0, 5), ["exec", "web-ext", "sign", "--channel", "unlisted"]);
-    assert.ok(!calls[0].args.join(" ").includes(SECRET), "secret on the command line");
+    // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_secret -- SECRET is a made-up test value
+    assert.ok(!calls[0].args.join(" ").includes(SECRET), "the API key must not be on the command line");
     assert.equal(calls[0].env.WEB_EXT_API_SECRET, SECRET);
     assert.equal(calls[0].env.PATH, "/usr/bin");
   });
