@@ -234,7 +234,7 @@ const en = {
   "err.wrongMaster": "Wrong master password.",
   "err.personalVault": "Your personal vault failed verification. Open the web vault and check Settings → Activity.",
   "err.vaultUnverified":
-    "This login is in a shared vault whose owner isn't verified on this device yet. In the PaoPass popup, open “Shared vaults” and compare safety numbers with the owner.",
+    "This login is in a shared vault whose owner isn't verified on this device yet. In the PaoPass popup, choose “Verify shared vaults” and compare safety numbers with the owner.",
   "err.ownerCheck":
     "Couldn't check who owns this vault right now. Try again when you're online; if it keeps failing, don't save in this vault.",
   "err.ownerChanged": "The owner's safety number changed while you were comparing. Don't save anything in this vault yet; compare again.",
@@ -482,7 +482,7 @@ const ptBR: Record<Key, string> = {
   "err.wrongMaster": "Senha mestra incorreta.",
   "err.personalVault": "Seu cofre pessoal falhou na verificação. Abra o cofre web e veja Configurações → Atividade.",
   "err.vaultUnverified":
-    "Este login está num cofre compartilhado cujo dono ainda não foi verificado neste dispositivo. No popup do PaoPass, abra “Cofres compartilhados” e compare os números de segurança com o dono.",
+    "Este login está num cofre compartilhado cujo dono ainda não foi verificado neste dispositivo. No popup do PaoPass, escolha “Verificar cofres compartilhados” e compare os números de segurança com o dono.",
   "err.ownerCheck":
     "Não foi possível verificar agora quem é o dono deste cofre. Tente de novo quando estiver on-line; se continuar falhando, não salve nada neste cofre.",
   "err.ownerChanged":

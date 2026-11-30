@@ -315,7 +315,7 @@ test("a shared vault from another account is read-only here until its owner is c
   await ui.goto(`chrome-extension://${extId}/popup.html?tab=${siteTab.id}`);
   await expect(ui.getByTestId("unverified-banner")).toBeVisible({ timeout: 30_000 });
   await ui.getByRole("button", { name: "Update", exact: true }).click();
-  await expect(ui.getByRole("alert")).toContainText("open “Shared vaults” and compare safety numbers with the owner");
+  await expect(ui.getByRole("alert")).toContainText("choose “Verify shared vaults” and compare safety numbers with the owner");
   await expect(ui.getByText("Update the saved password for shared.test?")).toBeVisible();
   await ui.getByRole("button", { name: "Verify shared vaults" }).first().click();
   await expect(ui.getByRole("heading", { level: 1, name: "Shared vaults" })).toBeVisible();

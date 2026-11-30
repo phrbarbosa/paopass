@@ -37,19 +37,23 @@ describe("i18n", () => {
 });
 
 describe("shared-vault owner and link wording", () => {
-  it("err.vaultUnverified points to the popup's Shared vaults view, not the web vault", () => {
+  it("err.vaultUnverified names the button shown next to it, not the web vault", () => {
+    for (const lang of ["en", "pt-BR"] as const) {
+      setLang(lang);
+      expect(t("err.vaultUnverified"), lang).toContain(`“${t("shared.open")}”`);
+      expect(t("err.vaultUnverified"), lang).not.toMatch(/web vault|cofre web/i);
+    }
     setLang("en");
-    expect(t("err.vaultUnverified")).toContain("“Shared vaults”");
-    expect(t("err.vaultUnverified")).not.toMatch(/web vault/i);
-    setLang("pt-BR");
-    expect(t("err.vaultUnverified")).toContain("“Cofres compartilhados”");
-    expect(t("err.vaultUnverified")).not.toMatch(/cofre web/i);
-    setLang("en");
+    expect(t("err.vaultUnverified")).toContain("“Verify shared vaults”");
   });
 
   it("the owner check attests the same thing as the web vault's", () => {
     expect(DICTS.en["owner.match"]).toBe(webEn["share.compared"]);
     expect(DICTS["pt-BR"]["owner.match"]).toBe(webPt["share.compared"]);
+    // English source strings are their own keys in the web vault.
+    expect(DICTS.en["owner.noMatch"]).toBe("They don't match");
+    expect(webPt["They don't match"]).toBeDefined();
+    expect(DICTS["pt-BR"]["owner.noMatch"]).toBe(webPt["They don't match"]);
     expect(DICTS.en["owner.mismatch"]).toBe(webEn["owner.mismatch"]);
     expect(DICTS["pt-BR"]["owner.mismatch"]).toBe(webPt["owner.mismatch"]);
     setLang("en");
