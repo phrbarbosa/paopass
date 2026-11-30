@@ -124,7 +124,20 @@
 
   function save(action: SaveAction, e: Event) {
     if (!e.isTrusted) return;
-    void act(() => rpc({ t: "inline.save", token, action }));
+    void act(async () => {
+      try {
+        await rpc({ t: "inline.save", token, action });
+      } catch (err) {
+        // An unverified shared vault refused it: offer the personal vault instead, re-arming the
+        // readiness delay so a quick second click can't land on the new button. Only while the
+        // frame is still seen as visible: this must never mark an obstructed frame ready.
+        if (err instanceof Error && err.message === "err.vaultUnverified" && st && !st.locked && st.save) {
+          st.save = { ...st.save, refused: true };
+          if (ready) visible(true);
+        }
+        throw err;
+      }
+    });
   }
 
   function onKey(e: KeyboardEvent) {
@@ -197,6 +210,9 @@
           <button class="primary" data-opt disabled={!ready || busy} onclick={(e) => save("save", e)}>
             {st.save.update ? t("update") : t("save")}
           </button>
+          {#if st.save.refused}
+            <button data-opt disabled={!ready || busy} onclick={(e) => save("personal", e)}>{t("pending.personal")}</button>
+          {/if}
           <button data-opt disabled={!ready || busy} onclick={(e) => save("never", e)}>{t("never")}</button>
           <button class="ghost" data-opt disabled={!ready || busy} onclick={(e) => save("dismiss", e)}>{t("inline.dismiss")}</button>
         </div>

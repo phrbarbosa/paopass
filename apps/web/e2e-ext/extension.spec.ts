@@ -284,6 +284,18 @@ test("a shared vault from another account is read-only here until its owner is c
   const sharerNumber = (await s.getByTestId("my-safety-number").innerText()).trim();
   expect(sharerNumber).toMatch(/^\d{5}( \d{5}){7}$/);
 
+  // ---- someone who uses the extension reads their own number there (Settings → Your safety number)
+  await nav(web).getByRole("link", { name: "Settings" }).click();
+  await web.getByRole("link", { name: /^Account/ }).click();
+  const myNumber = (await web.getByTestId("my-safety-number").innerText()).trim();
+  expect(myNumber).toMatch(/^\d{5}( \d{5}){7}$/);
+  const mine = await ctx.newPage();
+  await mine.goto(`chrome-extension://${extId}/popup.html`);
+  await mine.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(mine.getByRole("heading", { name: "Your safety number" })).toBeVisible();
+  await expect(mine.getByTestId("my-safety-number")).toHaveText(myNumber);
+  await mine.close();
+
   // ---- the extension reads the shared login but saves nothing into that vault yet
   const sharedItem = async () => {
     await rpc(popup, { t: "status" }); // the popup opening syncs
@@ -292,7 +304,7 @@ test("a shared vault from another account is read-only here until its owner is c
   await expect.poll(sharedItem, { timeout: 30_000 }).toMatchObject({ matches: true, sharedVault: "Sharer vault" });
   const { id: sharedId } = await sharedItem();
   const vaults = (await rpc(popup, { t: "sharedVaults" })).data;
-  expect(vaults).toEqual([{ id: expect.any(String), name: "Sharer vault", verified: false }]);
+  expect(vaults).toEqual([{ id: expect.any(String), name: "Sharer vault", verified: false, role: "write" }]);
   const draft = { title: "Shared site", username: "ada@shared.test", password: "edited-in-popup", url: "https://shared.test" };
   expect(await rpc(popup, { t: "updateLogin", id: sharedId, draft })).toEqual({ ok: false, error: "err.vaultUnverified" });
 
@@ -310,19 +322,50 @@ test("a shared vault from another account is read-only here until its owner is c
   expect((await rpc(popup, { t: "pendingSave", tabId: siteTab.id })).data).toMatchObject({ password: "new-shared-pass" });
   expect((await rpc(popup, { t: "item", id: sharedId })).data.password).toBe("old-shared-pass");
 
-  // ---- the popup says why and leads to the Shared vaults view
+  // ---- the popup says why, and can keep the new password in the personal vault instead (comparing
+  // numbers takes a call, and the waiting password is gone when the extension locks or the tab closes)
+  const pending = async () => (await rpc(popup, { t: "pendingSave", tabId: siteTab.id })).data;
+  const sharedUrls = (await rpc(popup, { t: "item", id: sharedId })).data.urls;
   const ui = await ctx.newPage();
   await ui.goto(`chrome-extension://${extId}/popup.html?tab=${siteTab.id}`);
   await expect(ui.getByTestId("unverified-banner")).toBeVisible({ timeout: 30_000 });
   await ui.getByRole("button", { name: "Update", exact: true }).click();
-  await expect(ui.getByRole("alert")).toContainText("open “Shared vaults” and compare safety numbers with the owner");
+  await expect(ui.getByRole("alert")).toContainText("choose “Verify shared vaults” and compare safety numbers with the owner");
   await expect(ui.getByText("Update the saved password for shared.test?")).toBeVisible();
+  await ui.getByRole("button", { name: "Save in my personal vault instead" }).click();
+  await expect(ui.getByText("Update the saved password for shared.test?")).toBeHidden();
+  await expect(ui.getByText("Saved in your personal vault")).toBeVisible();
+  expect(await pending()).toBeNull();
+  const copy = ((await rpc(popup, { t: "list", tabUrl: "https://shared.test/login" })).data as any[]).find(
+    (i) => i.title === "Shared site" && !i.sharedVault,
+  );
+  expect(copy).toMatchObject({ matches: true, subtitle: "ada@shared.test" });
+  expect((await rpc(popup, { t: "item", id: copy.id })).data).toMatchObject({
+    title: "Shared site",
+    username: "ada@shared.test",
+    password: "new-shared-pass",
+    urls: sharedUrls,
+  });
+  expect((await rpc(popup, { t: "item", id: sharedId })).data.password).toBe("old-shared-pass");
+
+  // ---- the copy moves to another site, so the next new password is offered for the shared login again
+  const moved = { title: "Shared site (mine)", username: "ada@shared.test", password: "new-shared-pass", url: "https://mine.test" };
+  expect((await rpc(popup, { t: "updateLogin", id: copy.id, draft: moved })).ok).toBe(true);
+  await site.locator("input[name=pw]").fill("newest-shared-pass");
+  await site.getByRole("button", { name: "Sign in" }).click();
+  await expect.poll(pending, { timeout: 10_000 }).toMatchObject({ existingId: sharedId, password: "newest-shared-pass" });
+  await ui.reload();
+  await expect(ui.getByText("Update the saved password for shared.test?")).toBeVisible({ timeout: 30_000 });
+  await ui.getByRole("button", { name: "Update", exact: true }).click();
+  await expect(ui.getByRole("alert")).toContainText("choose “Verify shared vaults”");
   await ui.getByRole("button", { name: "Verify shared vaults" }).first().click();
   await expect(ui.getByRole("heading", { level: 1, name: "Shared vaults" })).toBeVisible();
   const card = ui.getByTestId("shared-vault").filter({ hasText: "Sharer vault" });
   await expect(card).toContainText(`Shared by ${SHARER}`);
   await expect(card).toContainText("Not verified");
-  await expect(card).toContainText(`Ask ${SHARER} to read you the safety number in their web vault (Settings → Account)`);
+  await expect(card).toContainText(
+    `Ask ${SHARER} to read you their safety number, in person or on a call: in their PaoPass extension (Settings → Your safety number), or in their web vault (Settings → Account) if they don't use the extension.`,
+  );
   await expect(card.getByTestId("owner-safety-number")).toHaveText(sharerNumber);
   const confirm = card.getByRole("button", { name: "Confirm", exact: true });
   await expect(confirm).toBeDisabled();
@@ -334,17 +377,15 @@ test("a shared vault from another account is read-only here until its owner is c
   expect((await rpc(popup, { t: "sharedVaults" })).data[0].verified).toBe(false);
   await card.getByLabel("The numbers match").check();
   await confirm.click();
-  await expect(ui.getByText("Verified. You can save in this vault now.")).toBeVisible();
-  await expect(card).toContainText("Verified");
-  expect((await rpc(popup, { t: "sharedVaults" })).data[0].verified).toBe(true);
 
-  // ---- confirmed on this device: the waiting save goes through
-  await ui.getByRole("button", { name: "Back" }).click();
+  // ---- confirmed on this device: the refused save goes through by itself, back on the list
+  await expect(ui.getByText("Verified. The new password for shared.test is saved in “Sharer vault”.")).toBeVisible();
+  await expect(ui.getByPlaceholder("Search")).toBeVisible();
+  expect((await rpc(popup, { t: "sharedVaults" })).data[0].verified).toBe(true);
   await expect(ui.getByTestId("unverified-banner")).toHaveCount(0);
-  await ui.getByRole("button", { name: "Update", exact: true }).click();
   await expect(ui.getByText("Update the saved password for shared.test?")).toBeHidden();
-  expect((await rpc(popup, { t: "item", id: sharedId })).data.password).toBe("new-shared-pass");
-  expect((await rpc(popup, { t: "pendingSave", tabId: siteTab.id })).data).toBeNull();
+  expect((await rpc(popup, { t: "item", id: sharedId })).data.password).toBe("newest-shared-pass");
+  expect(await pending()).toBeNull();
   await ui.close();
   await site.close();
   await other.close();
@@ -365,6 +406,38 @@ test("a wrong master password points to the web vault's recovery, on this server
   await ui.getByRole("button", { name: "Unlock" }).click();
   await expect(ui.getByPlaceholder("Search")).toBeVisible({ timeout: 60_000 });
   await ui.close();
+});
+
+test("“Unlock PaoPass” in a page opens a popup that knows the page", async () => {
+  const page = await ctx.newPage();
+  await page.goto("https://login.test/roomy");
+  const tab = await tabFor("https://login.test/roomy");
+  expect((await rpc(popup, { t: "lock" })).data.state).toBe("locked");
+  await clickIcon(page, page.locator("input[name=email]"));
+  const menu = await inlineMenu(page);
+  // When the browser can't open the toolbar popup (no focused window, some Firefox versions), the
+  // popup opens as a window for that tab instead. Make openPopup fail the way it does there.
+  const [sw] = ctx.serviceWorkers();
+  await sw!.evaluate(() => {
+    const a = chrome.action as unknown as { openPopup: unknown; realOpenPopup?: unknown };
+    a.realOpenPopup = a.openPopup;
+    a.openPopup = () => Promise.reject(new Error("Could not find an active browser window."));
+  });
+  const opened = ctx.waitForEvent("page", { timeout: 15_000 });
+  await menu.getByRole("button", { name: "Unlock PaoPass" }).click();
+  const win = await opened;
+  await sw!.evaluate(() => {
+    const a = chrome.action as unknown as { openPopup: unknown; realOpenPopup?: unknown };
+    a.openPopup = a.realOpenPopup;
+  });
+  await win.waitForURL(/\/popup\.html/);
+  expect(new URL(win.url()).searchParams.get("tab")).toBe(String(tab.id));
+  await win.getByPlaceholder("Master password").fill(PASSWORD);
+  await win.getByRole("button", { name: "Unlock" }).click();
+  await expect(win.getByRole("heading", { name: /This site/ })).toContainText("login.test", { timeout: 60_000 });
+  await expect(win.locator(".list.site").getByText("Login Test")).toBeVisible();
+  await win.close();
+  await page.close();
 });
 
 test("malformed messages are rejected by the per-type guards", async () => {
@@ -605,11 +678,13 @@ test("the popup puts this site's logins first, covers subdomains, and links a re
   await expect(ui.getByText("Nothing saved for intranet.acme.example.")).toBeVisible({ timeout: 30_000 });
   await ui.getByRole("button", { name: "Use here" }).click();
   const ask = ui.getByRole("alertdialog");
+  // The question names the exact host that will be linked, with its domain as context.
   await expect(ask).toContainText(
-    "This login has no website yet. Is acme.example the real site for “Acme intranet”? Fake sites copy the names of real ones.",
+    "This login has no website yet. Is intranet.acme.example the real site for “Acme intranet”? Fake sites copy the names of real ones.",
   );
+  await expect(ask).toContainText("intranet.acme.example is an address under acme.example; only intranet.acme.example will be linked.");
   expect((await rpc(popup, { t: "item", id: created.data })).data.urls).toBeUndefined();
-  await ask.getByRole("button", { name: "Yes, acme.example is genuine" }).click();
+  await ask.getByRole("button", { name: "Yes, intranet.acme.example is genuine" }).click();
   await expect(ui.getByRole("heading", { name: /This site/ })).toBeVisible();
   await expect(ui.locator(".list.site").getByText("Acme intranet")).toBeVisible();
   // Linked to this host only, never to the whole domain.

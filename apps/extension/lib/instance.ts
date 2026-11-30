@@ -30,16 +30,17 @@ export function displayUsername(v: string): string {
 /**
  * True when `version` ("1.2.3") is older than `min`, the oldest client the server still supports
  * (GET /api/v1/instance → minClient). Anything unparseable counts as not older: the warning is
- * advice, and a server can't use it to block the extension.
+ * advice, and a server can't use it to block the extension. The extension's own version may have
+ * a fourth part (signed Firefox builds, "0.2.0.7"); only the first three are compared.
  */
 export function olderThan(version: string, min: unknown): boolean {
   if (typeof min !== "string") return false;
-  const parse = (v: string) => {
+  const parse = (v: string, maxParts: number) => {
     const parts = v.split(".");
-    return parts.length <= 3 && parts.every((p) => /^\d{1,6}$/.test(p)) ? parts.map(Number) : null;
+    return parts.length <= maxParts && parts.every((p) => /^\d{1,6}$/.test(p)) ? parts.map(Number) : null;
   };
-  const a = parse(version);
-  const b = parse(min);
+  const a = parse(version, 4);
+  const b = parse(min, 3);
   if (!a || !b) return false;
   for (let i = 0; i < 3; i++) {
     const d = (a[i] ?? 0) - (b[i] ?? 0);

@@ -9,13 +9,15 @@ export interface SharedVault {
   id: string;
   name: string;
   verified: boolean;
+  /** "read": verifying lets them trust what they read there, not save (they can't). */
+  role: VaultInfo["role"];
 }
 
 /** Unverified first (they need attention), then by name. Personal and own vaults are left out. */
 export function othersSharedVaults(vaults: readonly VaultInfo[], userId: string): SharedVault[] {
   return vaults
     .filter((v) => v.kind === "shared" && v.ownerId !== userId)
-    .map((v) => ({ id: v.id, name: v.name, verified: v.verified }))
+    .map((v) => ({ id: v.id, name: v.name, verified: v.verified, role: v.role }))
     .sort((a, b) => Number(a.verified) - Number(b.verified) || a.name.localeCompare(b.name));
 }
 

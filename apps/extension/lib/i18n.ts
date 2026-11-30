@@ -20,7 +20,7 @@ const en = {
   fill: "Fill",
   lock: "Lock",
   logout: "Log out",
-  logoutConfirm: "Click again to log out",
+  logoutConfirm: "Click again to sign out (you'll compare shared-vault safety numbers again)",
   showNumber: "Show card number",
   hideNumber: "Hide card number",
   settings: "Settings",
@@ -70,8 +70,10 @@ const en = {
   "shared.verified": "Verified",
   "shared.unverified": "Not verified",
   "shared.how":
-    "Ask {email} to read you the safety number in their web vault (Settings → Account), in person or on a call, and compare it with this one:",
+    "Ask {email} to read you their safety number, in person or on a call: in their PaoPass extension (Settings → Your safety number), or in their web vault (Settings → Account) if they don't use the extension. Compare it with this one:",
   "shared.done": "Verified. You can save in this vault now.",
+  "shared.doneRead": "Verified.",
+  "shared.doneSaved": "Verified. The new password for {host} is saved in “{vault}”.",
   "owner.match": "The numbers match",
   "owner.noMatch": "They don't match",
   "owner.mismatch": "Don't save anything in this vault. Tell {email} and whoever runs your server: the server may have been changed.",
@@ -88,6 +90,8 @@ const en = {
 
   "pending.new": "Save the login for {host}?",
   "pending.update": "Update the saved password for {host}?",
+  "pending.personal": "Save in my personal vault instead",
+  "pending.savedPersonal": "Saved in your personal vault.",
   notNow: "Not now",
   never: "Never for this site",
 
@@ -136,6 +140,7 @@ const en = {
   "site.askShared": "It is in the shared vault “{vault}”: everyone in that vault will have it offered on this site.",
   "site.askYes": "Yes, {page} is genuine",
   "site.askNoSite": "This login has no website yet. Is {page} the real site for “{title}”? Fake sites copy the names of real ones.",
+  "site.askDomain": "{page} is an address under {domain}; only {page} will be linked.",
   "err.linkHttp": "PaoPass only links logins to secure (https) pages.",
   "site.new": "Save a login for this site",
   title: "Title",
@@ -182,6 +187,9 @@ const en = {
   "theme.contrast": "High contrast",
   "settings.account": "Account",
   "settings.signedInAs": "Signed in as {email}",
+  "settings.safetyNumber": "Your safety number",
+  "settings.safetyExplain":
+    "Whoever shares a vault with you, or gets one from you, compares this number with you (in person or on a call) to be sure it's really you.",
 
   "confirm.crossSite": "This form belongs to {frame} but is embedded in a page from {top}. Fill it only if you trust {top}.",
   "confirm.insecure": "{frame} does not use a secure connection (http). Anyone on the network could read what is filled.",
@@ -233,7 +241,7 @@ const en = {
   "err.wrongMaster": "Wrong master password.",
   "err.personalVault": "Your personal vault failed verification. Open the web vault and check Settings → Activity.",
   "err.vaultUnverified":
-    "This login is in a shared vault whose owner isn't verified on this device yet. In the PaoPass popup, open “Shared vaults” and compare safety numbers with the owner.",
+    "This login is in a shared vault whose owner isn't verified on this device yet. In the PaoPass popup, choose “Verify shared vaults” and compare safety numbers with the owner.",
   "err.ownerCheck":
     "Couldn't check who owns this vault right now. Try again when you're online; if it keeps failing, don't save in this vault.",
   "err.ownerChanged": "The owner's safety number changed while you were comparing. Don't save anything in this vault yet; compare again.",
@@ -265,7 +273,7 @@ const ptBR: Record<Key, string> = {
   fill: "Preencher",
   lock: "Bloquear",
   logout: "Sair",
-  logoutConfirm: "Clique de novo para sair",
+  logoutConfirm: "Clique de novo para sair (você vai comparar de novo os números de segurança dos cofres compartilhados)",
   showNumber: "Mostrar número do cartão",
   hideNumber: "Ocultar número do cartão",
   settings: "Configurações",
@@ -317,8 +325,10 @@ const ptBR: Record<Key, string> = {
   "shared.verified": "Verificado",
   "shared.unverified": "Não verificado",
   "shared.how":
-    "Peça a {email} que leia para você o número de segurança que aparece no cofre web dessa pessoa (Configurações → Conta), pessoalmente ou por ligação, e compare com este:",
+    "Peça a {email} que leia para você o número de segurança dessa pessoa, pessoalmente ou por ligação: na extensão do PaoPass (Configurações → Seu número de segurança) ou, se ela não usa a extensão, no cofre web (Configurações → Conta). Compare com este:",
   "shared.done": "Verificado. Agora você pode salvar neste cofre.",
+  "shared.doneRead": "Verificado.",
+  "shared.doneSaved": "Verificado. A nova senha de {host} foi salva em “{vault}”.",
   "owner.match": "Os números são iguais",
   "owner.noMatch": "Não são iguais",
   "owner.mismatch": "Não salve nada neste cofre. Avise {email} e quem administra o seu servidor: o servidor pode ter sido alterado.",
@@ -335,6 +345,8 @@ const ptBR: Record<Key, string> = {
 
   "pending.new": "Salvar o login de {host}?",
   "pending.update": "Atualizar a senha salva de {host}?",
+  "pending.personal": "Salvar no meu cofre pessoal",
+  "pending.savedPersonal": "Salvo no seu cofre pessoal.",
   notNow: "Agora não",
   never: "Nunca neste site",
 
@@ -383,6 +395,7 @@ const ptBR: Record<Key, string> = {
   "site.askShared": "Ele está no cofre compartilhado “{vault}”: todos desse cofre passarão a vê-lo oferecido neste site.",
   "site.askYes": "Sim, {page} é legítimo",
   "site.askNoSite": "Este login ainda não tem site. {page} é mesmo o site de “{title}”? Sites falsos copiam o nome dos verdadeiros.",
+  "site.askDomain": "{page} é um endereço dentro de {domain}; só {page} será vinculado.",
   "err.linkHttp": "O PaoPass só vincula logins a páginas seguras (https).",
   "site.new": "Salvar um login para este site",
   title: "Título",
@@ -429,6 +442,9 @@ const ptBR: Record<Key, string> = {
   "theme.contrast": "Alto contraste",
   "settings.account": "Conta",
   "settings.signedInAs": "Conectado como {email}",
+  "settings.safetyNumber": "Seu número de segurança",
+  "settings.safetyExplain":
+    "Quem compartilha um cofre com você, ou recebe um cofre seu, confere este número com você (pessoalmente ou por ligação) para ter certeza de que é você mesmo.",
 
   "confirm.crossSite": "Este formulário é de {frame}, mas está embutido numa página de {top}. Preencha só se você confia em {top}.",
   "confirm.insecure": "{frame} não usa conexão segura (http). Qualquer um na rede poderia ler o que for preenchido.",
@@ -480,7 +496,7 @@ const ptBR: Record<Key, string> = {
   "err.wrongMaster": "Senha mestra incorreta.",
   "err.personalVault": "Seu cofre pessoal falhou na verificação. Abra o cofre web e veja Configurações → Atividade.",
   "err.vaultUnverified":
-    "Este login está num cofre compartilhado cujo dono ainda não foi verificado neste dispositivo. No popup do PaoPass, abra “Cofres compartilhados” e compare os números de segurança com o dono.",
+    "Este login está num cofre compartilhado cujo dono ainda não foi verificado neste dispositivo. No popup do PaoPass, escolha “Verificar cofres compartilhados” e compare os números de segurança com o dono.",
   "err.ownerCheck":
     "Não foi possível verificar agora quem é o dono deste cofre. Tente de novo quando estiver on-line; se continuar falhando, não salve nada neste cofre.",
   "err.ownerChanged":

@@ -3,8 +3,11 @@
   import build from "virtual:build-info";
   import Section from "@paopass/ui/components/Section.svelte";
   import { fmtDate, i18n, t } from "../../lib/i18n.svelte.ts";
-  // The family guide lives with the source code (docs/using-paopass*.md).
-  const guideUrl = $derived(`${brand.sourceUrl.replace(/\/$/, "")}/blob/main/docs/using-paopass${i18n.lang === "pt" ? ".pt-BR" : ""}.md`);
+  // The family guide lives with the source code (docs/using-paopass*.md), at the commit this
+  // vault was built from, so it describes the version in use.
+  const guideUrl = $derived(
+    `${brand.sourceUrl.replace(/\/$/, "")}/blob/${build.commit || "main"}/docs/using-paopass${i18n.lang === "pt" ? ".pt-BR" : ""}.md`,
+  );
 </script>
 
 <Section title={brand.name} icon="info">

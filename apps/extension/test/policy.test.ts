@@ -89,10 +89,19 @@ describe("linkPlan (\u201cUse here\u201d)", () => {
   const base = { matches: false, saved: [] as string[] };
   it("always asks first, also for a login with no saved website", () => {
     expect(linkPlan({ ...base, pageUrl: "https://intranet.acme.example/login" })).toEqual({
-      confirm: { page: "acme.example", origin: "https://intranet.acme.example", saved: [] },
+      confirm: { page: "intranet.acme.example", domain: "acme.example", origin: "https://intranet.acme.example", saved: [] },
     });
     expect(linkPlan({ ...base, saved: ["bank.example"], vault: "Family", pageUrl: "https://bank.test/x" })).toEqual({
       confirm: { page: "bank.test", origin: "https://bank.test", saved: ["bank.example"], vault: "Family" },
+    });
+  });
+  it("asks about the exact host it links, with its registrable domain as context", () => {
+    // Linking covers this host only, so the question names this host, not the whole domain.
+    expect(linkPlan({ ...base, saved: ["bank.example"], pageUrl: "https://promo.bank.example/offer" })).toEqual({
+      confirm: { page: "promo.bank.example", domain: "bank.example", origin: "https://promo.bank.example", saved: ["bank.example"] },
+    });
+    expect(linkPlan({ ...base, pageUrl: "https://Bank.Test:8443/" })).toEqual({
+      confirm: { page: "bank.test:8443", origin: "https://bank.test:8443", saved: [] },
     });
   });
   it("links this host only once confirmed for the same origin", () => {

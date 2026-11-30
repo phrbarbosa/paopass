@@ -60,6 +60,14 @@ describe("message guards", () => {
     expect(isPopupRequest({ t: "linkSite", id: "x", tabId: 1, confirm: "https://bank.test" })).toBe(true);
     expect(isPopupRequest({ t: "linkSite", id: "x", tabId: 1, confirm: true })).toBe(false);
     expect(isPopupRequest({ t: "linkSite", id: "x", tabId: 1, confirm: "" })).toBe(false);
+    // A refused save can go to the personal vault; the account's own number takes no argument.
+    expect(isPopupRequest({ t: "savePendingPersonal", tabId: 1 })).toBe(true);
+    expect(isPopupRequest({ t: "savePendingPersonal", tabId: 1, vaultId: "v1" })).toBe(false);
+    expect(isPopupRequest({ t: "mySafetyNumber" })).toBe(true);
+    expect(isPopupRequest({ t: "mySafetyNumber", userId: "u" })).toBe(false);
+    expect(isInlineRequest({ t: "inline.save", token: TOKEN, action: "personal" })).toBe(true);
+    // The page can't ask for it: a content script has no save API at all.
+    expect(isContentRequest({ t: "savePendingPersonal", tabId: 1 })).toBe(false);
   });
 
   it("keeps the content-script API small (no URL from the page)", () => {

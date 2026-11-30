@@ -28,11 +28,14 @@ the administrator. That is deliberate: it is what keeps it safe if the server is
 
 A vault someone shares with you is marked **Not verified** on each new device until you compare
 safety numbers with that person: you can see and fill its logins, but not save into it. Open the
-vault, choose **Compare safety numbers**, and call the person: they read their number in
-Settings → Account. If it is the same, tick **The numbers match**. If it is different, don't save
+vault, choose **Compare safety numbers**, and call the person: they read their number in their
+PaoPass extension (Settings → Your safety number), or in their web vault (Settings → Account) if
+they don't use the extension. If it is the same, tick **The numbers match**. If it is different, don't save
 anything there and tell the administrator: the server may have been changed. The invite link you
 signed up with already confirms the person who invited you, on that first device. Signing out of a
-device makes it forget its confirmations.
+device makes it forget its confirmations. If the browser extension can't save a new password into
+such a vault, choose **Save in my personal vault instead** so it isn't lost while you arrange the
+call; a password still waiting when you confirm the person is saved by itself.
 
 The browser extension counts as a separate device. Even if you confirmed in the web vault, its
 popup shows **Verify shared vaults**: open it, ask the person to read their number (best from

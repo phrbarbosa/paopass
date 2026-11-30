@@ -20,6 +20,7 @@
     Status,
     VaultOwner,
   } from "../../lib/messages.ts";
+  import type { LinkAsk } from "../../lib/policy.ts";
   import { groupSafetyNumber } from "../../lib/shared-vaults.ts";
   import { copy, rpc } from "../../lib/rpc.ts";
   import { currentLang, errorText, t, type Key } from "../../lib/i18n.ts";
@@ -54,6 +55,15 @@
   let matched = $state<Record<string, boolean>>({});
   let mismatch = $state<Record<string, boolean>>({});
   let confirmFill = $state<{ id: string; info: ConfirmInfo } | null>(null);
+  /** This account's safety number (Settings), for whoever shares a vault with this person. */
+  let mySafety = $state("");
+  $effect(() => {
+    if (view === "settings" && !mySafety && status?.state === "unlocked")
+      void rpc<string>({ t: "mySafetyNumber" }).then(
+        (fp) => (mySafety = groupSafetyNumber(fp)),
+        () => {},
+      );
+  });
   let settings = $state<Settings>(DEFAULT_SETTINGS);
   let clipCheck = $state(false);
   let searchEl = $state<HTMLInputElement | null>(null);
@@ -197,8 +207,48 @@
     const r = await run(() => rpc<VaultOwner>({ t: "confirmOwner", vaultId, fingerprint: o.fingerprint }));
     if (!r) return;
     owners[vaultId] = r;
+    const readOnly = shared.find((v) => v.id === vaultId)?.role === "read";
     shared = await rpc<SharedVault[]>({ t: "sharedVaults" });
-    flash = t("shared.done");
+    // A save this tab was refused for (owner not verified) goes through now, without asking again.
+    const waiting = tab?.id ? await rpc<PendingSave | null>({ t: "pendingSave", tabId: tab.id }).catch(() => null) : null;
+    if (waiting?.refused && tab?.id) {
+      view = "list";
+      const saved = await savePending();
+      if (saved) {
+        flash = t("shared.doneSaved", { host: new URL(waiting.url).hostname, vault: waiting.vault ?? "" });
+        setTimeout(() => (flash = ""), 6000);
+      }
+      return;
+    }
+    flash = readOnly ? t("shared.doneRead") : t("shared.done");
+    setTimeout(() => (flash = ""), 4000);
+  }
+
+  /**
+   * Save the waiting password where it was offered. A refused save (an unverified shared vault)
+   * keeps the offer, now marked `refused`, with "Save in my personal vault instead".
+   */
+  async function savePending(): Promise<boolean> {
+    const ok = await run(async () => {
+      await rpc({ t: "savePending", tabId: tab!.id! });
+      return true;
+    });
+    if (ok) {
+      pendingSave = null;
+      await load();
+    } else pendingSave = await rpc<PendingSave | null>({ t: "pendingSave", tabId: tab!.id! }).catch(() => pendingSave);
+    return !!ok;
+  }
+
+  async function savePendingPersonal() {
+    const ok = await run(async () => {
+      await rpc({ t: "savePendingPersonal", tabId: tab!.id! });
+      return true;
+    });
+    if (!ok) return;
+    pendingSave = null;
+    await load();
+    flash = t("pending.savedPersonal");
     setTimeout(() => (flash = ""), 4000);
   }
   refresh().catch((e) => (error = errorText(e)));
@@ -254,7 +304,7 @@
    * "Use here" always asks first (lib/policy.ts `linkPlan`). The answer goes back with the origin
    * the question was asked for, so nothing is linked if the tab has moved on meanwhile.
    */
-  let linkAsk = $state<{ id: string; title: string; page: string; origin: string; saved: string[]; vault?: string } | null>(null);
+  let linkAsk = $state<({ id: string; title: string } & LinkAsk) | null>(null);
 
   async function linkHere(id: string, confirmOrigin?: string) {
     if (!tab?.id) return;
@@ -709,19 +759,13 @@
                 {#if pendingSave.existingId && pendingSave.vault}<br /><b>{t("inline.sharedVault", { vault: pendingSave.vault })}</b>{/if}
               </span>
               <div class="row">
-                <button
-                  class="primary sm"
-                  onclick={() =>
-                    run(async () => {
-                      // A refused save (e.g. an unverified shared vault) keeps the offer, and the
-                      // typed password with it, until it is saved, dismissed or the tab closes.
-                      await rpc({ t: "savePending", tabId: tab!.id! });
-                      pendingSave = null;
-                      await load();
-                    })}
-                >
+                <button class="primary sm" onclick={() => savePending()}>
                   {pendingSave.existingId ? t("update") : t("save")}
                 </button>
+                {#if pendingSave.refused}
+                  <!-- The waiting password is lost when PaoPass locks or the tab closes; comparing numbers can wait. -->
+                  <button class="sm" onclick={savePendingPersonal}>{t("pending.personal")}</button>
+                {/if}
                 <button
                   class="sm"
                   onclick={async () => {
@@ -809,6 +853,7 @@
                     <p id="link-ask-body" class="small" style="margin:0">
                       {#if linkAsk.saved.length}{t("site.askOther", { saved: linkAsk.saved.join(", "), page: linkAsk.page })}
                       {:else}{t("site.askNoSite", { page: linkAsk.page, title: linkAsk.title })}{/if}
+                      {#if linkAsk.domain}{t("site.askDomain", { page: linkAsk.page, domain: linkAsk.domain })}{/if}
                       {#if linkAsk.vault}{t("site.askShared", { vault: linkAsk.vault })}{/if}
                     </p>
                     <div class="row">
@@ -1157,6 +1202,11 @@
 
             <h2>{t("settings.account")}</h2>
             <span class="small">{t("settings.signedInAs", { email: status.email })}</span>
+            <section class="stack" aria-labelledby="my-safety-title" style="gap:.3rem">
+              <h3 id="my-safety-title" class="small" style="margin:0">{t("settings.safetyNumber")}</h3>
+              <p class="code safety" data-testid="my-safety-number" aria-busy={!mySafety}>{mySafety || t("working")}</p>
+              <p class="small muted" style="margin:0">{t("settings.safetyExplain")}</p>
+            </section>
             {#if shared.length}
               <div class="row"><button onclick={openShared}><Icon name="user" size={14} />{t("shared.title")}</button></div>
             {/if}

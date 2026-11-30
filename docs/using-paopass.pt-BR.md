@@ -29,10 +29,14 @@ cofre, nem o administrador. É de propósito: é isso que o protege se o servido
 Um cofre que alguém compartilhou com você aparece como **Não verificado** em cada aparelho novo,
 até você comparar os números de segurança com essa pessoa: você vê e preenche os logins, mas não
 salva nada nele. Abra o cofre, escolha **Comparar números de segurança** e ligue para a pessoa:
-ela lê o número dela em Configurações → Conta. Se for igual, marque **Os números são iguais**. Se
+ela lê o número dela na extensão do PaoPass (Configurações → Seu número de segurança) ou, se não
+usa a extensão, no cofre web (Configurações → Conta). Se for igual, marque **Os números são iguais**. Se
 for diferente, não salve nada ali e avise o administrador: o servidor pode ter sido alterado. O
 link de convite com que você criou a conta já confirma quem convidou você, nesse primeiro
-aparelho. Sair da conta num aparelho faz ele esquecer as confirmações.
+aparelho. Sair da conta num aparelho faz ele esquecer as confirmações. Se a extensão do navegador
+não conseguir salvar uma senha nova num cofre assim, escolha **Salvar no meu cofre pessoal** para
+não perdê-la enquanto combina a ligação; uma senha que ainda estiver esperando quando você
+confirmar a pessoa é salva sozinha.
 
 A extensão do navegador conta como outro aparelho. Mesmo que você já tenha confirmado no cofre na
 web, o popup dela mostra **Verificar cofres compartilhados**: abra, peça para a pessoa ler o

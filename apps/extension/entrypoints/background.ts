@@ -15,6 +15,7 @@ import {
   fromB64u,
   login,
   loginMatches,
+  publicKeyFingerprint,
   loginRelated,
   savedDomains,
   parseTotp,
@@ -105,9 +106,13 @@ const CHALLENGE_ERRORS: Record<string, string> = {
  * its own message: the person compares safety numbers in the popup's "Shared vaults" view first.
  */
 function replyError(e: unknown): string {
-  if (e instanceof VaultUnverifiedError) return "err.vaultUnverified";
-  if (e instanceof ApiError) return e.code === "vault_unverified" ? "err.vaultUnverified" : e.message;
+  if (vaultUnverified(e)) return "err.vaultUnverified";
+  if (e instanceof ApiError) return e.message;
   return String((e as Error)?.message ?? e);
+}
+
+function vaultUnverified(e: unknown): boolean {
+  return e instanceof VaultUnverifiedError || (e instanceof ApiError && e.code === "vault_unverified");
 }
 
 interface InlineSession {
@@ -592,12 +597,23 @@ export default defineBackground({
       }
     }
 
-    async function openPopup() {
+    /**
+     * The toolbar popup, or the same page as a small window when the browser can't open it (no
+     * focused window, older Firefox). The window gets the page's tab, so the popup still knows
+     * which page it is for (matches, fill, "Use here", the waiting save).
+     */
+    async function openPopup(tabId?: number) {
       const ok = await chrome.action
         .openPopup?.()
         .then(() => true)
         .catch(() => false);
-      if (!ok) await chrome.windows.create({ url: chrome.runtime.getURL("/popup.html"), type: "popup", width: 400, height: 600 });
+      if (!ok)
+        await chrome.windows.create({
+          url: chrome.runtime.getURL(tabId !== undefined ? `/popup.html?tab=${tabId}` : "/popup.html"),
+          type: "popup",
+          width: 400,
+          height: 600,
+        });
     }
 
     async function handleInline(m: InlineRequest, sender: chrome.runtime.MessageSender): Promise<unknown> {
@@ -620,6 +636,7 @@ export default defineBackground({
                 username: displayUsername(p.username),
                 update: !!p.existingId,
                 ...(p.vault ? { vault: sanitizeInstanceName(p.vault) } : {}),
+                ...(p.refused ? { refused: true as const } : {}),
               };
           }
           return state;
@@ -674,6 +691,7 @@ export default defineBackground({
         }
         case "inline.save": {
           if (m.action === "save") await savePending(s.tabId);
+          else if (m.action === "personal") await savePendingPersonal(s.tabId);
           else if (m.action === "never") await neverPending(s.tabId);
           else await setPending(s.tabId, undefined);
           await toContent(s, { t: "inline.close", token: m.token });
@@ -683,7 +701,7 @@ export default defineBackground({
         case "inline.unlock":
           await toContent(s, { t: "inline.close", token: m.token });
           await dropInline(m.token);
-          await openPopup();
+          await openPopup(s.tabId);
           return true;
         case "inline.resize":
           await toContent(s, { t: "inline.resize", token: m.token, height: m.height });
@@ -708,7 +726,13 @@ export default defineBackground({
       if (!ps) return fail("err.nothingToSave");
       const existing = ps.existingId ? s.item(ps.existingId) : undefined;
       if (existing?.payload.type === "login") {
-        await s.updateItem(existing.id, { ...existing.payload, password: ps.password, passwordUpdatedAt: Date.now() });
+        try {
+          await s.updateItem(existing.id, { ...existing.payload, password: ps.password, passwordUpdatedAt: Date.now() });
+        } catch (e) {
+          // Kept, marked: the popup offers the personal vault, and saves it once the owner is confirmed.
+          if (vaultUnverified(e) && !ps.refused) await setPending(tabId, { ...ps, refused: true });
+          throw e;
+        }
       } else {
         const host = new URL(ps.url).hostname.replace(/^www\./, "");
         const now = Date.now();
@@ -722,6 +746,33 @@ export default defineBackground({
           updatedAt: now,
         });
       }
+      await setPending(tabId, undefined);
+    }
+
+    /**
+     * A refused save into an unverified shared vault, kept instead as a new login in the personal
+     * vault: comparing numbers takes a call, and the waiting password is gone when the extension
+     * locks or the tab closes. It takes the shared login's title, and only those of its websites
+     * that match the page the password was typed on: that vault isn't verified, so its other
+     * websites are not trusted to receive this password.
+     */
+    async function savePendingPersonal(tabId: number) {
+      const s = need();
+      const ps = await getPending(tabId);
+      if (!ps) return fail("err.nothingToSave");
+      const existing = ps.existingId ? s.item(ps.existingId) : undefined;
+      const ex = existing?.payload.type === "login" ? existing.payload : undefined;
+      const urls = (ex?.urls ?? []).filter((u) => loginMatches({ ...ex!, urls: [u] }, ps.url)).map((u) => ({ ...u }));
+      const now = Date.now();
+      await s.createItem(personalVault(s), {
+        type: "login",
+        title: ex?.title || new URL(ps.url).hostname.replace(/^www\./, ""),
+        username: ps.username || undefined,
+        password: ps.password,
+        urls: urls.length ? urls : [{ url: new URL(ps.url).origin }],
+        createdAt: now,
+        updatedAt: now,
+      });
       await setPending(tabId, undefined);
     }
 
@@ -915,9 +966,19 @@ export default defineBackground({
         case "pendingSave": {
           const p = await getPending(m.tabId);
           return p
-            ? ({ url: p.url, username: p.username, password: p.password, existingId: p.existingId, vault: p.vault } satisfies PendingSave)
+            ? ({
+                url: p.url,
+                username: p.username,
+                password: p.password,
+                existingId: p.existingId,
+                vault: p.vault,
+                ...(p.refused ? { refused: true as const } : {}),
+              } satisfies PendingSave)
             : null;
         }
+        case "savePendingPersonal":
+          await savePendingPersonal(m.tabId);
+          return true;
         case "dismissPending":
           await setPending(m.tabId, undefined);
           return true;
@@ -932,6 +993,12 @@ export default defineBackground({
         case "sharedVaults": {
           const s = need();
           return othersSharedVaults(s.vaults(), s.userId) satisfies SharedVault[];
+        }
+        case "mySafetyNumber": {
+          // Computed here from this account's own public keys (unlocked on this device), so the
+          // number a member reads out doesn't depend on code the server sends.
+          const s = need();
+          return publicKeyFingerprint(s.userId, s.publicKeys);
         }
         case "vaultOwner":
           return vaultOwner(need(), m.vaultId);
@@ -1061,10 +1128,10 @@ export default defineBackground({
         void (async () => {
           if (cmd !== "autofill" || !tab?.id || !tab.url) return;
           await ensureResumed();
-          if (!session) return openPopup();
+          if (!session) return openPopup(tab.id);
           const match = live(session).filter((i) => i.payload.type === "login" && loginMatches(i.payload, tab.url!));
           const r = match.length === 1 ? await fillTab(match[0]!.id, tab.id, false).catch(() => null) : null;
-          if (r !== true) await openPopup();
+          if (r !== true) await openPopup(tab.id);
         })(),
     );
 

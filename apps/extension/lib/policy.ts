@@ -81,12 +81,24 @@ export function allowedWith(d: FillDecision, confirmed: boolean): boolean {
 export type LinkPlan =
   | { error: "err.linkHttp" | "err.notForSite" | "err.expired" }
   | { linked: true }
-  | { confirm: { page: string; origin: string; saved: string[]; vault?: string } }
+  | { confirm: LinkAsk }
   | { add: { url: string; match: "host" } };
 
 /**
+ * The "Use here" question. `page` is the exact host that would be linked (with its port, if not
+ * the default); `domain` is its registrable domain, only when that differs, shown as context.
+ */
+export interface LinkAsk {
+  page: string;
+  domain?: string;
+  origin: string;
+  saved: string[];
+  vault?: string;
+}
+
+/**
  * "Use here": add the tab's origin to a login so it matches from now on. Only https pages, and
- * never silently: the popup first shows the page's domain (and the domains already saved, or that
+ * never silently: the popup first shows the page's host (and the domains already saved, or that
  * none is), because the same name under another suffix is exactly what look-alike phishing uses.
  * The confirmation carries the origin it was shown for; if the tab is somewhere else by the time
  * it comes back, nothing is linked. A link always covers this host only, never the whole domain.
@@ -107,10 +119,18 @@ export function linkPlan(o: {
   if (u?.protocol === "http:") return { error: "err.linkHttp" };
   if (u?.protocol !== "https:") return { error: "err.notForSite" };
   if (o.matches) return { linked: true };
-  if (o.confirmOrigin === undefined)
+  if (o.confirmOrigin === undefined) {
+    const domain = siteOf(u.href);
     return {
-      confirm: { page: siteOf(u.href) ?? u.hostname, origin: u.origin, saved: o.saved, ...(o.vault ? { vault: o.vault } : {}) },
+      confirm: {
+        page: u.host,
+        ...(domain && domain !== u.hostname ? { domain } : {}),
+        origin: u.origin,
+        saved: o.saved,
+        ...(o.vault ? { vault: o.vault } : {}),
+      },
     };
+  }
   if (o.confirmOrigin !== u.origin) return { error: "err.expired" };
   return { add: { url: u.origin, match: "host" } };
 }
