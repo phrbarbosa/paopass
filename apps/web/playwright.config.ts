@@ -16,7 +16,8 @@ export default defineConfig({
   reporter: [["list"]],
   use: {
     baseURL: `http://localhost:${PORT}`,
-    channel: process.env.PW_CHANNEL ?? "chrome",
+    // The Chromium build Playwright installs (CONTRIBUTING, CI); PW_CHANNEL=chrome uses Google Chrome.
+    channel: process.env.PW_CHANNEL ?? "chromium",
     headless: true,
     permissions: ["clipboard-read", "clipboard-write"],
     trace: "retain-on-failure",
