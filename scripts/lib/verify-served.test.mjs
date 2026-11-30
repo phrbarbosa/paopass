@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { test } from "node:test";
-import { compareServed, filesToCheck } from "./verify-served.mjs";
+import { compareServed, filesToCheck, servedPath } from "./verify-served.mjs";
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 
@@ -17,6 +17,12 @@ test("every listed file is compared, the hashed bundle included; _headers is not
   const served = { "index.html": sha("i"), "assets/index-x.js": sha("js + injected") };
   const r = await compareServed(list, async (n) => served[n] ?? null);
   assert.deepEqual(r, { checked: 2, differ: ["assets/index-x.js"], missing: [] });
+});
+
+test("index.html files are fetched as their folder", () => {
+  assert.equal(servedPath("index.html"), "");
+  assert.equal(servedPath("docs/index.html"), "docs/");
+  assert.equal(servedPath("assets/app.js"), "assets/app.js");
 });
 
 test("a build-info.json without a file list is refused, never read as 'all match'", () => {
@@ -33,8 +39,15 @@ test("the CLI flags a tampered bundle served over HTTP", async () => {
     join(dir, "build-info.json"),
     JSON.stringify({ files: Object.fromEntries(Object.entries(good).map(([n, c]) => [n, sha(c)])) }),
   );
-  const served = { "/index.html": "<html>", "/assets/app.js": "console.log(1);steal()" };
-  const server = createServer((req, res) => (served[req.url] ? res.end(served[req.url]) : ((res.statusCode = 404), res.end())));
+  // Like Workers static assets: /index.html redirects to /, which serves it.
+  const served = { "/": "<html>", "/assets/app.js": "console.log(1);steal()" };
+  const server = createServer((req, res) => {
+    if (req.url === "/index.html") {
+      res.statusCode = 307;
+      res.setHeader("location", "/");
+    } else if (!served[req.url]) res.statusCode = 404;
+    res.end(req.url === "/index.html" ? undefined : served[req.url]);
+  });
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
   const cli = new URL("../verify-served.mjs", import.meta.url).pathname;
   const run = () =>

@@ -4,9 +4,9 @@
 const HEADER = /at commit \[`([0-9a-f]{7,40})`\]\(https:\/\/github\.com\/[^)]+\/commit\/([0-9a-f]{40})\)([^\n]*)/;
 const README_LINE = /Last full run: [^\n]*? at `([0-9a-f]{7,40})`([^\n]*)/;
 const OVERALL = /Overall: \*\*([^*]+)\*\*/;
-const BADGE = /!\[([^\]]+)\]\(https:\/\/img\.shields\.io\//g;
+const BADGE = /!\[[^\]]+\]\(https:\/\/img\.shields\.io\/[^)\s]+\)/g;
 const README_BLOCK = /<!-- security-report:start -->([\s\S]*?)<!-- security-report:end -->/;
-const alts = (md) => [...md.matchAll(BADGE)].map((m) => m[1]);
+const alts = (md) => [...md.matchAll(BADGE)].map((m) => m[0]);
 
 /**
  * @param {{ report: string, readme: string, isAncestor: (sha: string) => boolean, codeChangedSince: (sha: string) => string[] }} input
@@ -25,8 +25,8 @@ export function reportProblems({ report, readme, isAncestor, codeChangedSince })
   else {
     if (!full.startsWith(r[1])) problems.push(`README.md: badges are from ${r[1]}, the report from ${short}`);
     const overall = OVERALL.exec(report)?.[1];
-    if (overall && !r[2].includes(overall))
-      problems.push(`README.md: the status line doesn't say the report's overall result (${overall})`);
+    const status = /—\s*(.+?)\.?\s*(Generated|<\/sub>|$)/.exec(r[2])?.[1]?.trim();
+    if (overall && status !== overall) problems.push(`README.md: the status line doesn't say the report's overall result (${overall})`);
   }
   const block = README_BLOCK.exec(readme)?.[1] ?? "";
   const mine = alts(block).join("\n");

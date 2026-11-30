@@ -207,11 +207,12 @@
     const r = await run(() => rpc<VaultOwner>({ t: "confirmOwner", vaultId, fingerprint: o.fingerprint }));
     if (!r) return;
     owners[vaultId] = r;
-    const readOnly = shared.find((v) => v.id === vaultId)?.role === "read";
+    const confirmed = shared.find((v) => v.id === vaultId);
+    const readOnly = confirmed?.role === "read";
     shared = await rpc<SharedVault[]>({ t: "sharedVaults" });
-    // A save this tab was refused for (owner not verified) goes through now, without asking again.
+    // A save this tab was refused for goes through now, if it was refused for this vault.
     const waiting = tab?.id ? await rpc<PendingSave | null>({ t: "pendingSave", tabId: tab.id }).catch(() => null) : null;
-    if (waiting?.refused && tab?.id) {
+    if (waiting?.refused && tab?.id && waiting.vault === confirmed?.name) {
       view = "list";
       const saved = await savePending();
       if (saved) {

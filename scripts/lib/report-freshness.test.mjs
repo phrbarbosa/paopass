@@ -41,6 +41,14 @@ test("hand-edited badges, a changed status, or a partial run fail", () => {
     /overall result/,
   );
   assert.match(reportProblems({ report: report(" (**partial run**)"), readme: readme(), ...ok }).join(), /partial run/);
+  // The image URL is what readers see: an edited colour or number is caught too.
+  const edited = readme().replace("x-y-green", "x-y-red");
+  assert.match(reportProblems({ report: report(), readme: edited, ...ok }).join(), /badges differ/);
+  // The status must be the report's, not merely contain it.
+  assert.match(
+    reportProblems({ report: report(), readme: readme("aaaaaaa", BADGES, "✅ all passed (not really)"), ...ok }).join(),
+    /overall result/,
+  );
 });
 
 test("the committed report is parseable by the guard", async () => {

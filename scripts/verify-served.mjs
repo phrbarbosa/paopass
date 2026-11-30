@@ -12,7 +12,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { compareServed, filesToCheck } from "./lib/verify-served.mjs";
+import { compareServed, filesToCheck, servedPath } from "./lib/verify-served.mjs";
 
 const [origin, dir] = process.argv.slice(2).filter((a) => a !== "--");
 if (!origin || !dir) {
@@ -20,9 +20,16 @@ if (!origin || !dir) {
   process.exit(2);
 }
 const base = new URL(origin);
-const expected = filesToCheck(JSON.parse(readFileSync(join(resolve(dir), "build-info.json"), "utf8")));
+let expected;
+try {
+  expected = filesToCheck(JSON.parse(readFileSync(join(resolve(dir), "build-info.json"), "utf8")));
+} catch (e) {
+  console.error(`verify-served: ${e instanceof Error ? e.message : String(e)}`);
+  process.exit(1);
+}
 const result = await compareServed(expected, async (name) => {
-  const r = await fetch(new URL(name, base), { cache: "no-store", redirect: "error" }).catch(() => null);
+  // Workers static assets redirect /index.html to /: ask for the folder, as browsers do.
+  const r = await fetch(new URL(servedPath(name), base), { cache: "no-store", redirect: "error" }).catch(() => null);
   if (!r?.ok) return null;
   return createHash("sha256")
     .update(Buffer.from(await r.arrayBuffer()))

@@ -17,7 +17,8 @@ const problems = reportProblems({
   report: readFileSync(join(root, "docs/security/report.md"), "utf8"),
   readme: readFileSync(join(root, "README.md"), "utf8"),
   isAncestor: (sha) => spawnSync("git", ["merge-base", "--is-ancestor", sha, "HEAD"], { cwd: root }).status === 0,
-  codeChangedSince: (sha) => git("diff", "--name-only", `${sha}..HEAD`).split("\n").filter(Boolean),
+  // Against the working tree, so uncommitted changes count too.
+  codeChangedSince: (sha) => git("diff", "--name-only", sha).split("\n").filter(Boolean),
 });
 for (const p of problems) console.log(p);
 if (problems.length) process.exit(1);

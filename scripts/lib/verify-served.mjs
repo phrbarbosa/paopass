@@ -1,6 +1,11 @@
 // Compares what an instance serves with a build you trust (a release, or your own reproducible
 // build of the same commit and brand). Used by `pnpm run verify-served`.
 
+/** The URL path an instance serves a build file at: index.html files are served as their folder. */
+export function servedPath(name) {
+  return name.replace(/(^|\/)index\.html$/, "$1");
+}
+
 /** Files of a build to compare: everything build-info.json lists, except Cloudflare's _headers. */
 export function filesToCheck(buildInfo) {
   const files = buildInfo && typeof buildInfo === "object" ? buildInfo.files : null;
