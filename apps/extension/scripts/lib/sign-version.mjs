@@ -6,11 +6,13 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-const PART = "(0|[1-9][0-9]{0,8})";
+/** One part of a Firefox version: a number of up to nine digits, without leading zeros. */
+const isPart = (s) => /^(0|[1-9][0-9]{0,8})$/.test(s);
 
 /** @param {string} pkgVersion X.Y.Z  @param {number} n the counter (1, 2, …) */
 export function signedVersion(pkgVersion, n) {
-  if (!new RegExp(`^${PART}\\.${PART}\\.${PART}$`).test(pkgVersion))
+  const parts = pkgVersion.split(".");
+  if (parts.length !== 3 || !parts.every(isPart))
     throw new Error(`package version "${pkgVersion}" must be X.Y.Z (numbers only) to add the build number`);
   if (!Number.isSafeInteger(n) || n < 1 || n > 999_999_999) throw new Error(`sign counter ${n} must be a whole number from 1`);
   return `${pkgVersion}.${n}`;
@@ -19,7 +21,7 @@ export function signedVersion(pkgVersion, n) {
 function readCounter(file) {
   if (!existsSync(file)) return 0;
   const raw = readFileSync(file, "utf8").trim();
-  if (!/^(0|[1-9][0-9]{0,8})$/.test(raw)) throw new Error(`${file}: the sign counter must be a number (it holds "${raw}")`);
+  if (!isPart(raw)) throw new Error(`${file}: the sign counter must be a number (it holds "${raw}")`);
   return Number(raw);
 }
 
