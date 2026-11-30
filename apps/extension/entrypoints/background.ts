@@ -59,6 +59,7 @@ import {
   type Status,
   type VaultOwner,
 } from "../lib/messages.ts";
+import { BAKED_SERVER } from "../lib/baked.ts";
 import { challengeAllowed } from "../lib/challenge.ts";
 import { displayUsername, olderThan, sanitizeInstanceName } from "../lib/instance.ts";
 import { loginValues, rowText, totpCode } from "../lib/item-values.ts";
@@ -1122,6 +1123,17 @@ export default defineBackground({
       );
       return true;
     });
+
+    // A build made for one instance (lib/baked.ts) starts connected to it, as if the user had
+    // typed it: the same "server" entry setServer writes. Only on a fresh install, so an update
+    // never moves someone who chose another server with "Change server".
+    chrome.runtime.onInstalled.addListener(
+      (d) =>
+        void (async () => {
+          if (d.reason !== "install" || !BAKED_SERVER || (await baseUrl())) return;
+          await chrome.storage.local.set({ server: normalizeServer(BAKED_SERVER) });
+        })().catch(() => {}),
+    );
 
     chrome.commands.onCommand.addListener(
       (cmd, tab) =>

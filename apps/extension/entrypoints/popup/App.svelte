@@ -7,6 +7,7 @@
     registrableDomain,
     type ItemPayload,
   } from "@paopass/core";
+  import { BAKED_SERVER } from "../../lib/baked.ts";
   import { readSetupCode } from "../../lib/setup-code.ts";
   import type {
     ConfirmInfo,
@@ -69,8 +70,8 @@
   let searchEl = $state<HTMLInputElement | null>(null);
   let listEl = $state<HTMLElement | null>(null);
 
-  // login / unlock
-  let server = $state("");
+  // login / unlock. A build made for one instance offers it again after "Change server".
+  let server = $state(BAKED_SERVER ?? "");
   let email = $state("");
   let password = $state("");
   let secretKey = $state("");
@@ -578,6 +579,7 @@
           />
         </label>
         <p class="small muted" style="margin:0">{t("setup.hint")}</p>
+        {#if BAKED_SERVER}<p class="small" style="margin:0">{t("setup.baked", { host: new URL(BAKED_SERVER).host })}</p>{/if}
         {#if error}<p class="error" role="alert">{error}</p>{/if}
         <button class="primary" disabled={busy}>{t("continue")}</button>
       </form>
