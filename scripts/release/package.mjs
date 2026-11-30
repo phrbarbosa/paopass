@@ -22,6 +22,8 @@ sh("tar", [
   "--owner=0",
   "--group=0",
   "--numeric-owner",
+  // An instance's own extension packages (provision-extension) are never part of a release.
+  "--exclude=./ext",
   "-czf",
   join(rel, `paopass-web-${version}.tar.gz`),
   "-C",

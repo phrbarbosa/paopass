@@ -37,8 +37,10 @@ export function buildInfoPlugin(): Plugin {
       (function walk(dir: string) {
         for (const f of readdirSync(dir).sort()) {
           const p = join(dir, f);
-          if (statSync(p).isDirectory()) walk(p);
-          else if (f !== "build-info.json") files[relative(outDir, p)] = createHash("sha256").update(readFileSync(p)).digest("hex");
+          // ext/: the instance's extension packages (vite/ext.ts), listed in ext/index.json instead.
+          if (statSync(p).isDirectory()) {
+            if (dir !== outDir || f !== "ext") walk(p);
+          } else if (f !== "build-info.json") files[relative(outDir, p)] = createHash("sha256").update(readFileSync(p)).digest("hex");
         }
       })(outDir);
       writeFileSync(join(outDir, "build-info.json"), JSON.stringify({ ...info, files }, null, 2) + "\n");

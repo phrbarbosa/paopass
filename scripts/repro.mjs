@@ -19,6 +19,8 @@ const epoch = execFileSync("git", ["log", "-1", "--format=%ct"], { cwd: root, en
 const env = {
   ...process.env,
   PAOPASS_BRAND_DIR: process.env.PAOPASS_BRAND_DIR ?? join(root, "branding/default"),
+  // The vault as built, without an instance's extension packages (apps/web/ext, vite/ext.ts).
+  PAOPASS_EXT_DIR: join(root, "reports/repro/no-ext"),
   SOURCE_DATE_EPOCH: epoch,
   TZ: "UTC",
   LC_ALL: "C",

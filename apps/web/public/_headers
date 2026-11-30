@@ -25,3 +25,5 @@
   Cache-Control: public, max-age=3600
 /build-info.json
   Cache-Control: no-cache
+/ext/*
+  Cache-Control: no-cache

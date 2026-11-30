@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { protonExport } from "../../../packages/core/test/fixtures/protonpass-export.ts";
 import { parseTotp, totp } from "../../../packages/core/src/items/totp.ts";
 import { audit, watchCsp, watchErrors } from "./axe.ts";
+import { EXT_FILES } from "./ext-fixture.ts";
 
 const EMAIL = "e2e-owner@example.com";
 // Throwaway accounts on a fresh local instance created by the test run.
@@ -568,4 +569,33 @@ test("phone layout: sign-in screen fits without horizontal scrolling", async ({ 
   await audit(p, "phone-welcome");
   expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   await ctx.close();
+});
+
+test("the instance serves its extension packages from /ext/ (Firefox install prompt, downloads, no-cache manifests)", async ({
+  request,
+}) => {
+  const get = (p: string) => request.get(p, { maxRedirects: 0 });
+  for (const [name, type] of [
+    ["index.json", "application/json"],
+    ["firefox/updates.json", "application/json"],
+    // Firefox shows its install prompt only for this type.
+    ["paopass-0.2.0.3.xpi", "application/x-xpinstall"],
+    ["paopass-0.2.0.3-chrome.zip", "application/zip"],
+  ] as const) {
+    const r = await get(`/ext/${name}`);
+    expect(r.status(), name).toBe(200);
+    expect(r.headers()["content-type"], name).toBe(type);
+    expect(r.headers()["cache-control"], name).toBe("no-cache");
+    expect(r.headers()["x-content-type-options"], name).toBe("nosniff");
+    expect(await r.text(), name).toBe(EXT_FILES[name]);
+  }
+  // Only what provision-extension writes is published, and build-info.json (the vault's
+  // reproducible build) doesn't list it.
+  // An unknown path gets the vault's index.html like any other (single-page-application
+  // assets), which the Install page and Firefox's update check both read as "no packages".
+  const missing = await request.get("/ext/notes.html", { headers: { "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty" } });
+  expect(missing.headers()["content-type"]).toContain("text/html");
+  expect(await missing.text()).not.toContain("alert(");
+  const info = (await (await get("/build-info.json")).json()) as { files: Record<string, string> };
+  expect(Object.keys(info.files).filter((f) => f.startsWith("ext/"))).toEqual([]);
 });
