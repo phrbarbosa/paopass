@@ -905,4 +905,40 @@ export const pt: Record<string, string> = {
   "{n} passkeys": "{n} passkeys",
   "{n} attachment file restored.": "{n} arquivo anexo restaurado.",
   "{n} attachment files restored.": "{n} arquivos anexos restaurados.",
+  "ext.explain":
+    "A extensão sugere e preenche seus logins nos sites que você visita. O código dela fica instalado no seu computador em vez de vir de {host} a cada uso, e por isso ela é o jeito mais seguro de abrir seu cofre num computador.",
+  "ext.firefox":
+    "Primeiro o Firefox pergunta se este site pode instalar extensões: deixe continuar e clique em Adicionar. A partir daí a extensão se atualiza sozinha a partir deste servidor, e só com versões que a Mozilla assinou para esta mesma extensão.",
+  "ext.firefoxUnsigned":
+    "O pacote do Firefox neste servidor não tem a assinatura da Mozilla, então o Firefox não vai instalá-lo. Quem administra o servidor precisa rodar pnpm run provision-extension de novo, sem --no-sign.",
+  "ext.chrome1": "Descompacte numa pasta que vai ficar onde está, por exemplo Documentos/Extensão PaoPass.",
+  "ext.chrome2": "Abra chrome://extensions (Chrome) ou edge://extensions (Edge) e ative o modo do desenvolvedor.",
+  "ext.chrome3":
+    "Clique em Carregar sem compactação e escolha essa pasta. Depois fixe o PaoPass na barra de ferramentas (o ícone de quebra-cabeça).",
+  "ext.chromeUpdate":
+    "O Chrome e o Edge não a atualizam sozinhos (a extensão avisa quando este servidor precisa de uma versão mais nova). Baixe o zip novo, substitua o conteúdo da mesma pasta e clique em Recarregar na extensão. Carregar de outra pasta cria uma extensão nova, que começa desconectada.",
+  "ext.installed":
+    "Fixe-a na barra de ferramentas (ícone de quebra-cabeça → PaoPass), abra e entre com seu e-mail, sua senha mestra e sua Secret Key.",
+  "ext.none": "Quem administra este servidor ainda não publicou a extensão aqui. No computador de onde faz o deploy, é só rodar:",
+  "ext.verify":
+    "Estes hashes vêm deste servidor, então sozinhos não provam nada. Para conferir o pacote do Chrome e do Edge, gere o mesmo commit você mesmo: este comando mostra o SHA-256 que ele precisa ter.",
+  "ext.dirty":
+    "Esta versão foi gerada com alterações sem commit, então ninguém mais consegue reproduzi-la exatamente. Fale com quem administra este servidor.",
+  "ext.verifyFirefox":
+    "O Firefox confere a assinatura da Mozilla sozinho, e só atualiza a extensão com este ID a partir de um pacote que a Mozilla assinou para ela.",
+  "extension.offer": "Num computador, a extensão do navegador preenche seus logins, e o código dela não pode ser alterado pelo servidor.",
+  "Install in Firefox": "Instalar no Firefox",
+  "Chrome and Edge": "Chrome e Edge",
+  "Download for Chrome and Edge": "Baixar para Chrome e Edge",
+  "To update:": "Para atualizar:",
+  "Install the browser extension": "Instalar a extensão do navegador",
+  "The extension is installed.": "A extensão está instalada.",
+  "No extension on this server yet": "Ainda não há extensão neste servidor",
+  "Check what you install": "Confira o que você instala",
+  "Built from": "Gerada a partir de",
+  "uncommitted changes": "alterações sem commit",
+  "Firefox add-on ID": "ID da extensão no Firefox",
+  "Install the extension": "Instalar a extensão",
+  "Not now": "Agora não",
+  "Browser extension": "Extensão do navegador",
 };

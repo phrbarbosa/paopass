@@ -17,6 +17,7 @@
   import { copy, download } from "../../lib/clipboard.ts";
   import { friendlyError, run } from "../../lib/errors.ts";
   import { fmtRelative, t, tn } from "../../lib/i18n.svelte.ts";
+  import { link } from "../../lib/router.svelte.ts";
   import brand from "virtual:brand";
 
   const s = app.session!;
@@ -404,6 +405,7 @@
     {#if devError}<p class="error-text" role="alert">{devError}</p>{/if}
     <div class="row">
       <Button icon="qr" onclick={showSetup}>{t("Add a device")}</Button>
+      <Button variant="ghost" icon="download" href="/extension" onclick={link}>{t("Install the browser extension")}</Button>
       {#if devices.length > 1}<Button variant="danger-ghost" icon="logout" onclick={revokeOthers}>
           {t("Sign out all other devices")}
         </Button>{/if}

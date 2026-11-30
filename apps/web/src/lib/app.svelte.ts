@@ -21,6 +21,10 @@ export const app = $state({
   pendingRecoveryKey: "",
   /** Open the sign-in screen directly in "forgot master password" mode. */
   startRecovery: false,
+  /** Right after sign-up: offer the browser extension once (Shell banner). Memory only. */
+  offerExtension: false,
+  /** /extension opened signed out, and the person chose to sign in (for a setup code). */
+  signInForExtension: false,
 });
 
 export const prefs = $state({
