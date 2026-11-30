@@ -88,7 +88,7 @@ the end-to-end run.
 
 - _Where:_ `buildPalette()` in [packages/ui/src/themes.ts](../../packages/ui/src/themes.ts) nudges lightness until each pair
   meets its target, and [test/themes.test.ts](../../packages/ui/test/themes.test.ts) checks every preset and arbitrary brand
-  colors; [e2e/axe.ts](../../apps/web/e2e/axe.ts) runs on 32 screens. Details in [accessibility.md](accessibility.md).
+  colors; [e2e/axe.ts](../../apps/web/e2e/axe.ts) runs on 33 screens. Details in [accessibility.md](accessibility.md).
 
 ### 7. Works offline and on a phone
 

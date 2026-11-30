@@ -117,9 +117,9 @@ Single-key shortcuts are ignored while focus is in an input, textarea, select or
 
 [apps/web/e2e/axe.ts](../../apps/web/e2e/axe.ts) runs `@axe-core/playwright` with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`,
 `wcag22aa` and `best-practice` after a 150 ms settle. [apps/web/e2e/vault.spec.ts](../../apps/web/e2e/vault.spec.ts) calls it at each
-step of the owner journey and in a phone-size test — **32 screens**: welcome-sign-in, sign-up-account, emergency-kit, import,
+step of the owner journey and in a phone-size test — **33 screens**: welcome-sign-in, sign-up-account, emergency-kit, import,
 import-preview, items-list, item-detail, item-new, generator-dialog, trash-empty, unlock, aliases, settings, settings-security,
-settings-data, settings-family, settings-about, settings-account, vault-unverified, verify-owner, share-vault, two-factor-enrol,
+settings-data, settings-family, settings-about, settings-account, vault-unverified, verify-owner, verify-owner-mismatch, share-vault, two-factor-enrol,
 sign-in-two-factor, settings-security-full, send-create, send-public, settings-activity, health, settings-appearance-dark,
 settings-appearance-pt, recover, phone-welcome.
 
@@ -133,7 +133,7 @@ fails if any appear in the vault or on the public Send page.
 
 **Where results go.** `pnpm run ci:full` runs the `e2e` stage of [scripts/ci/run.mjs](../../scripts/ci/run.mjs), which empties and
 fills `reports/axe/` and summarises "_n_ screens audited, _m_ WCAG violations" in `reports/summary.json`. `reports/` is gitignored,
-so results are per machine. At the time of writing, the latest run of the redesigned UI (`reports/axe-dev/`) has **32 screens, 0
+so results are per machine. At the time of writing, the latest run of the redesigned UI (`reports/axe-dev/`) has **33 screens, 0
 violations**; `reports/axe/` still holds an older pre-redesign run (different screen names, contrast/landmark findings) and should be
 regenerated before it is quoted.
 
