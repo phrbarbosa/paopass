@@ -422,7 +422,7 @@ m = 65536, t = 3, p = 4; the parameters are in the header so they can grow witho
 - An item is the decrypted payload of §4.2 as defined in `packages/core/src/items/model.ts`:
   common fields `type` (`login`, `note`, `card`, `identity`, `sshKey`, `wifi`, `alias`, `custom`),
   `title`, `note`, `favorite`, `folder`, `tags`, `fields` (`[{ name, kind, value }]`, kind
-  `text|hidden|totp|date|url|email|phone`), `attachments` (`[{ id, name, size, mime, key, chunks }]`),
+  `text|hidden|totp|date|url|email|phone`), `attachments` (`[{ id, name, size, mime, key, chunks }]`; `chunks` is reserved, always 0, and readers ignore it),
   `createdAt`, `updatedAt` (ms), `importedFrom`; plus per type: login `username`, `email`,
   `password`, `urls` (`[{ url, match? }]`), `totp` (otpauth URI or base32), `passkeys`
   (`[{ credentialId, rpId, rpName?, userHandle, userName, userDisplayName?, privateKey?
