@@ -35,6 +35,7 @@ const en = {
   "setup.server": "Server address",
   "setup.hint":
     "The address of the PaoPass instance you use, or a setup code (PPS1-…) from Settings → Security → Add a device. Check it carefully: PaoPass only talks to this server.",
+  "setup.baked": "This extension was made for {host} by whoever runs your PaoPass server.",
 
   "login.title": "Log in",
   "login.submit": "Log in",
@@ -288,6 +289,7 @@ const ptBR: Record<Key, string> = {
   "setup.server": "Endereço do servidor",
   "setup.hint":
     "O endereço da instância PaoPass que você usa, ou um código de configuração (PPS1-…) de Configurações → Segurança → Adicionar dispositivo. Confira com cuidado: o PaoPass só conversa com este servidor.",
+  "setup.baked": "Esta extensão foi feita para {host} por quem administra o seu servidor PaoPass.",
 
   "login.title": "Entrar",
   "login.submit": "Entrar",

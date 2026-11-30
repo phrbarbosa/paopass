@@ -9,6 +9,7 @@
   import Share from "./screens/Share.svelte";
   import Settings from "./screens/settings/Settings.svelte";
   import NotFound from "./screens/NotFound.svelte";
+  import Extension from "./screens/Extension.svelte";
 
   const view = $derived.by(() => {
     const p = route.path;
@@ -24,6 +25,7 @@
     if (p === "/sends") return { k: "sends" as const };
     if (p === "/health") return { k: "health" as const };
     if (p === "/import") return { k: "import" as const };
+    if (p === "/extension") return { k: "extension" as const };
     if (p === "/settings") return { k: "settings" as const, section: "" };
     const st = match("/settings/:section");
     if (st) return { k: "settings" as const, section: st.section! };
@@ -45,6 +47,8 @@
   <Health />
 {:else if view.k === "import"}
   <Import />
+{:else if view.k === "extension"}
+  <Extension />
 {:else if view.k === "settings"}
   <Settings section={view.section} />
 {:else}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import Icon from "@paopass/ui/components/Icon.svelte";
+  import IconButton from "@paopass/ui/components/IconButton.svelte";
   import { app } from "../lib/app.svelte.ts";
   import { t } from "../lib/i18n.svelte.ts";
   import { link, route } from "../lib/router.svelte.ts";
@@ -15,6 +16,8 @@
     void app.rev;
     return app.session?.twofaRequired ?? false;
   });
+  // Phones have no extension to install (touch-only screens skip the offer).
+  const offerExtension = $derived(app.offerExtension && !matchMedia("(hover: none) and (pointer: coarse)").matches);
   const warnings = $derived.by(() => {
     void app.rev;
     return app.session?.warnings.length ?? 0;
@@ -77,6 +80,22 @@
     {/if}
     {#if warnings}
       <div class="banner warn" role="alert"><Icon name="warning" size={16} />{t("integrity.explain")}</div>
+    {/if}
+    {#if offerExtension}
+      <!-- Once, right after sign-up (also through an invite): the safer client on computers. -->
+      <aside class="banner offer" aria-label={t("Browser extension")} data-testid="extension-offer">
+        <Icon name="download" size={16} /><span class="grow">{t("extension.offer")}</span>
+        <a
+          href="/extension"
+          onclick={(e) => {
+            app.offerExtension = false;
+            link(e);
+          }}
+        >
+          {t("Install the extension")}
+        </a>
+        <IconButton icon="x" label={t("Not now")} size="sm" onclick={() => (app.offerExtension = false)} />
+      </aside>
     {/if}
     <main id="main" tabindex="-1" bind:this={main}>{@render children()}</main>
     <div class="mobile-nav"><BottomNav onmenu={() => (drawer = !drawer)} menuOpen={drawer} /></div>

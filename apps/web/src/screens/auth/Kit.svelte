@@ -48,6 +48,7 @@
     app.pendingSecretKey = "";
     app.pendingRecoveryKey = "";
     app.phase = "vault";
+    app.offerExtension = true;
     void navigate(app.session?.items().length ? "/items" : "/import?welcome=1", { replace: true });
   }
 </script>

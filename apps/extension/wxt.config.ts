@@ -1,4 +1,5 @@
 import { defineConfig } from "wxt";
+import { bakedServer, geckoUpdateUrl } from "./scripts/lib/build-env.mjs";
 
 // Test builds (extension e2e) shorten the clipboard timer at compile time and go to their own
 // output directory, so a shipped build can never contain the shortened value.
@@ -17,9 +18,17 @@ const version = process.env.PAOPASS_EXT_VERSION?.trim();
 if (version !== undefined && !/^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){0,3}$/.test(version))
   throw new Error(`PAOPASS_EXT_VERSION "${version}" is not an extension version (up to four numbers, e.g. 0.2.0.3)`);
 
+// An instance's own build (`pnpm run provision-extension`, scripts/lib/build-env.mjs): the server
+// the popup connects to without asking, and where Firefox looks for updates. Both stay unset in
+// the generic build.
+const server = bakedServer(process.env.PAOPASS_SERVER);
+const updateUrl = geckoUpdateUrl(process.env.PAOPASS_GECKO_UPDATE_URL);
+
 export default defineConfig({
   modules: ["@wxt-dev/module-svelte"],
-  outDir: e2e ? ".output/e2e" : ".output",
+  outDir: e2e ? (server ? ".output/e2e-baked" : ".output/e2e") : ".output",
+  // Read by lib/baked.ts; "" in the generic build.
+  vite: () => ({ define: { "import.meta.env.PAOPASS_SERVER": JSON.stringify(server ?? "") } }),
   manifest: ({ browser, command }) => ({
     name: "__MSG_extName__",
     description: "__MSG_extDescription__",
@@ -76,7 +85,12 @@ export default defineConfig({
     ...(browser === "firefox"
       ? {
           browser_specific_settings: {
-            gecko: { id: geckoId, strict_min_version: "140.0", data_collection_permissions: { required: ["none"] } },
+            gecko: {
+              id: geckoId,
+              strict_min_version: "140.0",
+              data_collection_permissions: { required: ["none"] },
+              ...(updateUrl ? { update_url: updateUrl } : {}),
+            },
           },
         }
       : {}),

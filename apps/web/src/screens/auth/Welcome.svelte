@@ -15,6 +15,7 @@
   import { t } from "../../lib/i18n.svelte.ts";
   import { awaitingOwner } from "../../lib/instance.ts";
   import { canScanQr, deviceName } from "../../lib/platform.ts";
+  import { link } from "../../lib/router.svelte.ts";
   import AuthLayout from "./AuthLayout.svelte";
 
   // Invite links: /#invite=<code>&email=<addr>&fp=<inviter's safety number> (the fragment never
@@ -307,6 +308,9 @@
             <p class="small muted first-time">
               {t("welcome.signinHint")}
               <button type="button" class="linkish inline" onclick={() => (tab = "signup")}>{t("Create an account")}</button>
+            </p>
+            <p class="small muted">
+              <a href="/extension" onclick={link}>{t("Install the browser extension")}</a>
             </p>
           </form>
         {:else}

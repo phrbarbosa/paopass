@@ -15,7 +15,10 @@ export default defineConfig({
   webServer: {
     command:
       // Test build of the extension: 3 s clipboard timer, output in .output/e2e (see wxt.config.ts).
-      `pnpm build && WXT_CLIP_CLEAR_MS=3000 pnpm --filter @paopass/extension exec wxt build && cd ../server && node scripts/vendor-opaque.mjs && ` +
+      `pnpm build && WXT_CLIP_CLEAR_MS=3000 pnpm --filter @paopass/extension exec wxt build && ` +
+      // The same test build made for this server (PAOPASS_SERVER, as provision-extension does): .output/e2e-baked.
+      `PAOPASS_SERVER=http://localhost:${PORT} WXT_CLIP_CLEAR_MS=3000 pnpm --filter @paopass/extension exec wxt build && ` +
+      `cd ../server && node scripts/vendor-opaque.mjs && ` +
       `npx wrangler d1 migrations apply paopass --local --persist-to ${persist} && ` +
       `npx wrangler dev --port ${PORT} --persist-to ${persist} --var BOOTSTRAP_TOKEN:e2e-bootstrap --var INSTANCE_ORIGIN:http://localhost:${PORT}`,
     url: `http://localhost:${PORT}/api/v1/health`,

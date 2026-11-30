@@ -59,6 +59,7 @@ import {
   type Status,
   type VaultOwner,
 } from "../lib/messages.ts";
+import { BAKED_SERVER } from "../lib/baked.ts";
 import { challengeAllowed } from "../lib/challenge.ts";
 import { displayUsername, olderThan, sanitizeInstanceName } from "../lib/instance.ts";
 import { loginValues, rowText, totpCode } from "../lib/item-values.ts";
@@ -1122,6 +1123,26 @@ export default defineBackground({
       );
       return true;
     });
+
+    // A build made for one instance (lib/baked.ts) starts connected to it, as if the user had
+    // typed it: the same "server" entry setServer writes. Only on a fresh install, so an update
+    // never moves someone who chose another server with "Change server". Then it shows the
+    // instance's "next steps" (pin the icon, paste a setup code) in an ordinary tab: the tab the
+    // install started from when it is still open, else a new one. That page is the web vault's;
+    // the extension loads nothing from it.
+    chrome.runtime.onInstalled.addListener(
+      (d) =>
+        void (async () => {
+          if (d.reason !== "install" || !BAKED_SERVER) return;
+          const server = normalizeServer(BAKED_SERVER);
+          if (!(await baseUrl())) await chrome.storage.local.set({ server });
+          const url = `${server}/extension?installed=1`;
+          const isPage = (u?: string) => !!u && URL.canParse(u) && new URL(u).origin === server && new URL(u).pathname === "/extension";
+          const open = (await chrome.tabs.query({})).find((t) => isPage(t.url));
+          if (open?.id) await chrome.tabs.update(open.id, { url, active: true });
+          else await chrome.tabs.create({ url });
+        })().catch(() => {}),
+    );
 
     chrome.commands.onCommand.addListener(
       (cmd, tab) =>

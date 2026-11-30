@@ -16,9 +16,14 @@ the administrator. That is deliberate: it is what keeps it safe if the server is
 
 ## Every day
 
-- On a computer, use the **browser extension** (the administrator installs it for you): click it on
-  a sign-in page and choose **Fill**, or press **Ctrl+Shift+L**. Its code doesn't come from the
-  server, so it is the safest way in.
+- On a computer, use the **browser extension**: click it on a sign-in page and choose **Fill**, or
+  press **Ctrl+Shift+L**. Its code doesn't come from the server, so it is the safest way in.
+  Install it from your server's own page, `https://<your server>/extension` (also under Settings →
+  Security, next to **Add a device**). Firefox installs it with one click and keeps it up to date
+  by itself. Chrome and Edge load it from a folder (**Load unpacked**, the page lists the steps);
+  to update it, replace that folder's contents and click **Reload**. On that page, **Get a setup
+  code for the extension** gives you a code to paste into the extension's Secret Key field, and you
+  type only your master password.
 - On a phone, open the web vault (it can be installed as an app), copy the password and paste it.
 - When the extension offers a login "with a similar name" for a site, **look at the address bar
   first**. Fake sites copy the names of real ones. PaoPass never fills such a suggestion by itself
@@ -67,8 +72,11 @@ turned off, so set it up again. Your data stays.
   passwords yours: make one now and then.
 - **Could, by changing the server**, change the code of the web vault and capture what you type
   there. A changed server can't do this in the extension, because the extension's code doesn't
-  come from the server; but whoever built and installed your extension (usually the
-  administrator) is trusted the same way. You trust your administrator with this, as with keeping
+  come from the server. Whoever builds the extension your server hands out (the administrator, who
+  has Mozilla sign the Firefox one) is trusted the same way. A changed server can't change an
+  extension you already installed (it can hold back an update), but a zip or `.xpi` you download
+  from it later is only what the server hands out: install from a server you have no reason to
+  doubt, or ask the administrator to compare the SHA-256 on that page with their own build. You trust your administrator with this, as with keeping
   the server running.
 
 ## Take your data with you

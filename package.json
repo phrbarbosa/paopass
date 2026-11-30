@@ -25,6 +25,7 @@
     "check-docs": "node scripts/check-docs.mjs",
     "prepare": "lefthook install",
     "repro": "node scripts/repro.mjs",
+    "provision-extension": "node apps/extension/scripts/provision-extension.mjs",
     "backup": "node scripts/backup.mjs",
     "decrypt-export": "node scripts/decrypt-export.mjs",
     "release:package": "node scripts/release/package.mjs",

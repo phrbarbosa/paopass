@@ -27,4 +27,6 @@ backups/
 apps/server/instance-secrets-*.json
 apps/extension/.gecko-id
 apps/extension/.sign-counter
+# Extension packages of one instance (pnpm run provision-extension), published at /ext/ by the web build.
+apps/web/ext/
 .sota/

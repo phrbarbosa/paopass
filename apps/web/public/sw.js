@@ -1,5 +1,6 @@
 // Service worker: offline app shell only. It never touches /api (always network, never cached)
-// and only stores same-origin, non-redirected responses (type "basic").
+// or /ext (the extension packages: Firefox's install prompt and downloads see the plain network
+// response), and only stores same-origin, non-redirected responses (type "basic").
 const CACHE = "paopass-shell-v2";
 const SHELL = ["/", "/theme-boot.js", "/manifest.webmanifest", "/favicon.svg", "/brand/logo.svg"];
 
@@ -21,7 +22,13 @@ self.addEventListener("activate", (e) => {
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
+  if (
+    e.request.method !== "GET" ||
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/ext/")
+  )
+    return;
   if (url.pathname.startsWith("/assets/")) {
     // Content-hashed, immutable files: cache first.
     e.respondWith(

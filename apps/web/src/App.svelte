@@ -11,6 +11,8 @@
   import Unlock from "./screens/auth/Unlock.svelte";
   import Kit from "./screens/auth/Kit.svelte";
   import SendView from "./screens/SendView.svelte";
+  import Extension from "./screens/Extension.svelte";
+  import AuthLayout from "./screens/auth/AuthLayout.svelte";
   import Routes from "./Routes.svelte";
 
   const isPublicSend = route.path === "/send";
@@ -26,6 +28,9 @@
   <SendView />
 {:else if app.phase === "loading"}
   <div class="center" role="status"><Spinner size={28} label={t("Loading…")} /></div>
+{:else if route.path === "/extension" && !app.signInForExtension && (app.phase === "welcome" || app.phase === "locked")}
+  <!-- Install the extension, before signing in (a new computer): the same page, outside the vault. -->
+  <AuthLayout wide><Extension standalone /></AuthLayout>
 {:else if app.phase === "welcome"}
   <Welcome />
 {:else if app.phase === "locked"}

@@ -131,4 +131,28 @@ export const en: Record<string, string> = {
     "{n} items reference files that belong to other items (someone may have copied their records). Each file is in the export with the item it belongs to; these references were left out:",
   "export.bitwardenUnverified":
     "Their owner's safety number was never compared on this device, so their contents may have been planted by a malicious server, and this format can't mark them.",
+  "ext.explain":
+    "The extension suggests and fills in your logins on the sites you visit. Its code is installed on your computer instead of coming from {host} each time, which makes it the safest way to open your vault on a computer.",
+  "ext.firefox":
+    "Firefox first asks whether this site may install add-ons: let it continue, then click Add. From then on the extension updates itself from this server, and only with versions Mozilla signed for this same extension.",
+  "ext.firefoxUnsigned":
+    "The Firefox package on this server isn't signed by Mozilla, so Firefox won't install it. Whoever runs the server needs to run pnpm run provision-extension again, without --no-sign.",
+  "ext.chrome1": "Unzip it into a folder that will stay where it is, for example Documents/PaoPass extension.",
+  "ext.chrome2": "Open chrome://extensions (Chrome) or edge://extensions (Edge) and turn on Developer mode.",
+  "ext.chrome3": "Click Load unpacked and choose that folder. Then pin PaoPass to the toolbar (the puzzle-piece icon).",
+  "ext.chromeUpdate":
+    "Chrome and Edge don't update it on their own (the extension tells you when this server needs a newer one). Download the new zip, replace the contents of the same folder and click Reload on the extension. Loading it from another folder makes a new extension that starts signed out.",
+  "ext.installed":
+    "Pin it to the toolbar (the puzzle-piece icon → PaoPass). Then get a setup code below and paste it into the extension's Secret Key field: you type only your master password.",
+  "ext.none": "Whoever runs this server hasn't published the extension here yet. On the computer they deploy from, they run:",
+  "ext.verify":
+    "These hashes come from this server, so on their own they prove nothing. To check the Chrome and Edge package, build the same commit yourself: this command prints the SHA-256 it must have.",
+  "ext.dirty": "This build had uncommitted changes, so nobody else can rebuild it exactly. Ask whoever runs this server.",
+  "ext.verifyFirefox":
+    "Firefox checks Mozilla's signature itself, and only updates the add-on with this ID from a package Mozilla signed for it.",
+  "extension.offer": "On a computer, the browser extension fills in your logins, and its code can't be changed by the server.",
+  "ext.setupCode":
+    "Paste the code into the extension's Secret Key field: it fills in this server, your e-mail and your Secret Key, and you type only your master password. The code contains your Secret Key, so show it only where nobody else can see the screen.",
+  "ext.setupSignedOut":
+    "Signed in to the web vault on this computer? Sign in here and get a setup code for the extension. Or type your e-mail, master password and Secret Key (from your Emergency Kit) in the extension.",
 };

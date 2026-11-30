@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { protonExport } from "../../../packages/core/test/fixtures/protonpass-export.ts";
 import { parseTotp, totp } from "../../../packages/core/src/items/totp.ts";
 import { audit, watchCsp, watchErrors } from "./axe.ts";
+import { EXT_FILES, EXT_INDEX } from "./ext-fixture.ts";
 
 const EMAIL = "e2e-owner@example.com";
 // Throwaway accounts on a fresh local instance created by the test run.
@@ -121,7 +122,14 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   // ---- empty vault → guided import of a (synthetic) Proton Pass ZIP
   await expect(page.getByRole("heading", { name: "Welcome! Bring your passwords" })).toBeVisible({ timeout: 60_000 });
   await waitVault(page);
+  // Right after sign-up: the browser extension is offered once.
+  await expect(page.getByTestId("extension-offer").getByRole("link", { name: "Install the extension" })).toHaveAttribute(
+    "href",
+    "/extension",
+  );
   await audit(page, "import");
+  await page.getByTestId("extension-offer").getByRole("button", { name: "Not now" }).click();
+  await expect(page.getByTestId("extension-offer")).toHaveCount(0);
   // Import files repeat values (same title, same URL twice): the preview must still render
   // (a repeated value used as a Svelte list key throws).
   const login = { uris: [{ uri: "https://shop.example" }, { uri: "https://shop.example" }], fido2Credentials: [{}] };
@@ -246,6 +254,28 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await section(page, "Signed-in devices").getByRole("button", { name: "Sign out", exact: true }).click();
   await stepUp(page, "Sign out device");
   await expect(section(page, "Signed-in devices").getByRole("button", { name: "Sign out", exact: true })).toHaveCount(0);
+
+  // ---- Install the extension, from the "Add a device" area (packages: e2e/ext-fixture.ts)
+  await page.route("**/ext/index.json", (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(EXT_INDEX) }),
+  );
+  await section(page, "Signed-in devices").getByRole("link", { name: "Install the browser extension" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Install the browser extension" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Install in Firefox" })).toHaveAttribute("href", "/ext/paopass-0.2.0.3.xpi");
+  await audit(page, "extension-install");
+  // One setup code for the extension's Secret Key field, behind the master password (the
+  // Add a device flow): this server, the e-mail and the Secret Key, never the password.
+  await page.getByRole("button", { name: "Get a setup code for the extension" }).click();
+  await stepUp(page);
+  const extCode = (await page.getByTestId("ext-setup-code").innerText()).trim();
+  expect(extCode).toMatch(/^PPS1-/);
+  expect(extCode).not.toContain(PASSWORD);
+  await audit(page, "extension-setup-code");
+  await page.getByRole("button", { name: "Hide" }).click();
+  await expect(page.getByTestId("ext-setup-code")).toHaveCount(0);
+  await page.unroute("**/ext/index.json");
+  await page.goBack();
+  await expect(page.getByText("This device", { exact: true })).toBeVisible();
 
   // ---- encrypted export, with the attachment files (on by default when there are any)
   await page.getByRole("link", { name: /^Import & export/ }).click();
@@ -568,4 +598,82 @@ test("phone layout: sign-in screen fits without horizontal scrolling", async ({ 
   await audit(p, "phone-welcome");
   expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   await ctx.close();
+});
+
+test("Install the extension: packages, steps and hashes to check, signed out; a note for the operator without packages", async ({
+  browser,
+}) => {
+  const ctx = await browser.newContext();
+  const p = await newPage(ctx);
+  const csp = watchCsp(p);
+  const errors = watchErrors(p);
+  let index: string | null = JSON.stringify(EXT_INDEX);
+  await p.route("**/ext/index.json", (r) =>
+    index
+      ? r.fulfill({ status: 200, contentType: "application/json", body: index })
+      : // No packages yet: the vault's single-page fallback answers with HTML.
+        r.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>PaoPass</title>" }),
+  );
+  await p.goto("/");
+  await p.getByRole("tab", { name: "Sign in" }).click();
+  await p.getByRole("link", { name: "Install the browser extension" }).click();
+  await expect(p.getByRole("heading", { level: 1, name: "Install the browser extension" })).toBeVisible();
+  await expect(p.getByRole("link", { name: "Install in Firefox" })).toHaveAttribute("href", "/ext/paopass-0.2.0.3.xpi");
+  await expect(p.getByRole("link", { name: "Download for Chrome and Edge" })).toHaveAttribute("href", "/ext/paopass-0.2.0.3-chrome.zip");
+  await expect(p.getByRole("listitem").filter({ hasText: "Load unpacked" })).toBeVisible();
+  await expect(p.getByText(/replace the contents of the same folder/)).toBeVisible();
+  for (const f of EXT_INDEX.files) await expect(p.getByText(f.sha256, { exact: true })).toBeVisible();
+  await expect(p.getByText(`PAOPASS_SERVER=${EXT_INDEX.server} PAOPASS_EXT_VERSION=${EXT_INDEX.version} pnpm run repro`)).toBeVisible();
+  await expect(p.getByText(EXT_INDEX.geckoId)).toBeVisible();
+  await audit(p, "extension-install-signed-out");
+
+  // Right after installing, the extension opens this page with ?installed=1: next steps.
+  await p.goto("/extension?installed=1");
+  await expect(p.getByRole("status").filter({ hasText: "The extension is installed." })).toBeVisible();
+  await audit(p, "extension-installed");
+  // Signed out, the setup code needs a sign-in first, and the page comes back after it.
+  await p.getByRole("button", { name: "Sign in to get a setup code" }).click();
+  await expect(p.getByRole("tab", { name: "Sign in" })).toBeVisible();
+  await expect(p).toHaveURL(/\/extension\?installed=1$/);
+
+  index = null;
+  await p.goto("/extension");
+  await expect(p.getByRole("heading", { name: "No extension on this server yet" })).toBeVisible();
+  await expect(p.getByText("pnpm run provision-extension", { exact: true })).toBeVisible();
+  await expect(p.getByRole("link", { name: "Install in Firefox" })).toHaveCount(0);
+  await audit(p, "extension-none");
+  await p.getByRole("link", { name: "Back to sign in" }).click();
+  await expect(p.getByRole("tab", { name: "Sign in" })).toBeVisible();
+  expect(csp).toEqual([]);
+  expect(errors).toEqual([]);
+  await ctx.close();
+});
+
+test("the instance serves its extension packages from /ext/ (Firefox install prompt, downloads, no-cache manifests)", async ({
+  request,
+}) => {
+  const get = (p: string) => request.get(p, { maxRedirects: 0 });
+  for (const [name, type] of [
+    ["index.json", "application/json"],
+    ["firefox/updates.json", "application/json"],
+    // Firefox shows its install prompt only for this type.
+    ["paopass-0.2.0.3.xpi", "application/x-xpinstall"],
+    ["paopass-0.2.0.3-chrome.zip", "application/zip"],
+  ] as const) {
+    const r = await get(`/ext/${name}`);
+    expect(r.status(), name).toBe(200);
+    expect(r.headers()["content-type"], name).toBe(type);
+    expect(r.headers()["cache-control"], name).toBe("no-cache");
+    expect(r.headers()["x-content-type-options"], name).toBe("nosniff");
+    expect(await r.text(), name).toBe(EXT_FILES[name]);
+  }
+  // Only what provision-extension writes is published, and build-info.json (the vault's
+  // reproducible build) doesn't list it.
+  // An unknown path gets the vault's index.html like any other (single-page-application
+  // assets), which the Install page and Firefox's update check both read as "no packages".
+  const missing = await request.get("/ext/notes.html", { headers: { "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty" } });
+  expect(missing.headers()["content-type"]).toContain("text/html");
+  expect(await missing.text()).not.toContain("alert(");
+  const info = (await (await get("/build-info.json")).json()) as { files: Record<string, string> };
+  expect(Object.keys(info.files).filter((f) => f.startsWith("ext/"))).toEqual([]);
 });

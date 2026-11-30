@@ -2,11 +2,14 @@ import { defineConfig } from "@playwright/test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeExtFixture } from "./e2e/ext-fixture.ts";
 
 // Fresh local D1/DO state for every run.
 const persist = process.env.E2E_PERSIST ?? mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "paopass-e2e-"));
 // E2E_PORT lets parallel checkouts run the suite side by side.
 const PORT = Number(process.env.E2E_PORT ?? 8788);
+// Extension packages published at /ext/, as provision-extension leaves them (e2e/ext-fixture.ts).
+const extDir = writeExtFixture();
 
 export default defineConfig({
   testDir: "e2e",
@@ -24,7 +27,7 @@ export default defineConfig({
   },
   webServer: {
     command:
-      `pnpm build && cd ../server && node scripts/vendor-opaque.mjs && ` +
+      `PAOPASS_EXT_DIR=${extDir} pnpm build && cd ../server && node scripts/vendor-opaque.mjs && ` +
       `npx wrangler d1 migrations apply paopass --local --persist-to ${persist} && ` +
       `npx wrangler dev --port ${PORT} --persist-to ${persist} --var BOOTSTRAP_TOKEN:e2e-bootstrap --var INSTANCE_ORIGIN:http://localhost:${PORT} --var ALIAS_DOMAIN:alias.localhost`,
     url: `http://localhost:${PORT}/api/v1/health`,
