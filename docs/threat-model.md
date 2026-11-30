@@ -89,8 +89,8 @@ Mitigations:
   assets listed in a manifest of hashes produced by the build.
 - Builds are reproducible: CI builds twice from clean and compares every file
   (`pnpm run repro`). Settings → About shows the commit the vault was built from and links
-  `build-info.json`, which lists the files with their hashes, to compare with your own build of
-  the same commit. Published hashes for tagged releases start with the first release.
+  `build-info.json`, which lists the files with their hashes; `pnpm run verify-served <origin>
+<build dir>` compares what an instance serves with your own build of the same commit. Published hashes for tagged releases start with the first release.
 
 Recommendation: unlock in the extension on computers; treat the web vault as a convenience, and
 know that on a phone you trust your server and Cloudflare for the code.
@@ -157,9 +157,10 @@ below for frames embedded by other sites and invisible fields.
 
 When nothing matches, the popup may suggest logins whose title or saved site has the same name
 as the page (`example.com` ↔ `example.app`): that is also what a look-alike phishing domain looks
-like. A suggestion is never filled. Linking it to the page ("Use here") is refused on http pages,
-and for a login saved for another site, or kept in a shared vault, it first shows both domains
-and asks; the link then covers that host only. Pages on free hosting suffixes (`github.io`,
+like. A suggestion is never filled. Linking it to the page ("Use here") is refused on http pages
+and always asks first, naming the exact host and any site already saved for that login (and the
+shared vault, if it is in one); the answer is bound to the origin it showed, and the link covers
+that host only. Pages on free hosting suffixes (`github.io`,
 `netlify.app`, `pages.dev`…) get no suggestions at all. Tested in `packages/core/test/match.test.ts`
 and `apps/web/e2e-ext/extension.spec.ts`.
 
@@ -409,6 +410,9 @@ context. They are not independent in the audit sense and do not replace an exter
 - An invite link carries the inviter's safety number. Whoever relays the link (a group chat, a
   forwarded e-mail) could swap that number for another member's; the device then confirms that
   member instead of the inviter. Send invite links over a channel you trust.
+- Logins match every subdomain of the saved registrable domain by default, as in most password
+  managers. A compromised or user-content subdomain that isn't on the Public Suffix List can be
+  offered the login (a fill still needs your click); narrow it in the editor with **Applies to**.
 - Offline guessing against a stolen device's local unlock copy (see above).
 - A member who leaves keeps whatever they already decrypted. Removing a member rotates the vault
   key automatically. When a member's account is deleted instead, the key is not rotated (there is

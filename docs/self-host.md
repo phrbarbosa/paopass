@@ -6,7 +6,7 @@ one D1 database, two Durable Object classes, and Email Routing for aliases.
 ## Requirements
 
 - A Cloudflare account and a domain whose DNS is on Cloudflare.
-- Node.js 22+ and pnpm (`corepack enable`).
+- Node.js 22+ and pnpm (`corepack enable`; on Node 25+ run `npm i -g corepack` first).
 - `npx wrangler login` done once on your machine.
 
 ## 1. Deploy
@@ -175,7 +175,8 @@ site.
 
 **Updating it**: the extension doesn't update itself. After each update of this repository,
 build again and, on every computer, click **Reload** in `chrome://extensions`, or (Firefox)
-bump `version`, sign again and install the new `.xpi`. The popup says so when your server needs
+run `pnpm --filter @paopass/extension run sign:firefox` again and install the new `.xpi` it prints
+(the build number goes up by itself). The popup says so when your server needs
 a newer extension.
 
 If the popup says it **can't see the site**, the browser hasn't granted access to websites
@@ -186,9 +187,10 @@ extension can't suggest or fill logins.
 A login's website applies to **the whole domain and every subdomain** by default: one saved
 for `intranet.example.com` is also offered on `mail.example.com` and `example.com`. In the
 editor, **Applies to** narrows it to one address, a URL prefix or one exact page. When nothing
-is saved for the open page, the popup suggests logins with the same name; **Use here** adds the
-page to that login. If that login is saved for another site, the popup first shows both
-addresses and asks, because fake sites copy the names of real ones: check the address bar.
+is saved for the open page, the popup suggests logins with the same name. **Use here** always
+asks first, naming the page's address and any site already saved for that login (fake sites copy
+the names of real ones: check the address bar), then adds this address only (Applies to: this
+address).
 
 ## 7. Bot protection (optional)
 
@@ -297,7 +299,7 @@ computer ([step 6](#6-browser-extension)).
 ## Backups
 
 - D1 **Time Travel** keeps 7 days of point-in-time history on the free plan (run from
-  `apps/server`; replace `paopass` if you chose another database name):
+  `apps/server`; `DB` is the binding, so this works whatever you named the database):
   `npx wrangler d1 time-travel restore DB --timestamp <ISO time> -c wrangler.production.jsonc`.
 - Off-site copy: `pnpm run backup` writes an encrypted copy of the database; copy the attachment
   bucket (R2) as well, and keep the instance secrets file offline. Procedures and restore drills:
@@ -313,8 +315,10 @@ relies on it:
 1. Make a second trusted adult an **Administrator** in PaoPass and a member of the Cloudflare
    account.
 2. Turn on **auto-renew** for the domain.
-3. Keep `instance-secrets-<host>.json` and `wrangler.production.jsonc` offline, with the
-   family's important papers.
+3. Keep `instance-secrets-<host>.json`, `wrangler.production.jsonc`, `apps/extension/.gecko-id`
+   and `apps/extension/.sign-counter` (and `branding/custom/` if you use one) offline, with the
+   family's important papers. Without the add-on ID, Firefox can't update the family's extension
+   and everyone signs in again on a new one.
 4. Once a year, have everyone export their vault and check that it opens.
 
 If you invite people outside your household, you hold their e-mail, IP addresses and activity

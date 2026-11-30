@@ -21,6 +21,7 @@
     "report": "node scripts/ci/report.mjs",
     "check-config": "node scripts/check-config.mjs",
     "check-report": "node scripts/check-report.mjs",
+    "verify-served": "node scripts/verify-served.mjs",
     "check-docs": "node scripts/check-docs.mjs",
     "prepare": "lefthook install",
     "repro": "node scripts/repro.mjs",

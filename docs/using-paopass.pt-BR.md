@@ -34,6 +34,13 @@ for diferente, não salve nada ali e avise o administrador: o servidor pode ter 
 link de convite com que você criou a conta já confirma quem convidou você, nesse primeiro
 aparelho. Sair da conta num aparelho faz ele esquecer as confirmações.
 
+A extensão do navegador conta como outro aparelho. Mesmo que você já tenha confirmado no cofre na
+web, o popup dela mostra **Verificar cofres compartilhados**: abra, peça para a pessoa ler o
+número dela (de preferência na extensão dela, Configurações → **Seu número de segurança**), marque
+**Os números são iguais** e aperte **Confirmar**. Se for diferente, aperte **Não são iguais**. Se a
+extensão ainda não puder salvar ali uma senha que você trocou, escolha **Salvar no meu cofre
+pessoal** para ela não se perder.
+
 ## Celular ou computador novo
 
 Num aparelho em que você já entrou: **Configurações → Segurança → Adicionar dispositivo**. Aparece
@@ -54,6 +61,8 @@ Na tela de entrar ou de desbloquear do cofre na web, **Esqueceu a senha mestra?*
 - **Vê**: seu e-mail, quantos itens e arquivos você tem, o tamanho deles e quando mudaram, de quais
   cofres compartilhados você participa, seus aliases de e-mail, os nomes dos seus aparelhos, e o
   IP, o país e o navegador de cada entrada.
+- **Pode** desativar ou apagar sua conta a qualquer momento. A sua exportação criptografada é o
+  que garante que as senhas continuam suas: faça uma de vez em quando.
 - **Poderia, alterando o servidor**, mudar o código do cofre na web e capturar o que você digita
   ali. Um servidor alterado não consegue fazer isso na extensão, porque o código dela não vem do
   servidor; mas quem gerou e instalou a sua extensão (normalmente o administrador) recebe a mesma
@@ -67,14 +76,18 @@ Na tela de entrar ou de desbloquear do cofre na web, **Esqueceu a senha mestra?*
 - **Baixar exportação criptografada** (`.ppx`): todos os itens que você pode ler, inclusive a
   Lixeira, e seus arquivos anexos até 100 MiB no total (deixe **Incluir arquivos anexos** marcado;
   arquivos maiores, baixe em cada item). Não entram: Sends, o registro de atividades e as
-  configurações da conta. Fica protegida por uma senha que você escolhe e dá para importar em
-  qualquer servidor PaoPass; alguém técnico também consegue abri-la sem servidor nenhum
-  (`decrypt-export`, no código-fonte).
+  configurações da conta. Arquivos de cofres de outras pessoas que não puderem ser baixados ficam
+  de fora e aparecem listados depois da exportação. Fica protegida por uma senha que você escolhe
+  e dá para importar em qualquer servidor PaoPass; alguém técnico também consegue abri-la sem
+  servidor nenhum (`decrypt-export`, no código-fonte).
 - **Exportar para outro gerenciador de senhas**: um arquivo no formato do Bitwarden, que o
-  Bitwarden, o Proton Pass e o KeePassXC importam. Ele não leva os anexos e não é criptografado:
-  apague depois de usar.
+  Bitwarden e o KeePassXC importam (o Proton Pass aproveita os logins e as notas). Ele não leva os
+  anexos e não é criptografado: apague depois de usar.
 
-De vez em quando, faça uma exportação criptografada e guarde junto com o Kit de Emergência.
+Toda exportação pede a sua senha mestra antes.
+
+De vez em quando, faça uma exportação criptografada, guarde num pendrive junto com o Kit de
+Emergência e anote a senha da exportação no kit.
 
 ## E-mails de segurança
 

@@ -1,6 +1,6 @@
 # PaoPass
 
-**A zero-knowledge password manager you host yourself on Cloudflare's free tier — under your own brand if you like.**
+**An end-to-end encrypted password manager you host yourself on Cloudflare's free tier — under your own brand if you like.**
 Web vault (installable PWA) + browser extension for Chrome and Firefox. Inspired by
 [vaultwarden](https://github.com/dani-garcia/vaultwarden), but with its own clients and a
 modern cryptographic design: no Bitwarden code, no Bitwarden protocol.
@@ -32,41 +32,43 @@ modern cryptographic design: no Bitwarden code, no Bitwarden protocol.
 
 ## Start here
 
-| You are…                        | Read                                                                                                                                                                        |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| deciding whether to trust it    | [What PaoPass doesn't do](#what-paopass-doesnt-do-yet), [threat model](docs/threat-model.md), [crypto spec](docs/crypto-spec.md), [how this is built](#how-this-is-built)   |
-| going to run it for your family | [Quick start](#quick-start-self-host), [self-hosting guide](docs/self-host.md), [backups](docs/security/backup-restore.md), [if this project stops](#if-this-project-stops) |
-| a family member using it        | [Your account in five minutes](docs/using-paopass.md)                                                                                                                       |
-| looking for vulnerabilities     | [SECURITY.md](SECURITY.md), [threat model](docs/threat-model.md), [internal review results](docs/security/pentest-2026-11-29.md)                                            |
-| going to contribute             | [CONTRIBUTING.md](CONTRIBUTING.md), [Development](#development)                                                                                                             |
+| You are…                        | Read                                                                                                                                                                                             |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| deciding whether to trust it    | [What PaoPass doesn't do](#what-paopass-doesnt-do-yet), [threat model](docs/threat-model.md), [crypto spec](docs/crypto-spec.md), [how this is built](#how-this-is-built)                        |
+| going to run it for your family | [Quick start](#quick-start-self-host), [self-hosting guide](docs/self-host.md), [backups](docs/security/backup-restore.md), [if this project stops](#if-this-project-or-its-administrator-stops) |
+| a family member using it        | [Your account in five minutes](docs/using-paopass.md) · [em português](docs/using-paopass.pt-BR.md)                                                                                              |
+| looking for vulnerabilities     | [SECURITY.md](SECURITY.md), [threat model](docs/threat-model.md), [internal review results](docs/security/pentest-2026-11-29.md)                                                                 |
+| going to contribute             | [CONTRIBUTING.md](CONTRIBUTING.md), [Development](#development)                                                                                                                                  |
 
 ## Why
 
 PaoPass is for a family that wants to own its vault: the server runs in your own Cloudflare
-account, on your domain, and only ever stores ciphertext. It uses standard primitives (OPAQUE,
+account, on your domain, and stores your secrets only as ciphertext (the metadata it does see is
+[listed below](#whats-inside)). Every key that protects your data depends on your master password
+**and** a 128-bit Secret Key, so a stolen copy of the database is useless to a password-guesser. It uses standard primitives (OPAQUE,
 Argon2id, AES-GCM, HKDF, Ed25519, X-Wing), combined in its own documented protocol rather than
 Bitwarden's. The Secret Key and Emergency Kit follow 1Password's two-secret key derivation;
 PaoPass pairs them with OPAQUE instead of SRP, and with post-quantum hybrid key sharing.
 
-|                                                      | PaoPass                                                                                                | 1Password                                                                                                | Bitwarden / vaultwarden                                                                                                  | Proton Pass                                     |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
-| Hosting                                              | **your Cloudflare account, free tier** (you pay for a domain)                                          | 1Password's servers                                                                                      | Bitwarden's cloud, or your own server                                                                                    | Proton's servers                                |
-| Login protocol                                       | **OPAQUE (RFC 9807)**: nothing replayable leaves the device                                            | SRP[^1p]                                                                                                 | a hash derived from the master password is sent to the server[^bw]                                                       | SRP[^pr]                                        |
-| Secret Key mixed into key derivation                 | **yes**, 128 bits, never leaves your devices                                                           | **yes**: the origin of this design[^1p]                                                                  | no                                                                                                                       | no                                              |
-| Key sharing between people                           | **post-quantum hybrid X-Wing (ML-KEM-768 + X25519)**                                                   | public-key encryption[^1p]                                                                               | RSA[^bw]                                                                                                                 | OpenPGP[^pr]                                    |
-| Ciphertexts bound to vault, item and version         | **yes**: a server swap or rollback is detected on devices that have seen the newer version             | not compared here                                                                                        | the binding problems shown by Scarlata et al.[^sc]                                                                       | not compared here                               |
-| Shared-vault keys checked against a malicious server | **yes**: owner-signed manifest and safety numbers; a vault stays read-only until you confirm its owner | not by design: "a malicious or compromised 1Password server [could] provide dishonest public keys"[^1pk] | among the issues shown by Scarlata et al.; Bitwarden reports 7 of 10 resolved or being fixed, 3 accepted by design[^bwe] | not compared here                               |
-| Device-bound sessions (a copied token is useless)    | **yes**, DPoP-style request proofs                                                                     | not compared here                                                                                        | not described in its security white paper[^bw]                                                                           | not described in its public security model[^pr] |
-| E-mail aliases                                       | **on your own domain**, 500 per person by default (configurable)                                       | not compared here                                                                                        | through third-party alias services                                                                                       | 10 on Free, unlimited on paid plans[^prp]       |
-| TOTP codes                                           | included                                                                                               | included                                                                                                 | Premium on Bitwarden's cloud[^bwp]; free on vaultwarden                                                                  | 3 items on Free, unlimited on paid plans[^prp]  |
-| File attachments                                     | included (Cloudflare R2, 10 GB free)                                                                   | included                                                                                                 | Premium on Bitwarden's cloud[^bwp]; free on vaultwarden                                                                  | paid plans[^prp]                                |
-| Breach check                                         | passwords, by k-anonymity (Have I Been Pwned)                                                          | included                                                                                                 | data breach report free; password reports Premium[^bwr]                                                                  | Dark Web Monitoring on paid plans[^prp]         |
-| Share a secret by link                               | text Sends                                                                                             | not compared here                                                                                        | text Send free, file Send Premium[^bwp]                                                                                  | secure links on paid plans[^prp]                |
-| **Phone apps with autofill**                         | **no**: an installable web vault, copy and paste                                                       | yes                                                                                                      | yes                                                                                                                      | yes                                             |
-| **Passkeys**                                         | **no**: imported passkeys are kept as references only                                                  | yes                                                                                                      | yes                                                                                                                      | yes                                             |
-| **Browser extension from the stores**                | **no**: you build it, or have Mozilla sign it for your own use                                         | yes                                                                                                      | yes                                                                                                                      | yes                                             |
-| **External security audit**                          | **none yet**                                                                                           | yes[^1pa]                                                                                                | yes, yearly[^bwa]                                                                                                        | yes[^pra]                                       |
-| Import from Proton Pass                              | ZIP, PGP-encrypted ZIP, JSON or CSV, incl. aliases, identities, Wi-Fi, SSH keys (attachments not yet)  | not compared here                                                                                        | ZIP or JSON; no passkeys or attachments, PGP-encrypted exports refused[^bwi]                                             | —                                               |
+|                                                      | PaoPass                                                                                                                                                                                                                                                                | 1Password                                                                                                | Bitwarden / vaultwarden                                                                                                                                                                                                                              | Proton Pass                                     |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| Hosting                                              | **your Cloudflare account, free tier** (you pay for a domain)                                                                                                                                                                                                          | 1Password's servers                                                                                      | Bitwarden's cloud, or your own server                                                                                                                                                                                                                | Proton's servers                                |
+| Login protocol                                       | **OPAQUE (RFC 9807)**: the server never receives the password or a hash of it, and never hands out a salt that would allow precomputed guessing                                                                                                                        | SRP[^1p]                                                                                                 | a hash derived from the master password is sent to the server[^bw]                                                                                                                                                                                   | SRP[^pr]                                        |
+| Secret Key mixed into key derivation                 | **yes**, 128 bits, never sent to the server: a stolen database can't be cracked by guessing passwords                                                                                                                                                                  | **yes**: the origin of this design[^1p]                                                                  | no                                                                                                                                                                                                                                                   | no                                              |
+| Key sharing between people                           | **post-quantum hybrid X-Wing (ML-KEM-768 + X25519)**                                                                                                                                                                                                                   | public-key encryption[^1p]                                                                               | RSA[^bw]                                                                                                                                                                                                                                             | OpenPGP[^pr]                                    |
+| Ciphertexts bound to vault, item and version         | **yes**: a server swap or rollback is detected on devices that have seen the newer version                                                                                                                                                                             | not compared here                                                                                        | affected by binding attacks shown by Scarlata et al.[^sc]; see Bitwarden's response[^bwe]                                                                                                                                                            | not compared here                               |
+| Shared-vault keys checked against a malicious server | **yes, against a server that tampers with data**: owner-signed manifest and safety numbers; a vault stays read-only until you confirm its owner. A server that also changes the web vault's code can defeat it, unless both people read their numbers in the extension | not by design: "a malicious or compromised 1Password server [could] provide dishonest public keys"[^1pk] | a fingerprint phrase an admin compares when confirming a member[^bwf]; the organisation key itself unauthenticated (attacks BW08/BW09 in Scarlata et al.[^sc]); Bitwarden reports 7 of 10 issues resolved or being fixed, 3 accepted by design[^bwe] | not compared here                               |
+| Device-bound sessions (a copied token is useless)    | **yes**, DPoP-style request proofs                                                                                                                                                                                                                                     | not compared here                                                                                        | not described in its security white paper[^bw]                                                                                                                                                                                                       | not described in its public security model[^pr] |
+| E-mail aliases                                       | **on your own domain**, 500 per person by default (configurable)                                                                                                                                                                                                       | not compared here                                                                                        | through third-party alias services                                                                                                                                                                                                                   | 10 on Free, unlimited on paid plans[^prp]       |
+| TOTP codes                                           | included                                                                                                                                                                                                                                                               | included                                                                                                 | Premium on Bitwarden's cloud[^bwp]; free on vaultwarden                                                                                                                                                                                              | 3 items on Free, unlimited on paid plans[^prp]  |
+| File attachments                                     | included (Cloudflare R2, 10 GB free)                                                                                                                                                                                                                                   | included                                                                                                 | Premium on Bitwarden's cloud[^bwp]; free on vaultwarden                                                                                                                                                                                              | paid plans[^prp]                                |
+| Breach check                                         | passwords, by k-anonymity (Have I Been Pwned)                                                                                                                                                                                                                          | included                                                                                                 | data breach report free; password reports Premium[^bwr]                                                                                                                                                                                              | Dark Web Monitoring on paid plans[^prp]         |
+| Share a secret by link                               | text Sends                                                                                                                                                                                                                                                             | not compared here                                                                                        | text Send free, file Send Premium[^bwp]                                                                                                                                                                                                              | secure links on paid plans[^prp]                |
+| **Phone apps with autofill**                         | **no**: an installable web vault, copy and paste                                                                                                                                                                                                                       | yes                                                                                                      | yes                                                                                                                                                                                                                                                  | yes                                             |
+| **Passkeys**                                         | **no**: imported passkeys are kept as references only                                                                                                                                                                                                                  | yes                                                                                                      | yes                                                                                                                                                                                                                                                  | yes                                             |
+| **Browser extension from the stores**                | **no**: you build it, or have Mozilla sign it for your own use                                                                                                                                                                                                         | yes                                                                                                      | yes                                                                                                                                                                                                                                                  | yes                                             |
+| **External security audit**                          | **none yet**                                                                                                                                                                                                                                                           | yes[^1pa]                                                                                                | yes, yearly[^bwa]                                                                                                                                                                                                                                    | yes[^pra]                                       |
+| Import from Proton Pass                              | ZIP, PGP-encrypted ZIP, JSON or CSV, incl. aliases, identities, Wi-Fi, SSH keys (attachments not yet)                                                                                                                                                                  | not compared here                                                                                        | ZIP or JSON; no passkeys or attachments, PGP-encrypted exports refused[^bwi]                                                                                                                                                                         | —                                               |
 
 Competitor cells were checked against the vendors' public pages on 2026-11-29; cells without a
 footnote are features the vendor lists on its own site, and "not compared here" means we did not
@@ -76,6 +78,8 @@ keeps your vault in a local file and has no server to trust at all.
 [^1p]: 1Password, [Secret Key security](https://support.1password.com/secret-key-security/) ("128 bits of entropy… combined to create the full encryption key") and [Security](https://1password.com/security) ("Secure Remote Password"); sharing is described in the [1Password security design white paper](https://agilebits.github.io/security-design/).
 
 [^1pk]: 1Password, [response to the ETH Zurich review](https://1password.com/blog/eth-zurich-zero-knowledge-malicious-server-review), quoting its white paper.
+
+[^bwf]: Bitwarden, [Account fingerprint phrase](https://bitwarden.com/help/fingerprint-phrase/).
 
 [^bwe]: Bitwarden, [response to the ETH Zurich audit](https://bitwarden.com/en-gb/blog/security-through-transparency-eth-zurich-audits-bitwarden-cryptography.md).
 
@@ -106,15 +110,19 @@ keeps your vault in a local file and has no server to trust at all.
 - **The web vault trusts your server for its code.** Like every web vault, it runs the JavaScript
   your server sends. Whoever controls the server, its Cloudflare account or Cloudflare itself can
   change that code and read what you unlock in it. The browser extension doesn't have this
-  problem, because its code doesn't come from the server; on phones there is no extension.
+  problem, because its code doesn't come from the server; on phones there is no extension. Shared
+  vaults are the exception: the safety numbers people compare, and invite links, come from
+  whichever client each person uses, so read them in the extension when you can.
   Details: [threat model](docs/threat-model.md#malicious-web-vault-javascript).
 - **No store-published extension.** You build it from this repository, or have Mozilla sign it for
-  your own use. It doesn't update itself.
+  your own use. It doesn't update itself, but it tells you when your server needs a newer one.
+- **Your domain is part of every login.** Keep it renewed: moving to another domain means everyone
+  signs up again and imports their export ([backup-restore](docs/security/backup-restore.md)).
 - **No passkeys, no emergency access, no external audit.**
 - **Each new device of a family member compares a safety number** with the owner of a shared vault
   before it can save there (the invite link does this for the first device).
 - **Attachments are not imported** from Proton Pass yet.
-- **One maintainer.** See [If this project stops](#if-this-project-stops).
+- **One maintainer.** See [If this project stops](#if-this-project-or-its-administrator-stops).
 
 If nobody in your family is comfortable running a few `pnpm` commands and the Cloudflare
 dashboard once in a while, Bitwarden, Proton Pass or 1Password will serve you better.
@@ -149,9 +157,9 @@ young codebase, so judge it by what you can check, not by its size.
   e-mail aliases, expiring Send links, guided import from Proton Pass, Bitwarden and browsers.
 - **Your data, your exit**: encrypted export with attachment files, which you can decrypt without
   any server (`pnpm run decrypt-export`, format in [crypto-spec §6](docs/crypto-spec.md)), and an
-  export in Bitwarden's unencrypted JSON format, which Bitwarden imports and which
-  [Proton Pass](https://proton.me/support/pass-import-bitwarden) and
-  [KeePassXC](https://github.com/keepassxreboot/keepassxc/pull/9815) list as an import source. No
+  export in Bitwarden's unencrypted JSON format, which Bitwarden and
+  [KeePassXC](https://github.com/keepassxreboot/keepassxc/pull/9815) import
+  ([Proton Pass](https://proton.me/support/pass-import-bitwarden) imports its logins and notes). No
   telemetry.
   Besides your server, the clients call only Have I Been Pwned (five characters of a hash), and
   Cloudflare Turnstile if you turn bot protection on ([network calls](docs/threat-model.md#network-calls)).
@@ -221,39 +229,34 @@ your Worker like any forwarded e-mail. See [docs/threat-model.md](docs/threat-mo
 Requirements: Node 22+, pnpm, a Cloudflare account with a domain.
 
 ```sh
-corepack enable                              # pnpm, at the version in package.json
+corepack enable                              # pnpm at the version in package.json (Node 25+: npm i -g corepack first)
 git clone https://github.com/phrbarbosa/paopass && cd paopass
 pnpm install
 npx wrangler login
 pnpm --filter @paopass/server run setup     # interactive: domain, D1, secrets, deploy
 ```
 
-Open `https://<your domain>`: a new server opens on **Create account** with _This is the first
-account on this server_ ticked. Paste the setup token (printed at the end of the setup and saved
-to `~/paopass-setup-token-<your domain>.txt`; `run bootstrap` makes a new one), save the
-**Emergency Kit**, then run `pnpm --filter @paopass/server run bootstrap --done`. Move
-`apps/server/instance-secrets-<your domain>.json` (written by the setup) to offline storage: without
-it the instance can't be restored. Invite your family from
-**Settings → Family & invites**. Full guide: [docs/self-host.md](docs/self-host.md). Migrating
+Then:
+
+1. Open `https://<your domain>`: a new server opens on **Create account** with _This is the first
+   account on this server_ ticked.
+2. Paste the setup token (printed at the end of the setup and saved to
+   `~/paopass-setup-token-<your domain>.txt`; `run bootstrap` makes a new one) and save the
+   **Emergency Kit**.
+3. Run `pnpm --filter @paopass/server run bootstrap --done`.
+4. **Move `apps/server/instance-secrets-<your domain>.json` to offline storage.** Without it the
+   instance can't be restored.
+5. Invite your family from **Settings → Family & invites**.
+
+Full guide: [docs/self-host.md](docs/self-host.md). Migrating
 from Proton Pass: [docs/migrate-proton.md](docs/migrate-proton.md). Backups:
 [docs/security/backup-restore.md](docs/security/backup-restore.md) (`pnpm run backup`).
 
 ## Development
 
-```sh
-pnpm install                                                                 # also installs git hooks (lefthook)
-pnpm --silent --filter @paopass/server run gen-secrets > apps/server/.dev.vars
-pnpm --filter @paopass/server run db:local
-pnpm --filter @paopass/web build && pnpm --filter @paopass/server run dev    # http://localhost:8787
-pnpm --filter @paopass/extension run dev                                     # extension with hot reload
-
-pnpm run ci           # quick gate: config, format, lint, i18n, types, tests, secrets, SCA, SAST, Actions
-pnpm run ci:full      # + builds, reproducibility, SBOM, licenses, web-ext, e2e + axe, ZAP, mutation (needs Docker)
-pnpm run report       # regenerate docs/security/report.md and the badges above
-pnpm run audit:prod <host>   # low-intensity external check of a deployed instance (TLS, headers, guards, DNS, mail)
-```
-
-How to propose a change: [CONTRIBUTING.md](CONTRIBUTING.md).
+Local setup, tests and the pipeline (`pnpm run ci`, `pnpm run ci:full`): [CONTRIBUTING.md](CONTRIBUTING.md).
+Check a deployed instance from outside with `pnpm run audit:prod <host>`, and compare the web
+vault it serves with your own build with `pnpm run verify-served <origin> <build dir>`.
 
 ## Free-tier budget
 
@@ -265,11 +268,14 @@ You pay for a domain.
 The server never runs a heavy KDF (Argon2id runs on your device), so requests stay within the
 10 ms CPU limit. Security features add a few writes per change (replay cache, audit chain).
 
-## If this project stops
+## If this project, or its administrator, stops
+
+For a family, the likelier risk is the one person who runs the instance: do the four steps in
+[Family continuity](docs/self-host.md#family-continuity) before everyone relies on it.
 
 Your instance keeps running in your Cloudflare account: nothing phones home and nothing depends on
 the maintainer. Export your vault (Settings → Import & export) to the Bitwarden-compatible format
-and import it into Bitwarden, Proton Pass or KeePassXC. That format has no attachment files: keep
+and import it into Bitwarden or KeePassXC (Proton Pass takes its logins and notes). That format has no attachment files: keep
 them with the encrypted export (up to 100 MiB of files; download larger ones from each item),
 which decrypts without any server (`pnpm run decrypt-export <file> --files <dir>`). The code is AGPL, so anyone can fork it. There would be no more security fixes, so
 plan to move within a few months.

@@ -8,8 +8,9 @@ request.
 
 ## Set up
 
-Node 22+, pnpm (the version in `package.json` → `packageManager`), and Docker for the full
-pipeline.
+Node 22+, pnpm (the version in `package.json` → `packageManager`), and Docker: the pre-commit
+secret scan (gitleaks) runs in Docker and refuses the commit without it, and the full pipeline's
+scanners need it too.
 
 ```sh
 pnpm install                                                    # also installs the git hooks (lefthook)

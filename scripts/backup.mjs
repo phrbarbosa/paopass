@@ -10,9 +10,10 @@
 import { execFileSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { stdin, stdout } from "node:process";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { parseJsonc } from "./jsonc.mjs";
 import { backupName, parseBackupArgs } from "./lib/backup-args.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -53,13 +54,13 @@ if (args.mode === "decrypt") {
   if (existsSync(out)) throw new Error(`${out} already exists; not overwriting it (move or delete it first)`);
   writeFileSync(out, sql, { mode: 0o600, flag: "wx" });
   console.log(`decrypted → ${out}`);
-  console.log(`restore: cd apps/server && npx wrangler d1 execute DB --remote --file ${resolve(out)} -c wrangler.production.jsonc`);
+  console.log("restore: load it into a NEW, empty database (docs/security/backup-restore.md, procedure B), never over the live one.");
   process.exit(0);
 }
 
 const cfg = join(server, "wrangler.production.jsonc");
 if (!existsSync(cfg)) throw new Error("apps/server/wrangler.production.jsonc not found (run the setup script first)");
-const db = JSON.parse(readFileSync(cfg, "utf8")).d1_databases[0].database_name;
+const db = parseJsonc(readFileSync(cfg, "utf8")).d1_databases[0].database_name;
 const pw = await askHidden("Choose a backup passphrase (min. 12 characters): ");
 if (pw.length < 12) throw new Error("passphrase too short");
 if ((await askHidden("Repeat it: ")) !== pw) throw new Error("passphrases don't match");

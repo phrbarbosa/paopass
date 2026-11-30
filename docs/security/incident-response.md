@@ -64,12 +64,12 @@ purged; that is expected.
 
 ## Triage
 
-| Severity | Examples                                                                                                                                                                   | Act within |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| Critical | Unknown deployment or secret change on the Cloudflare account; web vault serving code that doesn't match a release; owner or admin account takeover; `TOKEN_KEY` disclosed | now        |
-| High     | A user's account used from an unknown device; `session.refresh_reuse`; unexpected `recovery.used` or `password.changed`; broken activity chain; leaked D1 export           | hours      |
-| Medium   | Sustained `ratelimit.hit` on one account; repeated `login.2fa_failure`; quota exhaustion (instance unavailable)                                                            | 1 day      |
-| Low      | Isolated failed logins; spam to an alias                                                                                                                                   | routine    |
+| Severity | Examples                                                                                                                                                                                                                                 | Act within |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| Critical | Unknown deployment or secret change on the Cloudflare account; web vault serving code that doesn't match a release; a member reports that an owner's safety number doesn't match; owner or admin account takeover; `TOKEN_KEY` disclosed | now        |
+| High     | A user's account used from an unknown device; `session.refresh_reuse`; unexpected `recovery.used` or `password.changed`; broken activity chain; leaked D1 export                                                                         | hours      |
+| Medium   | Sustained `ratelimit.hit` on one account; repeated `login.2fa_failure`; quota exhaustion (instance unavailable)                                                                                                                          | 1 day      |
+| Low      | Isolated failed logins; spam to an alias                                                                                                                                                                                                 | routine    |
 
 Questions to answer first: _Which accounts? Since when? Which component: one user's device, an
 account, the Worker code, the Cloudflare account? Is it still happening?_
@@ -79,7 +79,7 @@ account, the Worker code, the Cloudflare account? Is it still happening?_
 Before changing anything (it takes a minute):
 
 ```sh
-npx wrangler d1 time-travel info paopass $CFG            # note the current bookmark: you can return to this exact state
+npx wrangler d1 time-travel info DB $CFG                 # note the current bookmark: you can return to this exact state
 npx wrangler d1 export DB --remote $CFG --output incident-$(date +%F-%H%M).sql   # contains e-mails/IPs: encrypt it
 npx wrangler deployments list $CFG                      # which versions were deployed, when, by whom
 npx wrangler secret list $CFG                           # secret names only (values can't be read)
@@ -104,7 +104,7 @@ statements above.
 
 ### A user's account or device is compromised
 
-1. In the web vault, the user (or you) revokes the device: Settings → Security → Devices → revoke (needs the
+1. In the web vault, the user (or you) revokes the device: Settings → Security → Signed-in devices → Sign out (needs the
    master password). If the user can't, disable the account: Settings → Family & invites → Disable
    (admins and owner; step-up required). This ends all its sessions immediately.
 2. SQL fallback (e.g. the owner account itself, which no one can disable through the UI):
@@ -160,6 +160,22 @@ Follow "rotation without the old value" in [key-management.md](key-management.md
 `TOKEN_KEY`, no `TOKEN_KEY_PREVIOUS`, remove TOTP (`DELETE FROM twofa`) so users re-enrol with new
 seeds, revoke all sessions, notify TOTP users.
 
+### A safety number doesn't match
+
+A member pressed **They don't match** (web vault or extension) and told you.
+
+1. On a call, the owner reads Settings → Account → Safety number, preferably in the extension
+   (Settings → Your safety number), whose code doesn't come from the server. The member reads the
+   number in the Verify dialog (web) or the Shared vaults view (extension) and checks the e-mail
+   shown is the owner's.
+2. Have the member compare again from a second device. A match there points to the first
+   device's stored pins, not to the server.
+3. If the numbers still differ, the server is presenting keys the owner didn't make: nobody
+   confirms, and nobody saves in that vault; items that appear there may be the server's.
+4. Preserve evidence (above) and follow [Bad or malicious deployment](#bad-or-malicious-deployment)
+   and [Cloudflare account compromise](#cloudflare-account-compromise): `wrangler deployments
+list`, the Cloudflare audit log, recent D1 changes to that user's public keys.
+
 ### Bad or malicious deployment
 
 ```sh
@@ -179,16 +195,16 @@ pnpm --filter @paopass/server run deploy
 Until the first tagged release, "known good" is a commit you verified yourself. Check what
 browsers are being served against a release tarball or, without one, against your own
 reproducible build of the same commit and brand (`pnpm run repro` writes it to
-`reports/repro/run1/`; use that folder as `rel` below):
+`reports/repro/run1/web`). From the repository root:
 
 ```sh
-origin=https://pass.example.com
-mkdir -p rel && tar -xzf paopass-web-<tag>.tar.gz -C rel   # or: rel=reports/repro/run1
-files="index.html sw.js theme-boot.js $(jq -r '.assets | keys[]' rel/build-info.json)"
-(cd rel && sha256sum $files) > release.sha256
-for f in $files; do printf '%s  %s\n' "$(curl -fsS "$origin/$f" | sha256sum | cut -d' ' -f1)" "$f"; done > served.sha256
-diff release.sha256 served.sha256 && echo "served files match the release"
+mkdir -p rel && tar -xzf paopass-web-<tag>.tar.gz -C rel     # or skip this and use reports/repro/run1/web
+pnpm run verify-served https://pass.example.com rel        # every file in build-info.json, the JS bundles included
 ```
+
+It prints `DIFFERS` or `MISSING` for each file that doesn't match and exits non-zero; a
+`build-info.json` without a file list is refused rather than read as a match
+(`scripts/lib/verify-served.test.mjs` checks this against a tampered bundle).
 
 This only proves what _you_ were served; a malicious server can target individual users. If the
 web vault served foreign code, treat every user who unlocked in the web vault during that window as

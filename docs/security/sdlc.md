@@ -143,9 +143,10 @@ clean output directories with `SOURCE_DATE_EPOCH` set to the commit time, `TZ=UT
 and compares the SHA-256 of every file; any difference fails, and the hashes are written to
 `reports/repro/hashes.json`. The web vault also publishes `/build-info.json` with the commit and
 the SHA-256 of each bundled asset (`apps/web/vite/build-info.ts`), so a served instance can be
-compared with a release (procedure in [incident-response.md](incident-response.md#bad-or-malicious-deployment)).
-`index.html` and the files in `apps/web/public/` (e.g. `sw.js`) are not listed in
-`build-info.json`; compare them directly.
+compared with a release or your own build: `pnpm run verify-served <origin> <build dir>`
+([incident-response.md](incident-response.md#bad-or-malicious-deployment)). `build-info.json`
+lists every file of the build except itself, `index.html` and the `public/` files (e.g. `sw.js`)
+included.
 
 A custom brand changes the output; verify a branded instance against your own reproducible build
 of the same commit and brand directory.
@@ -156,23 +157,36 @@ of the same commit and brand directory.
 
 1. Clean install (`--frozen-lockfile`) with the package-manager cache disabled (no cache poisoning
    into release builds).
-2. `pnpm run repro` (the release is built twice and must match).
-3. `scripts/release/package.mjs`: deterministic web-vault tarball (sorted, fixed mtime/owner),
+2. `pnpm run ci:full`: the whole security pipeline must pass.
+3. `pnpm run check-report`: the committed security report and README badges come from a clean run
+   of this code, with only documentation changed since.
+4. `pnpm run repro` (the release is built twice and must match).
+5. `scripts/release/package.mjs`: deterministic web-vault tarball (sorted, fixed mtime/owner),
    extension zips for Chrome and Firefox, CycloneDX SBOM (Syft, pinned), `SHA256SUMS`, release notes.
-4. `actions/attest-build-provenance`: SLSA build provenance for every artifact, signed through
+6. `actions/attest-build-provenance`: SLSA build provenance for every artifact, signed through
    Sigstore with the workflow's OIDC identity (verify with `gh attestation verify <file> --repo
 phrbarbosa/paopass`). This is GitHub-hosted provenance in the style of SLSA Build Level 2; we do
    not claim Level 3.
-5. `gh release create --verify-tag` publishes the artifacts.
+7. `gh release create --verify-tag` publishes the artifacts.
 
-The release workflow runs the full security pipeline (`pnpm run ci:full`), checks that the
-committed security report and README badges come from a clean run of this code
-(`pnpm run check-report`: only documentation may have changed since), and runs the
-reproducibility check before it packages anything, so a tag that fails them produces no release.
+A tag that fails any step produces no release. Order for a release: clean tree →
+`pnpm run ci:full` → `pnpm run report` → commit the report → tag.
+
+### Before making the repository public
+
+Making the repository public can't be undone (forks and caches stay), so these come first, in
+order:
+
+1. Enable **private vulnerability reporting** (Settings → Security): SECURITY.md's only channel
+   depends on it.
+2. `pnpm run ci:full`, `pnpm run report`, commit, then `pnpm run check-report` must pass.
+3. Enable secret scanning with push protection and Dependabot alerts.
+4. Decide what the commit history shows (author e-mails are public once the repository is).
 
 **Gaps**: no release has been tagged yet; extension packages are not signed by the browser stores
 (operators build them, or sign the Firefox build as unlisted); there is no in-browser verification
-of the web-vault bundle (Settings → About links the build's file hashes to compare by hand).
+of the web-vault bundle (Settings → About links the build's file hashes; `pnpm run verify-served`
+compares them from outside).
 
 <a id="branch-protection"></a>
 
@@ -182,7 +196,8 @@ Recommended settings for `main`; none of them can be enforced from inside the re
 
 - Require pull requests; require the `CI`, `CodeQL` and `Dependency review` checks to pass and the
   branch to be up to date.
-- Require signed commits and linear history; disallow force pushes and deletion.
+- Require linear history; disallow force pushes and deletion. Signed commits: planned; the history
+  so far is unsigned.
 - Require review from a code owner for `packages/core/src/crypto/`, `apps/server/src/lib/`,
   `apps/extension/entrypoints/`, `.github/workflows/` and `pnpm-workspace.yaml` once there is more
   than one maintainer.

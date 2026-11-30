@@ -34,6 +34,12 @@ anything there and tell the administrator: the server may have been changed. The
 signed up with already confirms the person who invited you, on that first device. Signing out of a
 device makes it forget its confirmations.
 
+The browser extension counts as a separate device. Even if you confirmed in the web vault, its
+popup shows **Verify shared vaults**: open it, ask the person to read their number (best from
+their own extension, Settings → **Your safety number**), tick **The numbers match** and press
+**Confirm**. If it differs, press **They don't match**. If the extension can't save a changed
+password there yet, choose **Save in my personal vault instead** so it isn't lost.
+
 ## A new phone or computer
 
 On a device where you are signed in: **Settings → Security → Add a device**. It shows a code
@@ -54,6 +60,8 @@ turned off, so set it up again. Your data stays.
 - **Can see**: your e-mail, how many items and files you have, their sizes and when they changed,
   which shared vaults you are in, your e-mail aliases, your device names, and the IP address,
   country and browser of each sign-in.
+- **Can** disable or delete your account at any time. Your own encrypted export is what keeps your
+  passwords yours: make one now and then.
 - **Could, by changing the server**, change the code of the web vault and capture what you type
   there. A changed server can't do this in the extension, because the extension's code doesn't
   come from the server; but whoever built and installed your extension (usually the
@@ -67,13 +75,17 @@ turned off, so set it up again. Your data stays.
 - **Download encrypted export** (`.ppx`): every item you can read, the Trash included, and your
   attachment files up to 100 MiB in total (keep **Include attachment files** ticked; download
   larger files from each item). Sends, the activity log and account settings are not included.
-  It is protected by a password you choose and can be imported into any PaoPass server; someone
-  technical can also open it without any server (`decrypt-export` in the source code).
-- **Export for another password manager**: a file in Bitwarden's format, which Bitwarden, Proton
-  Pass and KeePassXC can import. It has no attachment files and is not encrypted: delete it after
-  use.
+  Files in vaults other people own that can't be downloaded are left out and listed after the
+  export. It is protected by a password you choose and can be imported into any PaoPass server;
+  someone technical can also open it without any server (`decrypt-export` in the source code).
+- **Export for another password manager**: a file in Bitwarden's format, which Bitwarden and
+  KeePassXC import (Proton Pass takes its logins and notes). It has no attachment files and is not
+  encrypted: delete it after use.
 
-Make an encrypted export once in a while and keep it with your Emergency Kit.
+Every export asks for your master password first.
+
+Make an encrypted export once in a while, keep it on a USB stick with your Emergency Kit, and write
+its export password on the kit.
 
 ## Security e-mails
 

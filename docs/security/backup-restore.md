@@ -7,16 +7,17 @@ from the repository root and writes to `backups/` there (`../../backups/` from `
 
 ## What makes up an instance
 
-| Component                           | Needed to restore?                        | How to back it up                                                                            |
-| ----------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------- |
-| D1 database                         | Yes                                       | Time Travel (automatic) + encrypted export (`pnpm run backup`)                               |
-| R2 bucket `paopass-files`           | Yes, if attachments are enabled           | S3-compatible copy (rclone)                                                                  |
-| `OPAQUE_SERVER_SETUP`               | **Yes. Without it nobody can log in.**    | Offline copy made at setup time ([key-management.md](key-management.md#opaque_server_setup)) |
-| `TOKEN_KEY`                         | For TOTP seeds only                       | Offline copy; without it TOTP users must re-enrol                                            |
-| Instance domain (`INSTANCE_ORIGIN`) | **Yes. Must stay the same.**              | Keep the domain                                                                              |
-| `wrangler.production.jsonc`         | Convenient                                | Copy it (no secrets inside)                                                                  |
-| Durable Object storage              | No (rate-limit counters, used ticket ids) | —                                                                                            |
-| Users' devices                      | Independent copies                        | Each user's encrypted export (Settings → Import & export)                                    |
+| Component                                   | Needed to restore?                        | How to back it up                                                                            |
+| ------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------- |
+| D1 database                                 | Yes                                       | Time Travel (automatic) + encrypted export (`pnpm run backup`)                               |
+| R2 bucket `paopass-files`                   | Yes, if attachments are enabled           | S3-compatible copy (rclone)                                                                  |
+| `OPAQUE_SERVER_SETUP`                       | **Yes. Without it nobody can log in.**    | Offline copy made at setup time ([key-management.md](key-management.md#opaque_server_setup)) |
+| `TOKEN_KEY`                                 | For TOTP seeds only                       | Offline copy; without it TOTP users must re-enrol                                            |
+| Instance domain (`INSTANCE_ORIGIN`)         | **Yes. Must stay the same.**              | Keep the domain                                                                              |
+| `wrangler.production.jsonc`                 | Convenient                                | Copy it (no secrets inside)                                                                  |
+| `apps/extension/.gecko-id`, `.sign-counter` | For Firefox users                         | Copy them: Firefox only updates an add-on from a build with the same ID                      |
+| Durable Object storage                      | No (rate-limit counters, used ticket ids) | —                                                                                            |
+| Users' devices                              | Independent copies                        | Each user's encrypted export (Settings → Import & export)                                    |
 
 The instance origin is bound into every OPAQUE registration (crypto-spec §3.3) and is the
 WebAuthn relying party, so **a restore onto a different domain makes every login fail**, even with
@@ -43,8 +44,8 @@ paid plans). It is the fastest way back from a bad migration, a mistaken deletio
 long as you notice within the window.
 
 ```sh
-npx wrangler d1 time-travel info paopass -c wrangler.production.jsonc                      # current bookmark (note it first)
-npx wrangler d1 time-travel info paopass --timestamp=2026-11-28T09:00:00Z -c wrangler.production.jsonc
+npx wrangler d1 time-travel info DB -c wrangler.production.jsonc                           # current bookmark (note it first)
+npx wrangler d1 time-travel info DB --timestamp=2026-11-28T09:00:00Z -c wrangler.production.jsonc
 npx wrangler d1 time-travel restore DB --timestamp=2026-11-28T09:00:00Z -c wrangler.production.jsonc
 npx wrangler d1 time-travel restore DB --bookmark=<bookmark noted before> -c wrangler.production.jsonc   # undo
 ```
@@ -183,12 +184,12 @@ A restore brings back the **old security state** together with the old data:
 
 ## Restore drills
 
-| Drill              | How often    | Steps                                                                                                                                                                                                                                        | Proves                                        |
-| ------------------ | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| Backup readability | Every backup | Decrypt the file; check the SQL contains the `CREATE TABLE` statements and your `users` rows. Delete the plaintext.                                                                                                                          | Passphrase and file are good                  |
-| Data restore       | Quarterly    | Load the decrypted SQL into a local database (`npx wrangler d1 execute DB --local --file …`) and compare `SELECT COUNT(*)` of `users`, `items`, `attachments` with production; spot-check that every `attachments.id` exists in the R2 copy. | Backup completeness                           |
-| Full procedure     | Yearly       | On a throwaway instance (its own domain, e.g. `drill.example.com`): create an account and items, back up D1 + R2, delete the database and bucket contents, restore with procedure B, log in.                                                 | You can execute B under pressure              |
-| Secrets custody    | Yearly       | Check that the offline copies of `OPAQUE_SERVER_SETUP` and `TOKEN_KEY` exist and are readable. Cloudflare never shows secret values, so the only end-to-end test is the full-procedure drill done with copies kept the same way.             | The restore isn't blocked by a missing secret |
+| Drill              | How often    | Steps                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Proves                                        |
+| ------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| Backup readability | Every backup | Decrypt the file; check the SQL contains the `CREATE TABLE` statements and your `users` rows. Delete the plaintext.                                                                                                                                                                                                                                                                                                                                                                                                 | Passphrase and file are good                  |
+| Data restore       | Quarterly    | Load the decrypted SQL into a local database (`npx wrangler d1 execute DB --local --file …`) and compare `SELECT COUNT(*)` of `users`, `items`, `attachments` with production; spot-check that every `attachments.id` exists in the R2 copy.                                                                                                                                                                                                                                                                        | Backup completeness                           |
+| Full procedure     | Yearly       | In a **separate Cloudflare account** (free) and a **separate clone** of the repository, never your production account or checkout: setup uses the Worker `paopass` and bucket `paopass-files` in whichever account you are logged in to, and writes `wrangler.production.jsonc` in the clone. Run `npx wrangler whoami` first, then setup with its own domain (e.g. `drill.example.com`), create an account and items, back up D1 + R2, empty that account's database and bucket, restore with procedure B, log in. | You can execute B under pressure              |
+| Secrets custody    | Yearly       | Check that the offline copies of `OPAQUE_SERVER_SETUP` and `TOKEN_KEY` exist and are readable. Cloudflare never shows secret values, so the only end-to-end test is the full-procedure drill done with copies kept the same way.                                                                                                                                                                                                                                                                                    | The restore isn't blocked by a missing secret |
 
 A local database can't be used to log in with production accounts: the local origin differs from
 `INSTANCE_ORIGIN`, which is bound into every OPAQUE record. Data checks work; login checks need the
