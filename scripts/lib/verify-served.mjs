@@ -1,6 +1,15 @@
 // Compares what an instance serves with a build you trust (a release, or your own reproducible
 // build of the same commit and brand). Used by `pnpm run verify-served`.
 
+import { timingSafeEqual } from "node:crypto";
+
+/** Equal hex digests (constant time; these are public hashes, but it costs nothing). */
+function sameHash(a, b) {
+  const x = Buffer.from(a, "hex");
+  const y = Buffer.from(b, "hex");
+  return x.length === y.length && x.length > 0 && timingSafeEqual(x, y);
+}
+
 /** The URL path an instance serves a build file at: index.html files are served as their folder. */
 export function servedPath(name) {
   return name.replace(/(^|\/)index\.html$/, "$1");
@@ -26,9 +35,7 @@ export async function compareServed(expected, servedHash) {
   for (const { name, hash } of expected) {
     const got = await servedHash(name);
     if (got === null) missing.push(name);
-    // Public hashes of public files: a timing difference reveals nothing.
-    // eslint-disable-next-line security/detect-possible-timing-attacks
-    else if (got !== hash) differ.push(name);
+    else if (!sameHash(got, hash)) differ.push(name);
   }
   return { checked: expected.length, differ, missing };
 }
