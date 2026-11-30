@@ -1,5 +1,9 @@
 /**
- * Generates packages/core/test/fixtures/device-state-v1.json ONCE, with the v1 code as it is deployed.
+ * Generates packages/core/test/fixtures/device-state-v1.json ONCE: synthetic state in the shape
+ * written since ae54c3f, built by hand from the crypto primitives (not by running a client), with
+ * `keyPins` and `confirmed`. Devices installed before that commit (the code deployed at bcfce71)
+ * never wrote those two fields: their shape is frozen separately, from that commit's own client,
+ * in device-state-v1-legacy.json (scripts/gen-device-state-legacy.ts).
  *
  *   node --experimental-transform-types packages/core/scripts/gen-device-state.ts
  *

@@ -39,6 +39,8 @@ paths = [
   '''packages/core/test/fixtures/v1-golden\.json''',
   # Frozen device state: synthetic accounts and keys generated for the test.
   '''packages/core/test/fixtures/device-state-v1\.json''',
+  # The same, as bcfce71's client wrote it on a throwaway local instance (tokens of a server that no longer exists).
+  '''packages/core/test/fixtures/device-state-v1-legacy\.json''',
 ]
 regexes = [
   '''PP1-00000-00000-00000-00000-00000-0000''',
