@@ -54,7 +54,8 @@
   async function logout() {
     const ok = await confirmAction({
       title: t("Sign out of this device?"),
-      message: t("You'll need your master password and Secret Key to sign in here again."),
+      // Owner confirmations of shared vaults live on this device and go with it.
+      message: t("account.logoutWarn"),
       confirmLabel: t("Sign out"),
     });
     if (ok) await logoutNow();

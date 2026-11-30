@@ -62,6 +62,13 @@ describe("shared-vault owner and link wording", () => {
     );
   });
 
+  it("signing out warns that owner confirmations are forgotten", () => {
+    expect(DICTS.en.logoutConfirm).toBe("Click again to sign out (you'll compare shared-vault safety numbers again)");
+    expect(DICTS["pt-BR"].logoutConfirm).toBe(
+      "Clique de novo para sair (você vai comparar de novo os números de segurança dos cofres compartilhados)",
+    );
+  });
+
   it("asks before linking a login that has no website yet", () => {
     setLang("en");
     expect(t("site.askNoSite", { page: "intranet.acme.example", title: "Acme intranet" })).toBe(

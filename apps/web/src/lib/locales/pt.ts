@@ -765,8 +765,8 @@ export const pt: Record<string, string> = {
     "Você é dono de um cofre compartilhado com outras pessoas. Remova-as ou exclua o cofre antes.",
   "You'll need it to open the file. It isn't your master password.":
     "Você vai precisar dela para abrir o arquivo. Não é a sua senha mestra.",
-  "You'll need your master password and Secret Key to sign in here again.":
-    "Você vai precisar da senha mestra e da Secret Key para entrar aqui de novo.",
+  "account.logoutWarn":
+    "Você vai precisar da senha mestra e da Secret Key para entrar aqui de novo. Também vai comparar de novo os números de segurança dos cofres que outras pessoas compartilham com você.",
   "You've reached your storage limit.": "Você atingiu seu limite de armazenamento.",
   "Your account in five minutes (guide)": "Sua conta em cinco minutos (guia)",
   "Your account": "Sua conta",

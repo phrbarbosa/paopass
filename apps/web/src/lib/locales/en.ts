@@ -74,6 +74,8 @@ export const en: Record<string, string> = {
   "vault.deleteWarn": "All items in this vault are deleted for everyone who has access. This can't be undone.",
   "vault.newExplain": "Use separate vaults to share with different people (e.g. Family, Work).",
   "vault.unverified": "Shared by {email} — not verified yet. Compare safety numbers with them to save here.",
+  "account.logoutWarn":
+    "You'll need your master password and Secret Key to sign in here again. You'll also compare safety numbers again for vaults others share with you.",
   "webauthn.explain":
     "A security key (YubiKey, Titan) or a passkey on your phone or computer can replace the 6-digit code when a new device signs in. It can't be phished.",
   "welcome.setupExplain":
