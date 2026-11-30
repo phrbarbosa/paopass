@@ -572,7 +572,7 @@ export const pt: Record<string, string> = {
   "Share {name}": "Compartilhar {name}",
   "Share “{name}”": "Compartilhar “{name}”",
   "share.compare":
-    "Confirme com {email} (pessoalmente ou por ligação) que o número abaixo é o mesmo que aparece em Configurações → Conta na tela dessa pessoa.",
+    "Confirme com {email} (pessoalmente ou por ligação) que o número abaixo é o mesmo que aparece na extensão do PaoPass dessa pessoa (Configurações → Seu número de segurança) ou, se ela não usa a extensão, no cofre web (Configurações → Conta).",
   "share.compared": "Os números são iguais",
   "share.explain":
     "Cada pessoa recebe a chave do cofre criptografada só para ela. Ao remover alguém, a chave do cofre é trocada automaticamente.",

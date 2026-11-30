@@ -60,7 +60,8 @@ export const en: Record<string, string> = {
   "setup.howto":
     "On the new device, open this server, choose “Use a setup code from another device” and scan the QR code (or paste the code). It contains your e-mail and Secret Key, never your master password.",
   "setup.showExplain": "The code contains your Secret Key. Show it only where nobody else can see the screen.",
-  "share.compare": "Confirm with {email} (in person or on a call) that the number below is the same one they see in Settings → Account.",
+  "share.compare":
+    "Confirm with {email} (in person or on a call) that the number below is the same one they see in their PaoPass extension (Settings → Your safety number) or, if they don't use it, in the web vault (Settings → Account).",
   "share.compared": "The numbers match",
   "share.explain": "Each person gets the vault key encrypted just for them. Removing someone replaces the vault key automatically.",
   "share.nobody": "Everyone on this server already has access. Invite more people first.",
