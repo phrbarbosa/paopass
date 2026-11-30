@@ -7,13 +7,15 @@
 // (Public Suffix List: pass.example.com.br → example.com.br), or --zone for a delegated subzone.
 //
 // Sends about 30 ordinary requests (no brute force, no login attempts, nothing that consumes
-// rate-limit buckets of real accounts) and a few public DNS queries. Writes
+// rate-limit buckets of real accounts; a few more, about 3 MB, when the instance publishes
+// extension packages at /ext/) and a few public DNS queries. Writes
 // reports/prod-audit-<host>.md (gitignored: it describes one instance's configuration).
 // Run it only against an instance you operate.
 import { resolveCaa, resolveMx, resolveTxt } from "node:dns/promises";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import { connect } from "node:tls";
+import { auditExtension } from "./lib/ext-audit.mjs";
 import { zoneOf } from "./lib/zone.mjs";
 
 const args = process.argv.slice(2).filter((a) => a !== "--");
@@ -217,6 +219,11 @@ check(
 );
 const map = await req("/assets/index.js.map");
 check("Disclosure", "no source maps served", (map.headers.get("content-type") ?? "").includes("json") ? "warn" : "pass");
+
+// Extension packages (pnpm run provision-extension), when the instance publishes them: what
+// /ext/index.json and updates.json list is what is served (a few more requests, about 3 MB).
+for (const r of await auditExtension({ base, fetch: (url, init) => fetch(url, { signal: AbortSignal.timeout(30000), ...init }) }))
+  check("Extension", r.name, r.status, r.detail);
 
 // Bot protection (Cloudflare Turnstile on its own origin), when the instance uses it
 if (challengeHost) {
