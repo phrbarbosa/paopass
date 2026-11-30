@@ -2193,6 +2193,41 @@ export class Session {
     return skippedUnverified ? { ...result, skippedUnverified } : result;
   }
 
+  /**
+   * Where "Keep the original vaults" (`mode: "separate"`) puts each vault of an import: `into` an
+   * existing vault, or null for a new one. Vaults marked unverified that `importResult` would skip
+   * are left out (see its `includeUnverified`).
+   */
+  async importTargets(
+    r: ImportResult,
+    opts: { includeUnverified?: boolean } = {},
+  ): Promise<{ name: string; items: number; into: { vaultId: string; name: string } | null }[]> {
+    const out = [];
+    for (const v of r.vaults) {
+      if (!v.items.length || (v.unverified && !opts.includeUnverified)) continue;
+      const x = await this.sameNameVault(v.name);
+      out.push({ name: v.name, items: v.items.length, into: x ? { vaultId: x.id, name: x.name } : null });
+    }
+    return out;
+  }
+
+  /**
+   * A source vault whose name matches one of mine (e.g. Proton's "Personal") goes into it instead
+   * of a duplicate, but only into a vault nobody else can read: my personal vault, or a vault of
+   * mine whose owner-signed manifest lists me alone. A name match must never put an import (and
+   * its files) where other members see it.
+   */
+  private async sameNameVault(name: string): Promise<VaultInfo | undefined> {
+    const key = name.trim().toLowerCase();
+    for (const x of this.vaults()) {
+      if (x.ownerId !== this.userId || this.untrusted.has(x.id) || x.name.trim().toLowerCase() !== key) continue;
+      if (x.kind === "personal" && x.id === this.personalVaultId) return x;
+      const sm = x.kind === "shared" ? await this.manifestValid(this.vaultCaches.get(x.id)!) : null;
+      if (sm && sm.m.members.length === 1 && sm.m.members[0]!.userId === this.userId) return x;
+    }
+    return undefined;
+  }
+
   private async importVaults(
     vaults: ImportResult["vaults"],
     opts: { mode: "separate" | "merge"; targetVaultId?: string; onProgress?: (done: number, total: number) => void },
@@ -2207,11 +2242,7 @@ export class Session {
     let filesNotRestored = 0;
     for (const v of r.vaults) {
       if (!v.items.length) continue;
-      // In "separate" mode, a source vault whose name matches one of ours (e.g. Proton's
-      // "Personal") goes into that vault instead of creating a duplicate.
-      const sameName = this.vaults().find(
-        (x) => x.ownerId === this.userId && !this.untrusted.has(x.id) && x.name.trim().toLowerCase() === v.name.trim().toLowerCase(),
-      );
+      const sameName = opts.mode === "separate" ? await this.sameNameVault(v.name) : undefined;
       const vaultId =
         opts.mode === "merge"
           ? (opts.targetVaultId ??

@@ -847,6 +847,8 @@ export const pt: Record<string, string> = {
   "import.unverifiedSkippedOne": "{n} item de um cofre compartilhado não verificado não foi importado.",
   "import.unverifiedSkipped": "{n} itens de cofres compartilhados não verificados não foram importados.",
   "Import them anyway": "Importar mesmo assim",
+  "into your vault “{name}”": "no seu cofre “{name}”",
+  "a new vault, only yours": "um cofre novo, só seu",
   "import.filesWillUpload": "{n} arquivo(s) anexo(s) ({size}) serão criptografados de novo e enviados junto com os itens.",
   "import.filesNoStorage":
     "Este servidor não guarda anexos: os {n} arquivo(s) ({size}) desta exportação não serão importados. Os itens, sim. Guarde o arquivo de exportação para recuperar os anexos.",

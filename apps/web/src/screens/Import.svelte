@@ -43,6 +43,21 @@
   /** Whether this server stores attachments; asked only when the file carries some. */
   let canAttach = $state<boolean | null>(null);
   let dragging = $state(false);
+  /** Where "Keep the original vaults" puts each vault: an existing one of mine (never a shared one) or a new one. */
+  let targets = $state<Awaited<ReturnType<NonNullable<typeof app.session>["importTargets"]>>>([]);
+  $effect(() => {
+    const r = result;
+    const all = includeUnverified;
+    void app.rev;
+    targets = [];
+    if (!r || !app.session) return;
+    let live = true;
+    app.session
+      .importTargets(r, { includeUnverified: all })
+      .then((x) => live && (targets = x))
+      .catch(() => {});
+    return () => (live = false);
+  });
   const total = $derived((result?.report.items ?? 0) - (includeUnverified ? 0 : (result?.report.unverified?.items ?? 0)));
   const vaults = $derived.by(() => {
     void app.rev;
@@ -237,7 +252,16 @@
           ]}
         />
         {#if mode === "separate"}
-          <p class="muted small">{result.vaults.map((v) => v.name).join(", ")}</p>
+          <ul class="small targets">
+            {#each targets as v, i (i)}
+              <li>
+                <strong>{v.name}</strong> ({tn(v.items, "{n} item", "{n} items")}) →
+                {#if v.into}{t("into your vault “{name}”", {
+                    name: vaultName({ kind: v.into.vaultId === app.session?.personalVaultId ? "personal" : "shared", name: v.into.name }),
+                  })}{:else}{t("a new vault, only yours")}{/if}
+              </li>
+            {/each}
+          </ul>
         {:else}
           <Select label={t("Vault")} bind:value={target} options={vaults.map((v) => ({ value: v.id, label: vaultName(v) }))} />
         {/if}
@@ -258,6 +282,10 @@
 </div>
 
 <style>
+  .targets {
+    margin: 0;
+    padding-left: 1.2rem;
+  }
   .sources {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));

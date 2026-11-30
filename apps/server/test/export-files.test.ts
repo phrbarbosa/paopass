@@ -264,6 +264,39 @@ describe("export with files from a vault shared with a hostile member", () => {
     expect(data.vaults.find((v) => v.name === "Family")).not.toHaveProperty("unverified");
   });
 
+  it("'Keep the original vaults' never puts an import into a shared vault because its name matches", async () => {
+    const { alice, S } = await family();
+    const solo = await alice.createVault("Solo");
+    const note = (title: string) => ({ type: "note", title, createdAt: 0, updatedAt: 0 });
+    const file = {
+      format: "paopass-export",
+      version: 1,
+      exportedAt: 1,
+      vaults: [
+        { name: "family ", items: [note("Meant for my own copy")] },
+        { name: "Solo", items: [note("Into my solo vault")] },
+        { name: "personal", items: [note("Into my personal vault")] },
+      ],
+    };
+    const r = await importFile(utf8(JSON.stringify(file)));
+    const inFamily = () => alice.items().filter((i) => i.vaultId === S).length;
+    const before = inFamily();
+
+    // what the import screen shows before anything is written
+    expect(await alice.importTargets(r)).toEqual([
+      { name: "family ", items: 1, into: null },
+      { name: "Solo", items: 1, into: { vaultId: solo, name: "Solo" } },
+      { name: "personal", items: 1, into: { vaultId: alice.personalVaultId, name: "Personal" } },
+    ]);
+    expect(await alice.importResult(r, { mode: "separate" })).toEqual({ created: 3, trashed: 0 });
+    expect(inFamily()).toBe(before); // nothing landed where the reader and mallory can see it
+    const [copy] = alice.search("meant for my own copy");
+    expect(copy!.vaultId).not.toBe(S);
+    expect(alice.vaults().find((v) => v.id === copy!.vaultId)).toMatchObject({ name: "family ", ownerId: alice.userId, memberCount: 1 });
+    expect(alice.search("into my solo vault")[0]!.vaultId).toBe(solo);
+    expect(alice.search("into my personal vault")[0]!.vaultId).toBe(alice.personalVaultId);
+  });
+
   it("the server lists a vault's attachment sizes to its members only", async () => {
     const { reader, alice, outsider, S } = await family();
     const r = await reader.api.request<{ attachments: { id: string; size: number }[]; more: boolean }>("GET", `/vaults/${S}/attachments`);
