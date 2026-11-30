@@ -17,7 +17,7 @@ pnpm install                                                    # also installs 
 pnpm --silent --filter @paopass/server run gen-secrets > apps/server/.dev.vars
 pnpm --filter @paopass/server run db:local
 pnpm --filter @paopass/web build && pnpm --filter @paopass/server run dev   # http://localhost:8787
-pnpm --filter @paopass/web exec playwright install --with-deps chromium     # once, for end-to-end tests
+pnpm --filter @paopass/web exec playwright install --with-deps chromium     # once, for end-to-end tests (add firefox for Turnstile)
 ```
 
 Run one package's tests with `pnpm --filter @paopass/core test` (or `@paopass/server`,
@@ -26,10 +26,13 @@ Run one package's tests with `pnpm --filter @paopass/core test` (or `@paopass/se
 ## Before you open a pull request
 
 - `pnpm run ci` is the quick gate: config, format, lint, i18n, types, tests, secrets, dependency
-  and static analysis. Its scanners run in Docker; without Docker those steps are skipped and the
-  summary says so.
+  and static analysis. Its scanners run in Docker; without Docker those steps are skipped, and a
+  skipped step fails the run unless you pass `--allow-skip`, so a green summary never hides a step
+  that didn't run.
 - `pnpm run ci:full` adds builds, reproducibility, SBOM, licenses, end-to-end tests with
-  accessibility audits, ZAP and mutation testing. Run a subset with
+  accessibility audits, the real Turnstile widget, ZAP and mutation testing. The Turnstile test
+  reaches `challenges.cloudflare.com` and also runs in Firefox, so it needs `PW_TURNSTILE=1` and
+  `playwright install firefox`; CI sets both. Run a subset with
   `node scripts/ci/run.mjs full --only e2e,zap` or skip one with `--skip mutation`.
 - The git hooks run gitleaks, the config guard, ESLint and Prettier before each commit, and the
   quick pipeline before each push. Skip them once with `LEFTHOOK=0` only if you know why.

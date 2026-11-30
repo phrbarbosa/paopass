@@ -32,7 +32,7 @@ jobs:
           PW_CHANNEL: chromium
           PW_TURNSTILE: "1" # the runner has internet: run the real-widget test, never skip it
         run: |
-          pnpm --filter @paopass/web exec playwright install --with-deps chromium
+          pnpm --filter @paopass/web exec playwright install --with-deps chromium firefox # the Turnstile suite also runs in Firefox (COEP)
           pnpm --silent --filter @paopass/server run gen-secrets > apps/server/.dev.vars
           pnpm run ci:full
       - name: The committed security report describes this code

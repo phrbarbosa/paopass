@@ -29,7 +29,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @paopass/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @paopass/web exec playwright install --with-deps chromium firefox # the Turnstile suite also runs in Firefox (COEP)
       - name: Dev secrets for the local Workers runtime
         run: pnpm --silent --filter @paopass/server run gen-secrets > apps/server/.dev.vars
       - run: pnpm run ci:full
