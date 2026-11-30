@@ -292,7 +292,7 @@ test("a shared vault from another account is read-only here until its owner is c
   await expect.poll(sharedItem, { timeout: 30_000 }).toMatchObject({ matches: true, sharedVault: "Sharer vault" });
   const { id: sharedId } = await sharedItem();
   const vaults = (await rpc(popup, { t: "sharedVaults" })).data;
-  expect(vaults).toEqual([{ id: expect.any(String), name: "Sharer vault", verified: false }]);
+  expect(vaults).toEqual([{ id: expect.any(String), name: "Sharer vault", verified: false, role: "write" }]);
   const draft = { title: "Shared site", username: "ada@shared.test", password: "edited-in-popup", url: "https://shared.test" };
   expect(await rpc(popup, { t: "updateLogin", id: sharedId, draft })).toEqual({ ok: false, error: "err.vaultUnverified" });
 

@@ -198,8 +198,9 @@
     const r = await run(() => rpc<VaultOwner>({ t: "confirmOwner", vaultId, fingerprint: o.fingerprint }));
     if (!r) return;
     owners[vaultId] = r;
+    const readOnly = shared.find((v) => v.id === vaultId)?.role === "read";
     shared = await rpc<SharedVault[]>({ t: "sharedVaults" });
-    flash = t("shared.done");
+    flash = readOnly ? t("shared.doneRead") : t("shared.done");
     setTimeout(() => (flash = ""), 4000);
   }
   refresh().catch((e) => (error = errorText(e)));

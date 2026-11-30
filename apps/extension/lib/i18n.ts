@@ -72,6 +72,7 @@ const en = {
   "shared.how":
     "Ask {email} to read you the safety number in their web vault (Settings → Account), in person or on a call, and compare it with this one:",
   "shared.done": "Verified. You can save in this vault now.",
+  "shared.doneRead": "Verified.",
   "owner.match": "The numbers match",
   "owner.noMatch": "They don't match",
   "owner.mismatch": "Don't save anything in this vault. Tell {email} and whoever runs your server: the server may have been changed.",
@@ -320,6 +321,7 @@ const ptBR: Record<Key, string> = {
   "shared.how":
     "Peça a {email} que leia para você o número de segurança que aparece no cofre web dessa pessoa (Configurações → Conta), pessoalmente ou por ligação, e compare com este:",
   "shared.done": "Verificado. Agora você pode salvar neste cofre.",
+  "shared.doneRead": "Verificado.",
   "owner.match": "Os números são iguais",
   "owner.noMatch": "Não são iguais",
   "owner.mismatch": "Não salve nada neste cofre. Avise {email} e quem administra o seu servidor: o servidor pode ter sido alterado.",

@@ -62,6 +62,14 @@ describe("shared-vault owner and link wording", () => {
     );
   });
 
+  it("a read-only member is not told they can save once verified", () => {
+    expect(DICTS.en["shared.doneRead"]).toBe("Verified.");
+    expect(DICTS["pt-BR"]["shared.doneRead"]).toBe("Verificado.");
+    expect(DICTS.en["shared.doneRead"]).toBe(webEn["owner.verifiedRead"]);
+    expect(DICTS["pt-BR"]["shared.doneRead"]).toBe(webPt["owner.verifiedRead"]);
+    expect(DICTS.en["shared.done"]).toBe("Verified. You can save in this vault now.");
+  });
+
   it("signing out warns that owner confirmations are forgotten", () => {
     expect(DICTS.en.logoutConfirm).toBe("Click again to sign out (you'll compare shared-vault safety numbers again)");
     expect(DICTS["pt-BR"].logoutConfirm).toBe(

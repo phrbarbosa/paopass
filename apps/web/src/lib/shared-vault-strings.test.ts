@@ -12,4 +12,15 @@ describe("shared-vault wording", () => {
       "Você vai precisar da senha mestra e da Secret Key para entrar aqui de novo. Também vai comparar de novo os números de segurança dos cofres que outras pessoas compartilham com você.",
     );
   });
+
+  it("a read-only member verifies to trust what they read, not to save", () => {
+    expect(en["vault.unverifiedRead"]).toBe(
+      "Shared by {email} — not verified yet. Compare safety numbers with them to trust what you read here.",
+    );
+    expect(pt["vault.unverifiedRead"]).toBe(
+      "Compartilhado por {email} — ainda não verificado. Compare os números de segurança com essa pessoa para confiar no que você lê aqui.",
+    );
+    expect(en["owner.verifiedRead"]).toBe("Verified.");
+    expect(pt["owner.verifiedRead"]).toBe("Verificado.");
+  });
 });

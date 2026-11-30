@@ -13,6 +13,11 @@
 
   let { vaultId }: { vaultId: string } = $props();
   const s = $derived(app.session!);
+  // A read-only member can't save there either way: verifying is what lets them trust what they read.
+  const readOnly = $derived.by(() => {
+    void app.rev;
+    return s.vaults().find((v) => v.id === vaultId)?.role === "read";
+  });
   let owner = $state<{ email: string; fingerprint: string } | null>(null);
   let error = $state("");
   let open = $state(false);
@@ -46,7 +51,10 @@
   async function confirm() {
     if (!owner) return;
     busy = true;
-    const ok = await attempt(() => s.confirmOwner(vaultId, owner!.fingerprint), t("Verified. You can save in this vault now."));
+    const ok = await attempt(
+      () => s.confirmOwner(vaultId, owner!.fingerprint),
+      readOnly ? t("owner.verifiedRead") : t("Verified. You can save in this vault now."),
+    );
     busy = false;
     if (ok) open = false;
   }
@@ -54,7 +62,9 @@
 
 <div class="unverified" role="status" data-testid="unverified-banner">
   <Icon name="shield" size={16} />
-  <p class="grow">{t("vault.unverified", { email: owner?.email ?? "…" })}</p>
+  <p class="grow">
+    {readOnly ? t("vault.unverifiedRead", { email: owner?.email ?? "…" }) : t("vault.unverified", { email: owner?.email ?? "…" })}
+  </p>
   <Button size="sm" onclick={start} disabled={!owner}>{t("Compare safety numbers")}</Button>
 </div>
 {#if error}<p class="error-text small" role="alert">{error}</p>{/if}

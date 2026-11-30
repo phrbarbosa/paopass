@@ -727,6 +727,9 @@ export const pt: Record<string, string> = {
   "vault.deleteWarn": "Todos os itens deste cofre são apagados para todos que têm acesso. Não dá para desfazer.",
   "vault.newExplain": "Use cofres separados para compartilhar com pessoas diferentes (por exemplo, Família, Trabalho).",
   "vault.unverified": "Compartilhado por {email} — ainda não verificado. Compare os números de segurança com essa pessoa para salvar aqui.",
+  "vault.unverifiedRead":
+    "Compartilhado por {email} — ainda não verificado. Compare os números de segurança com essa pessoa para confiar no que você lê aqui.",
+  "owner.verifiedRead": "Verificado.",
   Vaults: "Cofres",
   Version: "Versão",
   "Version, source code, help": "Versão, código-fonte, ajuda",

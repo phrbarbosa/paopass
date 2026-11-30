@@ -22,14 +22,15 @@ describe("shared vaults in the popup", () => {
         vault({ id: "mine", name: "Mine", ownerId: "me", verified: true }),
         vault({ id: "b", name: "Bills", verified: true }),
         vault({ id: "z", name: "Zoo" }),
-        vault({ id: "a", name: "Aunt" }),
+        vault({ id: "a", name: "Aunt", role: "read" }),
       ],
       "me",
     );
+    // The role says what verifying is for: saving there, or only trusting what is read.
     expect(list).toEqual([
-      { id: "a", name: "Aunt", verified: false },
-      { id: "z", name: "Zoo", verified: false },
-      { id: "b", name: "Bills", verified: true },
+      { id: "a", name: "Aunt", verified: false, role: "read" },
+      { id: "z", name: "Zoo", verified: false, role: "write" },
+      { id: "b", name: "Bills", verified: true, role: "write" },
     ]);
   });
 
