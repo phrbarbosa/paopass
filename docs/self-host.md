@@ -133,51 +133,91 @@ server reports attachments as disabled. Per-user quota: `ATTACHMENT_QUOTA_MB` (d
 
 ## 6. Browser extension
 
-There is no store listing yet. You build the extension from this repository and install it on
-each computer (it never loads code from your server, which is why it is the safer client):
+Each instance hands out its own extension, by design: there is no store listing. On the computer
+you deploy from, once now and again after each update of this repository:
 
 ```sh
-pnpm --filter @paopass/extension build
+pnpm run provision-extension
+pnpm --filter @paopass/server run deploy
 ```
 
-- Chrome/Edge: `chrome://extensions` → Developer mode → **Load unpacked** →
-  `apps/extension/.output/chrome-mv3`. For other computers, `pnpm --filter @paopass/extension zip`
-  makes `apps/extension/.output/*-chrome.zip`: unzip it into a folder that stays put (for example
-  `Documents/PaoPass extension`) and load that. To update, replace that folder's contents and
-  click **Reload**. Loading it from a new folder creates a new extension that starts signed out.
-- Firefox, to try it: `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** →
-  `apps/extension/.output/firefox-mv3/manifest.json`. It is removed when Firefox restarts.
-- Firefox, to keep it: regular Firefox only installs add-ons signed by Mozilla. Sign yours as
-  **unlisted** (private, never shown on addons.mozilla.org, signed automatically in minutes):
-  1. Sign in at [addons.mozilla.org](https://addons.mozilla.org) and accept the developer
-     agreement once.
-  2. Create API credentials at
-     [addons.mozilla.org/developers/addon/api/key](https://addons.mozilla.org/developers/addon/api/key/)
-     and save them in a file only you can read (`umask 077; nano ~/.amo-credentials`):
-     `WEB_EXT_API_KEY=user:…` and `WEB_EXT_API_SECRET=…` on two lines.
-  3. Run `pnpm --filter @paopass/extension run sign:firefox`, then in Firefox open
-     `about:addons` → gear icon → **Install Add-on From File…** and pick the `.xpi` it prints.
-     Mozilla needs a new version for every upload, so each build is signed as the
-     `apps/extension/package.json` version plus a build number (`0.2.0.1`, `0.2.0.2`, …) counted
-     in `apps/extension/.sign-counter` (gitignored): nothing tracked changes and `git pull` stays
-     clean. Keep that file; if it is lost, put a number above every build you signed in it (for
-     example `1000`), since Mozilla refuses a version it has seen. Add-on IDs are
-     unique across all of addons.mozilla.org, so the first run gives your build an ID of its own
-     (`{…}`, saved in `apps/extension/.gecko-id`, gitignored; or set `PAOPASS_GECKO_ID`) instead
-     of `paopass@paopass.dev`, which is reserved for an official listing. Keep that file: Firefox
-     only updates an installed add-on from a build with the same ID.
+Your family then installs it from `https://<your domain>/extension` (also linked from Settings →
+Security, next to **Add a device**, and offered once after sign-up):
 
-Open the popup and enter `https://pass.example.com`, then log in with e-mail, master password and
-Secret Key. Faster: paste a `PPS1-` setup code (web vault → Settings → Security → Add a device)
-in the server field or the Secret Key field; it fills in the server, e-mail and Secret Key, and
-you type only the master password. Shortcut: **Ctrl+Shift+L** fills the login for the current
-site.
+- **Firefox**: one click, then **Add**. Firefox updates it by itself from your instance (it checks
+  `https://<your domain>/ext/firefox/updates.json` about once a day).
+- **Chrome and Edge**: download the zip, unzip it into a folder that stays put (for example
+  `Documents/PaoPass extension`), open `chrome://extensions` or `edge://extensions` → **Developer
+  mode** → **Load unpacked** → that folder. Updates are manual: replace the folder's contents and
+  click **Reload**. Loading it from another folder creates a new extension that starts signed out.
+  The popup says when your server needs a newer extension.
 
-**Updating it**: the extension doesn't update itself. After each update of this repository,
-build again and, on every computer, click **Reload** in `chrome://extensions`, or (Firefox)
-run `pnpm --filter @paopass/extension run sign:firefox` again and install the new `.xpi` it prints
-(the build number goes up by itself). The popup says so when your server needs
-a newer extension.
+The packages are built for your instance: the popup opens on the login form for your server (it
+still shows the server's name at the top, and **Change server** still works), and on first install
+it opens `/extension` again with the next steps. That page also gives each person a setup code
+(behind their master password) to paste into the extension's Secret Key field.
+
+What `provision-extension` does: it reads `INSTANCE_ORIGIN` from
+`apps/server/wrangler.production.jsonc` (or takes `--server https://…`), builds the Chrome/Edge and
+Firefox extensions with that server and Firefox's update address baked in, has Mozilla sign the
+Firefox one as **unlisted** (private, never shown on addons.mozilla.org, signed automatically in
+minutes), and writes `apps/web/ext/` (gitignored), which the web build publishes at `/ext/`:
+`paopass-<version>.xpi` (the latest 3), `paopass-<version>-chrome.zip`, `firefox/updates.json` and
+`index.json`. `--no-sign` is a dry run that contacts nobody (its Firefox package is unsigned:
+Firefox refuses it and updates.json never offers it); `--keep <n>` keeps another number of `.xpi`
+versions. `pnpm run audit:prod <host>` checks that what the instance serves is what `index.json`
+lists.
+
+Before the first run, once, for the Firefox signature:
+
+1. Sign in at [addons.mozilla.org](https://addons.mozilla.org) and accept the developer agreement.
+2. Create API credentials at
+   [addons.mozilla.org/developers/addon/api/key](https://addons.mozilla.org/developers/addon/api/key/)
+   and save them in a file only you can read (`umask 077; nano ~/.amo-credentials`):
+   `WEB_EXT_API_KEY=user:…` and `WEB_EXT_API_SECRET=…` on two lines. They stay on this computer:
+   never put them on the server ([key management](security/key-management.md)).
+
+Two gitignored files in `apps/extension/` must be kept (back them up with the instance secrets):
+`.gecko-id`, your add-on's ID (`{…}`, generated on the first run; or set `PAOPASS_GECKO_ID`), and
+`.sign-counter`, the build number. Add-on IDs are unique across all of addons.mozilla.org, so yours
+replaces `paopass@paopass.dev`, which is reserved for an official listing, and Firefox only updates
+an installed extension from a package with the same ID: lose `.gecko-id` and everyone reinstalls.
+Mozilla needs a new version for every upload, so each build is the `apps/extension/package.json`
+version plus that build number (`0.2.0.1`, `0.2.0.2`, …): nothing tracked changes and `git pull`
+stays clean. If `.sign-counter` is lost, write a number above every build you signed into it (for
+example `1000`), since Mozilla refuses a version it has seen.
+
+Why this is safe to host on the server: signing happens on your computer, with your Mozilla
+account; the instance only hosts the files. Firefox installs an update only if Mozilla signed it
+for your add-on ID, which only your Mozilla account can upload, so a compromised server can hold an
+update back but can't change an installed extension. The Chrome zip is reproducible: on the same
+commit, `PAOPASS_SERVER=https://<your domain> PAOPASS_EXT_VERSION=<version> pnpm run repro` prints
+the SHA-256 the install page must show. Someone installing for the first time trusts the server
+that hands out the package, as with the web vault; see
+[the threat model](threat-model.md#extension-distribution-and-updates). The update address is part
+of the signed package: after a move to another domain, everyone installs again from the new one.
+
+Other ways, for trying it or without Mozilla:
+
+- Build it and load it yourself: `pnpm --filter @paopass/extension build`, then Chrome/Edge **Load
+  unpacked** → `apps/extension/.output/chrome-mv3`, or Firefox `about:debugging#/runtime/this-firefox`
+  → **Load Temporary Add-on** → `apps/extension/.output/firefox-mv3/manifest.json` (removed when
+  Firefox restarts). This generic build asks for the server.
+- One signed Firefox file for yourself, without the instance and without automatic updates:
+  `pnpm --filter @paopass/extension run sign:firefox`, then `about:addons` → gear icon → **Install
+  Add-on From File…**.
+
+With a generic build, open the popup and enter `https://pass.example.com` (a build from
+`provision-extension` skips this), then log in with e-mail, master password and Secret Key.
+Faster: paste a `PPS1-` setup code (the install page, or web vault → Settings → Security → Add a
+device) in the Secret Key field (or, in a generic build, the server field); it fills in the
+server, e-mail and Secret Key, and you type only the master password. A code for another server
+is refused. Shortcut: **Ctrl+Shift+L** fills the login for the current site.
+
+**Updating it**: after each update of this repository, run `pnpm run provision-extension` and
+deploy again. Firefox picks the new version up by itself; on Chrome and Edge each person replaces
+the folder's contents with the new zip and clicks **Reload** in `chrome://extensions`. The popup
+says so when your server needs a newer extension.
 
 If the popup says it **can't see the site**, the browser hasn't granted access to websites
 (Firefox lets you withhold it): click **Allow access to websites** in the popup, or turn on
@@ -288,13 +328,15 @@ latest `main`.
 ```sh
 git pull && pnpm install
 pnpm --filter @paopass/server run db:migrate
+pnpm run provision-extension
 pnpm --filter @paopass/server run deploy
 ```
 
 With bot protection on, `run deploy` deploys the challenge Worker first and builds the vault with
 its origin (from `wrangler.production.jsonc`), so the vault's CSP always allows the check page.
-Migrations only add tables and columns; your data stays. Then update the extension on each
-computer ([step 6](#6-browser-extension)).
+Migrations only add tables and columns; your data stays. Firefox then updates the extension by
+itself; on Chrome and Edge each person replaces the folder with the new zip
+([step 6](#6-browser-extension)).
 
 ## Backups
 
@@ -318,7 +360,9 @@ relies on it:
 3. Keep `instance-secrets-<host>.json`, `wrangler.production.jsonc`, `apps/extension/.gecko-id`
    and `apps/extension/.sign-counter` (and `branding/custom/` if you use one) offline, with the
    family's important papers. Without the add-on ID, Firefox can't update the family's extension
-   and everyone signs in again on a new one.
+   and everyone signs in again on a new one. The second adult also needs a Mozilla account that
+   can sign it: add them as an author of the add-on on addons.mozilla.org (each person keeps their
+   own API key; nobody shares `~/.amo-credentials`).
 4. Once a year, have everyone export their vault and check that it opens.
 
 If you invite people outside your household, you hold their e-mail, IP addresses and activity

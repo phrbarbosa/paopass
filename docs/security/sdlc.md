@@ -151,6 +151,22 @@ included.
 A custom brand changes the output; verify a branded instance against your own reproducible build
 of the same commit and brand directory.
 
+The extension an instance hands out (`pnpm run provision-extension`) is built with that instance
+baked in, and the Chrome/Edge zip is written reproducibly (sorted, uncompressed, fixed timestamp):
+`PAOPASS_SERVER=<origin> PAOPASS_EXT_VERSION=<version> pnpm run repro` on the same commit prints
+the SHA-256 the instance's `/extension` page must show. The instance's packages are kept out of
+`build-info.json`, repro's web build and release tarballs (`apps/web/vite/ext.ts`).
+
+### Extension signing
+
+Firefox packages are signed by Mozilla as unlisted add-ons, on the operator's computer, with the
+operator's addons.mozilla.org API key (`apps/extension/scripts/lib/amo.mjs`): the key is read from
+a file only its owner can read and reaches web-ext through its environment only; builds never see
+it, and neither does the server, which only hosts the signed files. The add-on ID and build counter
+are gitignored operator state ([key management](key-management.md#extension-signing-operators-computer-never-the-instance)).
+Signing and builds are mocked in the tests (`scripts/lib/{amo,provision}.test.mjs`); nothing in CI
+talks to addons.mozilla.org.
+
 ## 8. Releases and provenance
 
 `.github/workflows/release.yml`, on a `v*` tag:
@@ -183,8 +199,9 @@ order:
 3. Enable secret scanning with push protection and Dependabot alerts.
 4. Decide what the commit history shows (author e-mails are public once the repository is).
 
-**Gaps**: no release has been tagged yet; extension packages are not signed by the browser stores
-(operators build them, or sign the Firefox build as unlisted); there is no in-browser verification
+**Gaps**: no release has been tagged yet; extension packages are not in the browser stores, by
+design (each instance hands out its own: Firefox signed by Mozilla as unlisted, Chrome/Edge loaded
+unpacked); there is no in-browser verification
 of the web-vault bundle (Settings → About links the build's file hashes; `pnpm run verify-served`
 compares them from outside).
 

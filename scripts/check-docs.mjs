@@ -27,6 +27,8 @@ export const ALLOW_PATHS = {
   "packages/core/coverage/coverage-summary.json": "written by the coverage run (gitignored)",
   "apps/extension/.output/firefox-mv3/manifest.json": "build output of the extension (gitignored)",
   "branding/custom/brand.json": "operator's own brand, copied from branding/default (gitignored)",
+  "apps/web/ext/": "the instance's extension packages, written by provision-extension (gitignored)",
+  "firefox/updates.json": "Firefox update manifest, written by provision-extension into apps/web/ext/ (gitignored)",
 };
 
 // ---------------------------------------------------------------- Markdown helpers

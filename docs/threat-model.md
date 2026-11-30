@@ -12,13 +12,14 @@ cryptographic constructions are specified in [crypto-spec.md](crypto-spec.md).
 
 ## Actors and trust
 
-| Actor                                                   | Trusted for                                                                   | Not trusted for                                                                                        |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Your device, browser, and whoever builds your extension | everything (if they are compromised, so is the vault)                         | —                                                                                                      |
-| The PaoPass server (Worker) and its operator            | availability, storing data, routing alias mail; **the code of the web vault** | confidentiality or integrity of vault data in the extension, or in a web vault that served honest code |
-| Cloudflare (TLS termination, D1, R2, logs)              | availability; **the code of the web vault** (it serves it)                    | confidentiality or integrity of vault data, as for the server                                          |
-| Other members of your instance                          | what you explicitly share with them                                           | anything else                                                                                          |
-| Network attacker                                        | nothing                                                                       | —                                                                                                      |
+| Actor                                                                             | Trusted for                                                                                                                 | Not trusted for                                                                                        |
+| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Your device, browser, and whoever builds your extension                           | everything (if they are compromised, so is the vault)                                                                       | —                                                                                                      |
+| The PaoPass server (Worker) and its operator                                      | availability, storing data, routing alias mail; **the code of the web vault**                                               | confidentiality or integrity of vault data in the extension, or in a web vault that served honest code |
+| Cloudflare (TLS termination, D1, R2, logs)                                        | availability; **the code of the web vault** (it serves it)                                                                  | confidentiality or integrity of vault data, as for the server                                          |
+| Whoever holds the signing credentials (the operator's addons.mozilla.org API key) | **the code of every Firefox extension of the instance and its updates** (Mozilla signs what they upload for that add-on ID) | — (the server and Cloudflare only host the signed packages: they can't sign one)                       |
+| Other members of your instance                                                    | what you explicitly share with them                                                                                         | anything else                                                                                          |
+| Network attacker                                                                  | nothing                                                                                                                     | —                                                                                                      |
 
 ## Attacks and mitigations
 
@@ -81,10 +82,11 @@ CSP blocks such scripts and `pnpm run audit:prod` reports them.
 
 Mitigations:
 
-- The browser extension carries the whole client and never loads code from your server. Today
-  there is no store listing: the operator builds it from this repository, or has Mozilla sign it
-  as an unlisted add-on, so you trust whoever builds it for your family as you trust the
-  operator.
+- The browser extension carries the whole client and never loads code from your server. Each
+  instance hands out its own (see [Extension distribution and updates](#extension-distribution-and-updates)):
+  it is built, and for Firefox signed, on the operator's computer, so you trust whoever builds it
+  for your family as you trust the operator, but a compromised server can't change it once
+  installed.
 - Strict CSP with Trusted Types and no inline script; the service worker only caches same-origin
   assets listed in a manifest of hashes produced by the build.
 - Builds are reproducible: CI builds twice from clean and compares every file
@@ -94,6 +96,38 @@ Mitigations:
 
 Recommendation: unlock in the extension on computers; treat the web vault as a convenience, and
 know that on a phone you trust your server and Cloudflare for the code.
+
+### Extension distribution and updates
+
+There is no browser store. `pnpm run provision-extension` builds the extension for one instance
+on the operator's computer and the instance hosts the packages at `/ext/`, with an install page at
+`/extension`. The property this keeps: **the server can host the extension's code but can't forge
+it.**
+
+- Firefox: each package is signed by Mozilla as an unlisted add-on, uploaded with the operator's
+  addons.mozilla.org API key from the operator's computer; the key is never on the server
+  ([key management](security/key-management.md)). Release Firefox installs only Mozilla-signed
+  add-ons, replaces an installed one only with a package for the same add-on ID, and that ID
+  belongs to the operator's Mozilla account. The update address (`/ext/firefox/updates.json`) is
+  inside the signed manifest. A compromised server or Cloudflare can therefore withhold or delay
+  an update (serve an old or empty updates.json, or nothing), but can't make Firefox install code
+  the operator didn't sign, nor go back to an older version (Firefox only moves to a higher one).
+- Chrome and Edge: the extension is loaded unpacked and updated by a person, never by the
+  browser, so the server never pushes code to it. The zip is reproducible: on the same commit,
+  `PAOPASS_SERVER=… PAOPASS_EXT_VERSION=… pnpm run repro` prints the SHA-256 it must have.
+- What remains, at install time (and at each manual Chrome/Edge update): someone downloading from
+  a compromised server gets whatever it serves. For Chrome/Edge that is any zip; for Firefox, any
+  add-on Mozilla signed, and unlisted signing is automated, so an attacker can get one of their own
+  signed under another ID. The install page's hashes and add-on ID come from the same server, so
+  they only help when compared with ones obtained another way (the operator's own build, read out
+  in person). This is trust on first use, like the web vault's, but once per install instead of
+  on every visit.
+- Whoever holds the signing credentials can ship code to every Firefox install of the instance.
+  Mozilla can review an unlisted add-on at any time and may disable it; the Chrome/Edge copies and
+  the web vault keep working.
+
+`pnpm run audit:prod` checks that what `/ext/index.json` and updates.json list is what the instance
+serves.
 
 ### Stolen session token / refresh token
 
@@ -350,14 +384,18 @@ What a PaoPass client connects to. There is no analytics, telemetry or crash rep
 vault's `connect-src` (in `apps/web/public/_headers`) allows only the instance itself and the
 breach-check API.
 
-| Destination                                  | When                                                                                              | What is sent                                                                                                  | Can you avoid it?                                                                                         |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Your instance                                | always                                                                                            | encrypted data and the metadata listed above                                                                  | no                                                                                                        |
-| `api.pwnedpasswords.com` (Have I Been Pwned) | web vault only: choosing a master password (when you leave the field) and Password health → Check | the first 5 hex characters of the password's SHA-1, with padded responses (k-anonymity)                       | Password health: don't run it. The master-password check runs on its own; sign-up still works if it fails |
-| The bot-check origin (Cloudflare Turnstile)  | only if the operator turned bot protection on: sign-in, sign-up, recovery and opening a Send      | what Turnstile collects to tell people from bots (see [Bot protection](#bot-protection-cloudflare-turnstile)) | operator's choice                                                                                         |
+| Destination                                          | When                                                                                              | What is sent                                                                                                                                                       | Can you avoid it?                                                                                         |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| Your instance                                        | always                                                                                            | encrypted data and the metadata listed above                                                                                                                       | no                                                                                                        |
+| `api.pwnedpasswords.com` (Have I Been Pwned)         | web vault only: choosing a master password (when you leave the field) and Password health → Check | the first 5 hex characters of the password's SHA-1, with padded responses (k-anonymity)                                                                            | Password health: don't run it. The master-password check runs on its own; sign-up still works if it fails |
+| The bot-check origin (Cloudflare Turnstile)          | only if the operator turned bot protection on: sign-in, sign-up, recovery and opening a Send      | what Turnstile collects to tell people from bots (see [Bot protection](#bot-protection-cloudflare-turnstile))                                                      | operator's choice                                                                                         |
+| Your instance, by Firefox itself (not the extension) | about once a day, for a Firefox extension provisioned by the instance                             | a GET of `/ext/firefox/updates.json` and, when there is a new version, its `.xpi`; no account data, only what any browser request carries (IP address, user agent) | install the Chrome/Edge package or a generic build instead (no automatic updates)                         |
 
 The extension connects only to your instance and, when the operator turned bot protection on,
-to the bot-check origin (which loads Cloudflare Turnstile) in its popup at sign-in.
+to the bot-check origin (which loads Cloudflare Turnstile) in its popup at sign-in. A build made for
+an instance also opens that instance's `/extension` page once, in a tab, right after it is
+installed. Firefox (the browser, not the extension) fetches the update manifest from the instance
+as above.
 
 ## Review log
 
@@ -414,6 +452,8 @@ context. They are not independent in the audit sense and do not replace an exter
   managers. A compromised or user-content subdomain that isn't on the Public Suffix List can be
   offered the login (a fill still needs your click); narrow it in the editor with **Applies to**.
 - Offline guessing against a stolen device's local unlock copy (see above).
+- Installing the extension from the instance trusts the instance at that moment (and at each manual
+  Chrome/Edge update): see [Extension distribution and updates](#extension-distribution-and-updates).
 - A member who leaves keeps whatever they already decrypted. Removing a member rotates the vault
   key automatically. When a member's account is deleted instead, the key is not rotated (there is
   no manual "replace vault key" action yet): change the passwords they could see.

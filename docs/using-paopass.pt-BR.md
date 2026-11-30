@@ -16,9 +16,15 @@ cofre, nem o administrador. É de propósito: é isso que o protege se o servido
 
 ## No dia a dia
 
-- No computador, use a **extensão do navegador** (o administrador instala para você): clique nela
-  numa página de login e escolha **Preencher**, ou aperte **Ctrl+Shift+L**. O código dela não vem
-  do servidor, por isso é o jeito mais seguro.
+- No computador, use a **extensão do navegador**: clique nela numa página de login e escolha
+  **Preencher**, ou aperte **Ctrl+Shift+L**. O código dela não vem do servidor, por isso é o jeito
+  mais seguro. Instale pela página do seu próprio servidor, `https://<seu servidor>/extension`
+  (também em Configurações → Segurança, ao lado de **Adicionar dispositivo**). No Firefox é um
+  clique, e ela se atualiza sozinha. No Chrome e no Edge ela é carregada de uma pasta
+  (**Carregar sem compactação**, a página mostra os passos); para atualizar, substitua o conteúdo
+  dessa pasta e clique em **Recarregar**. Nessa página, **Gerar um código de configuração para a
+  extensão** dá um código para colar no campo Secret Key da extensão, e você digita só a senha
+  mestra.
 - No celular, abra o cofre na web (dá para instalar como app), copie a senha e cole.
 - Quando a extensão sugerir um login "com nome parecido", **olhe a barra de endereço antes**.
   Sites falsos copiam o nome dos verdadeiros. O PaoPass nunca preenche uma sugestão sozinho e
@@ -69,8 +75,12 @@ Na tela de entrar ou de desbloquear do cofre na web, **Esqueceu a senha mestra?*
   que garante que as senhas continuam suas: faça uma de vez em quando.
 - **Poderia, alterando o servidor**, mudar o código do cofre na web e capturar o que você digita
   ali. Um servidor alterado não consegue fazer isso na extensão, porque o código dela não vem do
-  servidor; mas quem gerou e instalou a sua extensão (normalmente o administrador) recebe a mesma
-  confiança. Você confia isso ao administrador, assim como confia que ele mantenha o servidor no
+  servidor. Quem gera a extensão que o seu servidor distribui (o administrador, que pede à Mozilla
+  para assinar a do Firefox) recebe a mesma confiança. Um servidor alterado não consegue mudar uma
+  extensão que você já instalou (consegue segurar uma atualização), mas um zip ou `.xpi` baixado
+  dele depois é só o que o servidor entrega: instale de um servidor de que você não tem motivo para
+  desconfiar, ou peça ao administrador para comparar o SHA-256 daquela página com a versão que ele
+  mesmo gerou. Você confia isso ao administrador, assim como confia que ele mantenha o servidor no
   ar.
 
 ## Leve seus dados com você
