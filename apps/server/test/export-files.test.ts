@@ -258,6 +258,22 @@ describe("export with files from a vault shared with a hostile member", () => {
     expect(outsider.vaults().map((v) => v.name)).toContain("Family");
   });
 
+  it("the Bitwarden-format export leaves out a shared vault whose owner wasn't confirmed, unless asked", async () => {
+    const { reader, mallory } = await family();
+    const inFamily = reader.items().filter((i) => reader.vaults().find((v) => v.id === i.vaultId)!.name === "Family").length;
+    expect(inFamily).toBeGreaterThan(0);
+    const { data, summary } = reader.exportBitwarden();
+    expect(data.folders.map((f) => f.name)).toEqual(["Personal"]);
+    expect(data.items.map((i) => i.name)).toEqual(["Mine"]);
+    expect(summary).toMatchObject({ items: 1, unverified: inFamily });
+    const all = reader.exportBitwarden({ includeUnverified: true });
+    expect(all.data.folders.map((f) => f.name).sort()).toEqual(["Family", "Personal"]);
+    expect(all.summary).toMatchObject({ items: 1 + inFamily, unverified: 0 });
+    // confirmed on this device: an ordinary vault
+    await mallory.sync();
+    expect(mallory.exportBitwarden().summary.unverified).toBe(0);
+  });
+
   it("a shared vault whose owner was confirmed on this device is exported as an ordinary vault", async () => {
     const { mallory } = await family(); // compared alice's safety number
     await mallory.sync();

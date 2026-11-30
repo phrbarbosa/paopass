@@ -101,7 +101,7 @@ describe("Bitwarden-compatible export", () => {
     });
     expect(l.fields).toContainEqual({ name: "Recovery PIN", value: "1234", type: 1, linkedId: null });
     expect(l.creationDate).toBe("2024-01-02T00:00:00.000Z");
-    expect(summary).toEqual({ items: 7, trashed: 1, attachments: 0, passkeys: 0 });
+    expect(summary).toEqual({ items: 7, trashed: 1, attachments: 0, passkeys: 0, unverified: 0 });
     // the content sniffing of our own importer recognises it as Bitwarden
     return importFile(new TextEncoder().encode(JSON.stringify(data))).then((r) => expect(r.report.source).toBe("bitwarden"));
   });
@@ -167,5 +167,23 @@ describe("Bitwarden-compatible export", () => {
     const r = toBitwardenExport([{ vaultName: "V", trashed: false, payload: { ...login, attachments: [att], passkeys: [pk] } }]);
     expect(r.summary).toMatchObject({ attachments: 1, passkeys: 1 });
     expect(r.data.items[0]!.login!.fido2Credentials).toEqual([]);
+  });
+
+  it("leaves out unverified shared vaults unless asked, and counts them", () => {
+    // Bitwarden's format has no way to mark them: a round trip would make planted items look like
+    // the user's own (crypto-spec §6.2).
+    const planted = { type: "login" as const, title: "Planted", password: "x", ...t };
+    const mixed = [
+      { vaultName: "Personal", trashed: false, payload: note },
+      { vaultName: "Family", trashed: false, unverified: true, payload: planted },
+      { vaultName: "Family", trashed: true, unverified: true, payload: planted },
+    ];
+    const r = toBitwardenExport(mixed);
+    expect(r.data.items.map((i) => i.name)).toEqual([note.title]);
+    expect(r.data.folders.map((f) => f.name)).toEqual(["Personal"]);
+    expect(r.summary).toEqual({ items: 1, trashed: 0, attachments: 0, passkeys: 0, unverified: 2 });
+    const all = toBitwardenExport(mixed, undefined, { includeUnverified: true });
+    expect(all.data.items.map((i) => i.name)).toEqual([note.title, "Planted"]);
+    expect(all.summary).toEqual({ items: 2, trashed: 1, attachments: 0, passkeys: 0, unverified: 0 });
   });
 });

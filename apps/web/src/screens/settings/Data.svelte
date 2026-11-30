@@ -38,6 +38,8 @@
   let skipped = $state<SkippedExportFile[]>([]);
   /** … and references to a file another item holds, which it left out of their item (the file is in the export). */
   let duplicates = $state<SkippedExportFile[]>([]);
+  /** Bitwarden export: shared vaults whose owner I never confirmed are left out unless this is ticked. */
+  let bitwardenUnverified = $state(false);
   const leftOut = (l: SkippedExportFile[]) => l.filter((f) => f.reason !== "duplicate");
   const reason = (r: SkippedExportFile["reason"]) =>
     r === "missing" ? t("not on the server") : r === "too_large" ? t("over the export size limit") : t("couldn't be downloaded or opened");
@@ -133,8 +135,11 @@
     }
   }
   async function bitwarden() {
-    const { data, summary } = s.exportBitwarden();
+    const { data, summary } = s.exportBitwarden({ includeUnverified: bitwardenUnverified });
     const left = [
+      summary.unverified
+        ? tn(summary.unverified, "{n} item from shared vaults you haven't verified", "{n} items from shared vaults you haven't verified")
+        : "",
       summary.trashed ? tn(summary.trashed, "{n} item in the Trash", "{n} items in the Trash") : "",
       summary.attachments ? tn(summary.attachments, "{n} attachment file", "{n} attachment files") : "",
       summary.passkeys ? tn(summary.passkeys, "{n} passkey", "{n} passkeys") : "",
@@ -208,6 +213,11 @@
 </Section>
 
 <Section title={t("Export for another password manager")} icon="download" description={t("export.otherExplain")}>
+  <Checkbox
+    label={t("Include shared vaults you haven't verified")}
+    bind:checked={bitwardenUnverified}
+    hint={t("export.bitwardenUnverified")}
+  />
   <div><Button variant="danger-ghost" onclick={bitwarden}>{t("Download Bitwarden-compatible JSON (unencrypted)")}</Button></div>
 </Section>
 

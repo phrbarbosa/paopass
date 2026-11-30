@@ -465,6 +465,8 @@ export.
 A **plaintext export** is the same JSON written directly to a `.json` file, behind a warning.
 The **Bitwarden-compatible export** (`packages/core/src/import/bitwarden-export.ts`) is a different,
 lossy format for leaving PaoPass: Bitwarden's unencrypted JSON, no attachments, Trash or passkeys.
+It can't mark a vault `unverified`, so shared vaults whose owner the exporter never confirmed are
+left out (and counted) unless they tick "Include shared vaults you haven't verified".
 
 ### 6.3 Reading an export without PaoPass
 

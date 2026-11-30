@@ -866,6 +866,11 @@ export const pt: Record<string, string> = {
     "{n} item aponta para um arquivo que pertence a outro item (alguém pode ter copiado o registro dele). O arquivo está na exportação, com o item a que pertence; esta referência ficou de fora:",
   "export.duplicate":
     "{n} itens apontam para arquivos que pertencem a outros itens (alguém pode ter copiado os registros deles). Cada arquivo está na exportação, com o item a que pertence; estas referências ficaram de fora:",
+  "export.bitwardenUnverified":
+    "O número de segurança do dono nunca foi comparado neste aparelho, então o conteúdo pode ter sido plantado por um servidor malicioso, e este formato não tem como marcá-los.",
+  "Include shared vaults you haven't verified": "Incluir cofres compartilhados que você não verificou",
+  "{n} item from shared vaults you haven't verified": "{n} item de cofres compartilhados que você não verificou",
+  "{n} items from shared vaults you haven't verified": "{n} itens de cofres compartilhados que você não verificou",
   "“{file}” in “{item}” ({vault})": "“{file}” em “{item}” ({vault})",
   "Include attachment files ({files}, {size})": "Incluir arquivos anexos ({files}, {size})",
   "Include attachment files": "Incluir arquivos anexos",

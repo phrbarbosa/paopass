@@ -1824,11 +1824,22 @@ export class Session {
     return { entries, skipped, bytes, ownBytes, drop };
   }
 
-  /** Everything this account can read as Bitwarden's unencrypted JSON (see import/bitwarden-export.ts). */
-  exportBitwarden() {
-    const names = new Map(this.vaults().map((v) => [v.id, v.name]));
+  /**
+   * Everything this account can read as Bitwarden's unencrypted JSON (see import/bitwarden-export.ts),
+   * except shared vaults it never verified (counted in `summary.unverified`) unless
+   * `includeUnverified`: that format can't mark them as such.
+   */
+  exportBitwarden(o: { includeUnverified?: boolean } = {}) {
+    const vaults = new Map(this.vaults().map((v) => [v.id, v]));
     return toBitwardenExport(
-      this.items().map((i) => ({ vaultName: names.get(i.vaultId) ?? "PaoPass", trashed: i.trashed, payload: i.payload })),
+      this.items().map((i) => ({
+        vaultName: vaults.get(i.vaultId)?.name ?? "PaoPass",
+        trashed: i.trashed,
+        unverified: vaults.get(i.vaultId)?.verified !== true,
+        payload: i.payload,
+      })),
+      undefined,
+      o,
     );
   }
 

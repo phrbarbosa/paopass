@@ -124,4 +124,6 @@ export const en: Record<string, string> = {
     "{n} item references a file that belongs to another item (someone may have copied its record). The file is in the export with the item it belongs to; this reference was left out:",
   "export.duplicate":
     "{n} items reference files that belong to other items (someone may have copied their records). Each file is in the export with the item it belongs to; these references were left out:",
+  "export.bitwardenUnverified":
+    "Their owner's safety number was never compared on this device, so their contents may have been planted by a malicious server, and this format can't mark them.",
 };
