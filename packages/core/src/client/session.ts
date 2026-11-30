@@ -325,13 +325,20 @@ export interface IntegrityWarning {
   reason: "rollback" | "decrypt_failed" | "manifest_invalid" | "manifest_rollback" | "key_changed" | "owner_changed" | "vault_key_invalid";
 }
 
-/** A file an export with files left out (only ever from a vault someone else owns). */
+/**
+ * A file an export with files left out: from a vault someone else owns, or (`duplicate`) a
+ * reference, in any vault, to a file that another item holds.
+ */
 export interface SkippedExportFile {
   vault: string;
   item: string;
   file: string;
-  /** Not on the server; couldn't be downloaded or opened; or over the export's size budget. */
-  reason: "missing" | "unavailable" | "too_large";
+  /**
+   * Not on the server; couldn't be downloaded or opened; over the export's size budget; or the
+   * item references an attachment id that belongs to another item (the file is exported with
+   * that one, and this reference is left out of the export).
+   */
+  reason: "missing" | "unavailable" | "too_large" | "duplicate";
 }
 
 /** `exportData`'s result: the export itself, and what it left out (never part of the file). */
@@ -1646,6 +1653,14 @@ export class Session {
    */
   async exportData(o: { files?: boolean; onProgress?: (done: number, total: number) => void } = {}): Promise<ExportResult> {
     const items = this.items();
+    const plan = o.files ? await this.filesPlan() : undefined;
+    // A reference to a file another item holds is left out (see filesPlan): importers would
+    // otherwise be unable to tell which item the file belongs to.
+    const dropped = (i: DecryptedItem, a: Attachment) => !!plan?.drop.has(`${i.id}/${a.id}`);
+    const payload = (i: DecryptedItem): ItemPayload =>
+      i.payload.attachments?.some((a) => dropped(i, a))
+        ? { ...i.payload, attachments: i.payload.attachments.filter((a) => !dropped(i, a)) }
+        : i.payload;
     const data: ExportFile = {
       format: "paopass-export",
       version: 1,
@@ -1655,11 +1670,10 @@ export class Session {
         // Not confirmed here: its key and contents may be the server's. Re-imported, it would
         // become a vault the importer owns and trusts, so it is marked (crypto-spec §6.2).
         ...(v.verified ? {} : { unverified: true as const }),
-        items: items.filter((i) => i.vaultId === v.id).map((i) => (i.trashed ? { ...i.payload, trashed: true } : i.payload)),
+        items: items.filter((i) => i.vaultId === v.id).map((i) => (i.trashed ? { ...payload(i), trashed: true } : payload(i))),
       })),
     };
-    if (!o.files) return { data, skipped: [] };
-    const plan = await this.filesPlan();
+    if (!plan) return { data, skipped: [] };
     if (plan.ownBytes > EXPORT_FILES_LIMIT) throw new Error("attachments too large for one export");
     const skipped = [...plan.skipped];
     const files: ExportedFile[] = [];
@@ -1703,21 +1717,24 @@ export class Session {
   }
 
   /**
-   * The size of each attachment as stored on the server (plaintext, from the blob's length), or
-   * null when the server can't list them (older server, offline): the item's claim is used then.
+   * Each attachment stored in a vault: its plaintext size (from the blob's length) and, from
+   * servers that say so, the item it was uploaded for. Null when the server can't list them (older
+   * server, offline): the items' claims are used then.
    */
-  private async storedSizes(vaultId: string): Promise<Map<string, number> | null> {
-    const sizes = new Map<string, number>();
+  private async storedFiles(vaultId: string): Promise<Map<string, { size: number; item?: string }> | null> {
+    const files = new Map<string, { size: number; item?: string }>();
     let after = "";
     try {
       for (let page = 0; page < 1000; page++) {
         const q = after ? `?after=${encodeURIComponent(after)}` : "";
-        const r = await this.api.request<{ attachments: { id: string; size: number }[]; more: boolean }>(
+        const r = await this.api.request<{ attachments: { id: string; size: number; item?: unknown }[]; more: boolean }>(
           "GET",
           `/vaults/${encodeURIComponent(vaultId)}/attachments${q}`,
         );
-        for (const a of r.attachments) if (Number.isSafeInteger(a.size) && a.size > 0) sizes.set(a.id, plaintextSize(a.size));
-        if (!r.more || !r.attachments.length) return sizes;
+        for (const a of r.attachments)
+          if (Number.isSafeInteger(a.size) && a.size > 0)
+            files.set(a.id, { size: plaintextSize(a.size), ...(typeof a.item === "string" ? { item: a.item } : {}) });
+        if (!r.more || !r.attachments.length) return files;
         after = r.attachments[r.attachments.length - 1]!.id;
       }
     } catch {
@@ -1729,32 +1746,74 @@ export class Session {
   /**
    * Which files an export takes, in download order: those of my own vaults first (all of them),
    * then those of others' vaults while they fit in what is left of EXPORT_FILES_LIMIT.
+   *
+   * Each file is bound to one item. Attachment ids are not secret from other members (any member
+   * reads a vault's attachment records, the server knows them all), so an item in another vault,
+   * or another item of the same vault, may reference my file's id, and importers can't tell which
+   * item the file belongs to. When several items reference one id, the file goes to the item that
+   * holds it: the one the server stored it for (its vault, and its item when the server says),
+   * preferring a vault I own, then one I verified. The other references are left out of the
+   * export (`drop`) and reported in `skipped` as "duplicate". References that can't be told apart
+   * even so (an older server that doesn't name the item, and both in one vault) all stay: the
+   * file is exported once, and importers attach it to neither (crypto-spec §6.2).
    */
-  private async filesPlan(): Promise<{ entries: ExportPlanEntry[]; skipped: SkippedExportFile[]; bytes: number; ownBytes: number }> {
-    const names = new Map(this.vaults().map((v) => [v.id, v.name]));
-    const all: Omit<ExportPlanEntry, "size">[] = [];
+  private async filesPlan(): Promise<{
+    entries: ExportPlanEntry[];
+    skipped: SkippedExportFile[];
+    bytes: number;
+    ownBytes: number;
+    /** `${itemId}/${attachmentId}` of the references the export leaves out. */
+    drop: Set<string>;
+  }> {
+    const vaults = this.vaults();
+    const names = new Map(vaults.map((v) => [v.id, v.name]));
+    const verified = new Map(vaults.map((v) => [v.id, v.verified]));
+    const refs = new Map<string, Omit<ExportPlanEntry, "size">[]>();
     for (const item of this.items()) {
       const own = this.vaultCaches.get(item.vaultId)?.ownerId === this.userId;
       for (const att of item.payload.attachments ?? []) {
-        all.push({ item, att, own, label: { vault: names.get(item.vaultId) ?? "", item: item.payload.title, file: att.name } });
+        const same = refs.get(att.id) ?? [];
+        if (same.some((e) => e.item.id === item.id)) continue; // listed twice in one item: one file
+        same.push({ item, att, own, label: { vault: names.get(item.vaultId) ?? "", item: item.payload.title, file: att.name } });
+        refs.set(att.id, same);
       }
     }
-    const sizes = new Map<string, Map<string, number> | null>();
-    for (const vaultId of new Set(all.map((e) => e.item.vaultId))) sizes.set(vaultId, await this.storedSizes(vaultId));
-    const entries: ExportPlanEntry[] = [];
+    const stored = new Map<string, Map<string, { size: number; item?: string }> | null>();
+    for (const e of [...refs.values()].flat())
+      if (!stored.has(e.item.vaultId)) stored.set(e.item.vaultId, await this.storedFiles(e.item.vaultId));
+    // 3: stored for this very item; 2: stored in its vault (the server doesn't name the item);
+    // 1: unknown (no listing); 0: not stored there, or stored for another item.
+    const holds = (e: Omit<ExportPlanEntry, "size">) => {
+      const listed = stored.get(e.item.vaultId);
+      if (!listed) return 1;
+      const f = listed.get(e.att.id);
+      return !f ? 0 : f.item === undefined ? 2 : f.item === e.item.id ? 3 : 0;
+    };
+    const rank = (e: Omit<ExportPlanEntry, "size">) => holds(e) * 4 + (e.own ? 2 : 0) + (verified.get(e.item.vaultId) ? 1 : 0);
+    const all: Omit<ExportPlanEntry, "size">[] = [];
     const skipped: SkippedExportFile[] = [];
+    const drop = new Set<string>();
+    for (const same of refs.values()) {
+      const best = Math.max(...same.map(rank));
+      all.push(same.find((e) => rank(e) === best)!);
+      for (const e of same.filter((x) => rank(x) < best)) {
+        drop.add(`${e.item.id}/${e.att.id}`);
+        skipped.push({ ...e.label, reason: "duplicate" });
+      }
+    }
+    const entries: ExportPlanEntry[] = [];
     let ownBytes = 0;
     for (const e of all.filter((x) => x.own)) {
       // Not listed: not on the server, so its download fails and says which file (no size claim).
-      const listed = sizes.get(e.item.vaultId);
-      const size = listed ? (listed.get(e.att.id) ?? 0) : e.att.size;
+      const listed = stored.get(e.item.vaultId);
+      const size = listed ? (listed.get(e.att.id)?.size ?? 0) : e.att.size;
       ownBytes += size;
       entries.push({ ...e, size });
     }
     let bytes = ownBytes;
     for (const e of all.filter((x) => !x.own)) {
-      const listed = sizes.get(e.item.vaultId);
-      const size = listed ? listed.get(e.att.id) : e.att.size;
+      const listed = stored.get(e.item.vaultId);
+      const size = listed ? listed.get(e.att.id)?.size : e.att.size;
       if (size === undefined) skipped.push({ ...e.label, reason: "missing" });
       else if (bytes + size > EXPORT_FILES_LIMIT) skipped.push({ ...e.label, reason: "too_large" });
       else {
@@ -1762,7 +1821,7 @@ export class Session {
         entries.push({ ...e, size });
       }
     }
-    return { entries, skipped, bytes, ownBytes };
+    return { entries, skipped, bytes, ownBytes, drop };
   }
 
   /** Everything this account can read as Bitwarden's unencrypted JSON (see import/bitwarden-export.ts). */
@@ -2198,6 +2257,9 @@ export class Session {
    * item is still imported and the file is counted in `filesNotRestored`. Those two counters are
    * present only when the import carried files.
    *
+   * Files the source carries but more than one item claims are attached to none, and counted in
+   * `filesAmbiguous` (see ImportReport.ambiguousFiles).
+   *
    * Vaults the source marks `unverified` (shared with the exporter, owner never confirmed: the
    * contents may be a malicious server's) are skipped, their items counted in `skippedUnverified`,
    * unless `includeUnverified` is set.
@@ -2210,10 +2272,22 @@ export class Session {
       includeUnverified?: boolean;
       onProgress?: (done: number, total: number) => void;
     },
-  ): Promise<{ created: number; trashed: number; files?: number; filesNotRestored?: number; skippedUnverified?: number }> {
+  ): Promise<{
+    created: number;
+    trashed: number;
+    files?: number;
+    filesNotRestored?: number;
+    filesAmbiguous?: number;
+    skippedUnverified?: number;
+  }> {
     const skippedUnverified = opts.includeUnverified ? 0 : r.vaults.filter((v) => v.unverified).reduce((n, v) => n + v.items.length, 0);
     const result = await this.importVaults(opts.includeUnverified ? r.vaults : r.vaults.filter((v) => !v.unverified), opts);
-    return skippedUnverified ? { ...result, skippedUnverified } : result;
+    const filesAmbiguous = r.report.ambiguousFiles ?? 0;
+    return {
+      ...result,
+      ...(filesAmbiguous ? { filesAmbiguous } : {}),
+      ...(skippedUnverified ? { skippedUnverified } : {}),
+    };
   }
 
   /**

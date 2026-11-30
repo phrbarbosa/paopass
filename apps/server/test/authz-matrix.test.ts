@@ -457,7 +457,7 @@ describe("authorization matrix: vault-scoped routes", () => {
     expect(await status(req(f.R, "GET", `/vaults/${f.S}/attachments/${f.attS}`))).toBe(200);
     expect(await status(req(f.M, "GET", `/vaults/${f.S}/attachments/${f.attS}`))).toBe(200);
     expect(await jsonOf(await req(f.R, "GET", `/vaults/${f.S}/attachments`))).toEqual({
-      attachments: [{ id: f.attS, size: expect.any(Number) }],
+      attachments: [{ id: f.attS, size: expect.any(Number), item: f.itemS.id }],
       more: false,
     });
     const extra = await addItem(f.W, f.S);

@@ -111,3 +111,39 @@ test("CLI: extracts files from a plaintext JSON export too, and refuses a non-em
   const again = run([json, "--files", join(dir, "f")], "");
   assert.match(again.stderr, /is not empty/);
 });
+
+test("CLI: a file more than one item claims goes to _ambiguous/<attachmentId>/, never into either item's folder", () => {
+  // An export made before files were bound to one item, where another vault's member planted the
+  // victim's attachment id in an item of their own (crypto-spec §6.2).
+  const id = "11111111-2222-4333-8444-555555555555";
+  const ref = (name) => ({ id, name, size: 3, mime: "x/y", key: "k", chunks: 0 });
+  const data = {
+    format: "paopass-export",
+    version: 1,
+    exportedAt: 1,
+    vaults: [
+      { name: "Alpha", items: [{ type: "note", title: "decoy", attachments: [ref("decoy")] }] },
+      // the same id twice in one item is one claim
+      { name: "Family", items: [{ type: "note", title: "House deed", attachments: [ref("deed.pdf"), ref("deed.pdf")] }] },
+      { name: "Zz hostile", unverified: true, items: [{ type: "note", title: "decoy 2", attachments: [ref("decoy")] }] },
+      {
+        name: "Mine",
+        items: [{ type: "note", title: "Solo", attachments: [{ ...ref("solo.txt"), id: "22222222-2222-4333-8444-555555555555" }] }],
+      },
+    ],
+    files: [
+      { attachmentId: id, name: "deed.pdf", mime: "x/y", size: 3, data: Buffer.from("abc").toString("base64") },
+      { attachmentId: "22222222-2222-4333-8444-555555555555", name: "solo.txt", mime: "x/y", size: 2, data: "aGk=" },
+    ],
+  };
+  const dir = tmp();
+  const json = join(dir, "plain.json");
+  writeFileSync(json, JSON.stringify(data));
+  const r = run([json, "--files", join(dir, "f")], "");
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(readdirSync(join(dir, "f")).sort(), ["Mine", "_ambiguous"]);
+  assert.equal(readFileSync(join(dir, "f", "_ambiguous", id, "deed.pdf"), "utf8"), "abc");
+  assert.equal(readFileSync(join(dir, "f", "Mine", "Solo", "solo.txt"), "utf8"), "hi");
+  assert.match(r.stderr, /extracted 2 attachment file\(s\)/);
+  assert.match(r.stderr, /1 file\(s\) are claimed by more than one item, .*_ambiguous\/<attachmentId>\//);
+});

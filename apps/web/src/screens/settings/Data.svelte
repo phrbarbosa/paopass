@@ -34,8 +34,11 @@
   // On by default when there is something to include (and it fits in one export).
   let includeFiles = $state(true);
   const withFiles = $derived(includeFiles && (plan ? plan.count > 0 && !plan.tooBig : stats.count > 0));
-  /** Files of vaults shared with me that the last export left out. */
+  /** Files of vaults shared with me that the last export left out … */
   let skipped = $state<SkippedExportFile[]>([]);
+  /** … and references to a file another item holds, which it left out of their item (the file is in the export). */
+  let duplicates = $state<SkippedExportFile[]>([]);
+  const leftOut = (l: SkippedExportFile[]) => l.filter((f) => f.reason !== "duplicate");
   const reason = (r: SkippedExportFile["reason"]) =>
     r === "missing" ? t("not on the server") : r === "too_large" ? t("over the export size limit") : t("couldn't be downloaded or opened");
   let exportPw = $state("");
@@ -58,7 +61,7 @@
       ? t("export.filesTooBig", { limit: fmtSize(EXPORT_FILES_LIMIT) })
       : [
           t("Files are downloaded and decrypted on this device, then go inside the export file."),
-          plan?.skipped.length ? tn(plan.skipped.length, "export.sharedSkippedOne", "export.sharedSkipped") : "",
+          leftOut(plan?.skipped ?? []).length ? tn(leftOut(plan!.skipped).length, "export.sharedSkippedOne", "export.sharedSkipped") : "",
         ]
           .filter(Boolean)
           .join(" "),
@@ -68,9 +71,11 @@
   async function build(): Promise<ExportFile> {
     progress = withFiles ? { done: 0, total: plan?.bytes ?? 0 } : null;
     skipped = [];
+    duplicates = [];
     try {
       const r = await s.exportData({ files: withFiles, onProgress: (done, total) => (progress = { done, total }) });
-      skipped = r.skipped;
+      skipped = leftOut(r.skipped);
+      duplicates = r.skipped.filter((f) => f.reason === "duplicate");
       return r.data;
     } catch (e) {
       if (e instanceof AttachmentExportError)
@@ -184,6 +189,16 @@
       <ul class="small muted">
         {#each skipped as f, i (i)}
           <li>{t("“{file}” in “{item}” ({vault}): {reason}", { file: f.file, item: f.item, vault: f.vault, reason: reason(f.reason) })}</li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
+  {#if duplicates.length}
+    <div class="stack-sm" role="status">
+      <span class="small">{tn(duplicates.length, "export.duplicateOne", "export.duplicate")}</span>
+      <ul class="small muted">
+        {#each duplicates as f, i (i)}
+          <li>{t("“{file}” in “{item}” ({vault})", { file: f.file, item: f.item, vault: f.vault })}</li>
         {/each}
       </ul>
     </div>

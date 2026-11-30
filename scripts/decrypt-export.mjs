@@ -9,7 +9,10 @@
 // The password is read from the terminal without echo, or from stdin when it is piped
 // (first line). The JSON is written with mode 0600 to --out (default: next to the input, .json)
 // and an existing file is never overwritten. --files extracts the attachment files into
-// <dir>/<vault>/<item>/<name>. A plaintext .json export is accepted too (for --files).
+// <dir>/<vault>/<item>/<name>; a file that more than one item claims (its attachment id appears in
+// several items, as a hostile member of a shared vault can arrange) goes to
+// <dir>/_ambiguous/<attachmentId>/<name> instead, and one no item claims to <dir>/_unlinked/.
+// A plaintext .json export is accepted too (for --files).
 //
 // Needs Node >= 24.7 (crypto.argon2). On older Node it falls back to hash-wasm when the
 // repository's dependencies are installed.
@@ -103,16 +106,27 @@ const safe = (s, fallback) => {
   return clean || fallback;
 };
 
-/** Writes every `files[]` entry under dir/<vault>/<item>/<name>; returns the paths written. */
+/**
+ * Writes every `files[]` entry under dir/<vault>/<item>/<name>, or dir/_ambiguous/<id>/<name> when
+ * more than one item claims it (no item is guessed). Returns the paths written and how many files
+ * were ambiguous.
+ */
 export function extractFiles(data, dir) {
-  const owner = new Map();
+  const claims = new Map(); // attachment id → the items that reference it
   for (const v of data.vaults ?? [])
-    for (const it of v.items ?? []) for (const a of it.attachments ?? []) owner.set(a.id, { vault: v.name, item: it.title });
+    for (const it of v.items ?? [])
+      for (const a of it.attachments ?? []) {
+        if (!claims.has(a?.id)) claims.set(a?.id, new Map());
+        claims.get(a?.id).set(it, { vault: v.name, item: it.title });
+      }
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (readdirSync(dir).length) throw new UsageError(`${dir} is not empty`);
   const written = [];
+  let ambiguous = 0;
   for (const f of data.files ?? []) {
-    const o = owner.get(f.attachmentId) ?? { vault: "_unlinked", item: f.attachmentId };
+    const by = [...(claims.get(f.attachmentId)?.values() ?? [])];
+    if (by.length > 1) ambiguous++;
+    const o = by.length === 1 ? by[0] : { vault: by.length ? "_ambiguous" : "_unlinked", item: String(f.attachmentId) };
     const folder = join(dir, safe(o.vault, "vault"), safe(o.item, "item"));
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const name = safe(f.name, "file");
@@ -123,7 +137,7 @@ export function extractFiles(data, dir) {
     writeFileSync(path, bytes, { mode: 0o600, flag: "wx" });
     written.push(path);
   }
-  return written;
+  return { written, ambiguous };
 }
 
 async function readPassword(prompt) {
@@ -207,8 +221,12 @@ async function main() {
     process.stderr.write(`wrote ${out} (plain text: delete it when you're done)\n`);
   }
   if (a.files) {
-    const written = extractFiles(data, resolve(cwd, a.files));
+    const { written, ambiguous } = extractFiles(data, resolve(cwd, a.files));
     process.stderr.write(`extracted ${written.length} attachment file(s) to ${resolve(cwd, a.files)}\n`);
+    if (ambiguous)
+      process.stderr.write(
+        `${ambiguous} file(s) are claimed by more than one item, so no item folder was chosen for them: they are in ${join(resolve(cwd, a.files), "_ambiguous")}/<attachmentId>/ (check which item each belongs to)\n`,
+      );
   } else if (data.files?.length)
     process.stderr.write(`the export holds ${data.files.length} attachment file(s); add --files <dir> to extract them\n`);
 }

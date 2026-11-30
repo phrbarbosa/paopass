@@ -858,6 +858,15 @@ export const pt: Record<string, string> = {
     "{n} arquivo anexo não pôde ser restaurado (este servidor não guarda arquivos ou o limite de espaço acabou). Guarde o arquivo de exportação.",
   "import.filesNotRestored":
     "{n} arquivos anexos não puderam ser restaurados (este servidor não guarda arquivos ou o limite de espaço acabou). Guarde o arquivo de exportação.",
+  "import.filesAmbiguousOne":
+    "{n} arquivo anexo desta exportação é reivindicado por mais de um item (alguém pode ter copiado o registro dele para outro item), então não foi anexado a nenhum. Ele continua no arquivo de exportação: guarde-o e recupere o arquivo com a ferramenta offline decrypt-export (--files o coloca em _ambiguous/).",
+  "import.filesAmbiguous":
+    "{n} arquivos anexos desta exportação são reivindicados por mais de um item (alguém pode ter copiado os registros deles para outros itens), então não foram anexados a nenhum. Eles continuam no arquivo de exportação: guarde-o e recupere os arquivos com a ferramenta offline decrypt-export (--files os coloca em _ambiguous/).",
+  "export.duplicateOne":
+    "{n} item aponta para um arquivo que pertence a outro item (alguém pode ter copiado o registro dele). O arquivo está na exportação, com o item a que pertence; esta referência ficou de fora:",
+  "export.duplicate":
+    "{n} itens apontam para arquivos que pertencem a outros itens (alguém pode ter copiado os registros deles). Cada arquivo está na exportação, com o item a que pertence; estas referências ficaram de fora:",
+  "“{file}” in “{item}” ({vault})": "“{file}” em “{item}” ({vault})",
   "Include attachment files ({files}, {size})": "Incluir arquivos anexos ({files}, {size})",
   "Include attachment files": "Incluir arquivos anexos",
   "export.sharedSkippedOne":
