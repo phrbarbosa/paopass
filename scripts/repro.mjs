@@ -3,10 +3,14 @@
 // directories, with SOURCE_DATE_EPOCH pinned to the commit time, and compares the SHA-256 of
 // every file. Any difference fails. The same check runs in .github/workflows/release.yml.
 //   pnpm run repro
+// To check an instance's extension (its /extension page lists the settings), build the same
+// commit with them: PAOPASS_SERVER=https://… PAOPASS_EXT_VERSION=… pnpm run repro prints the
+// SHA-256 of the Chrome zip the instance should be offering.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { zipDir } from "../apps/extension/scripts/lib/zip.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const out = join(root, "reports/repro");
@@ -60,3 +64,11 @@ if (diffs.length) {
   process.exit(1);
 }
 console.log(`repro: ${files} files identical across two clean builds (SOURCE_DATE_EPOCH=${epoch}) → reports/repro/hashes.json`);
+// Built for an instance (the settings its /extension page lists): the Chrome zip it hands out is
+// this build, zipped reproducibly, so one SHA-256 says whether the two match.
+if (process.env.PAOPASS_SERVER) {
+  const zip = zipDir(join(out, "run1", "chrome"));
+  const name = `paopass-${process.env.PAOPASS_EXT_VERSION || "dev"}-chrome.zip`;
+  writeFileSync(join(out, name), zip);
+  console.log(`repro: ${name} for ${process.env.PAOPASS_SERVER}: SHA-256 ${createHash("sha256").update(zip).digest("hex")}`);
+}

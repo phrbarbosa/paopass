@@ -5,8 +5,12 @@
  *
  *   pnpm --filter @paopass/extension run sign:firefox
  *
- * Credentials: https://addons.mozilla.org/developers/addon/api/key/ ("JWT issuer" and "JWT
- * secret"), in a file readable only by you (default ~/.amo-credentials, or AMO_CREDENTIALS=path):
+ * For the packages your instance hands out (with the server baked in and updates from the
+ * instance), use `pnpm run provision-extension` instead; both share scripts/lib.
+ *
+ * Credentials (scripts/lib/amo.mjs): https://addons.mozilla.org/developers/addon/api/key/ ("JWT
+ * issuer" and "JWT secret"), in a file readable only by you (default ~/.amo-credentials, or
+ * AMO_CREDENTIALS=path):
  *
  *   WEB_EXT_API_KEY=user:12345:67
  *   WEB_EXT_API_SECRET=…
@@ -22,10 +26,11 @@
  * Firefox only updates an installed add-on from a build with the same ID.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadAmoCredentials, signFailureHelp, signUnlisted } from "./lib/amo.mjs";
 import { operatorGeckoId } from "./lib/gecko-id.mjs";
 import { nextSignVersion, recordSigned } from "./lib/sign-version.mjs";
 
@@ -37,22 +42,17 @@ function die(msg) {
   process.exit(1);
 }
 
-const env = { ...process.env };
-if (!env.WEB_EXT_API_KEY || !env.WEB_EXT_API_SECRET) {
-  if (!existsSync(file)) die(`no credentials: create ${file} (see the comment at the top of this script)`);
-  if (process.platform !== "win32" && (statSync(file).mode & 0o077) !== 0)
-    die(`${file} is readable by other users: run  chmod 600 ${file}`);
-  for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
-    const m = /^\s*(WEB_EXT_API_KEY|WEB_EXT_API_SECRET)\s*=\s*"?([^"\s]+)"?\s*$/.exec(line);
-    if (m) env[m[1]] = m[2];
-  }
-  if (!env.WEB_EXT_API_KEY || !env.WEB_EXT_API_SECRET) die(`${file} must define WEB_EXT_API_KEY and WEB_EXT_API_SECRET`);
+let credentials;
+try {
+  credentials = loadAmoCredentials({ file });
+} catch (e) {
+  die(e.message);
 }
-if (!/^user:\d+:\d+$/.test(env.WEB_EXT_API_KEY)) die("WEB_EXT_API_KEY should look like user:12345:67 (the JWT issuer)");
 
 let gecko;
+const geckoFile = join(root, ".gecko-id");
 try {
-  gecko = operatorGeckoId({ file: join(root, ".gecko-id") });
+  gecko = operatorGeckoId({ file: geckoFile });
 } catch (e) {
   die(e.message);
 }
@@ -77,34 +77,22 @@ if (built.browser_specific_settings?.gecko?.id !== gecko.id)
   die(`the build has add-on ID ${built.browser_specific_settings?.gecko?.id}, not ${gecko.id}`);
 if (built.version !== version) die(`the build has version ${built.version}, not ${version}`);
 
-const out = join(root, ".output", "signed");
 console.log("Uploading to addons.mozilla.org for signing (unlisted; usually a few minutes)…");
+let xpi;
 try {
-  execFileSync(
-    "pnpm",
-    ["exec", "web-ext", "sign", "--channel", "unlisted", "--source-dir", join(root, ".output", "firefox-mv3"), "--artifacts-dir", out],
-    { cwd: root, stdio: "inherit", env },
-  );
-} catch {
-  die(
-    [
-      "signing failed.",
-      `  • "version already exists": ${version} was uploaded before (a sign that failed after the upload?). Write a`,
-      `    higher number than ${n} into ${counter} and run this again.`,
-      `  • "Duplicate add-on ID" / the ID is already in use: ${gecko.id} belongs to another AMO account. Each`,
-      `    operator needs an ID of their own: unset PAOPASS_GECKO_ID or delete ${join(root, ".gecko-id")} to get a`,
-      "    new one (Firefox then treats it as a different add-on: install the new .xpi, remove the old one).",
-    ].join("\n"),
-  );
+  xpi = signUnlisted({
+    root,
+    sourceDir: join(root, ".output", "firefox-mv3"),
+    artifactsDir: join(root, ".output", "signed"),
+    credentials,
+    exec: (cmd, args, o) => execFileSync(cmd, args, o),
+  });
+} catch (e) {
+  if (!e.signed) die(signFailureHelp({ version, n, counter, geckoId: gecko.id, geckoFile }));
+  recordSigned(counter, n);
+  die(e.message);
 }
 // Mozilla has this version now: the next sign must use another one.
 recordSigned(counter, n);
-const xpi = existsSync(out)
-  ? readdirSync(out)
-      .filter((f) => f.endsWith(".xpi"))
-      .map((f) => join(out, f))
-      .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0]
-  : undefined;
-if (!xpi) die(`no .xpi in ${out}`);
 console.log(`\n✔ Signed: ${xpi}`);
 console.log("Install: Firefox → about:addons → gear icon → “Install Add-on From File…” → pick that file.");
