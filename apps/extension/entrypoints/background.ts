@@ -15,6 +15,7 @@ import {
   fromB64u,
   login,
   loginMatches,
+  publicKeyFingerprint,
   loginRelated,
   savedDomains,
   parseTotp,
@@ -932,6 +933,12 @@ export default defineBackground({
         case "sharedVaults": {
           const s = need();
           return othersSharedVaults(s.vaults(), s.userId) satisfies SharedVault[];
+        }
+        case "mySafetyNumber": {
+          // Computed here from this account's own public keys (unlocked on this device), so the
+          // number a member reads out doesn't depend on code the server sends.
+          const s = need();
+          return publicKeyFingerprint(s.userId, s.publicKeys);
         }
         case "vaultOwner":
           return vaultOwner(need(), m.vaultId);

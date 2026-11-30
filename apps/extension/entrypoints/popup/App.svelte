@@ -55,6 +55,15 @@
   let matched = $state<Record<string, boolean>>({});
   let mismatch = $state<Record<string, boolean>>({});
   let confirmFill = $state<{ id: string; info: ConfirmInfo } | null>(null);
+  /** This account's safety number (Settings), for whoever shares a vault with this person. */
+  let mySafety = $state("");
+  $effect(() => {
+    if (view === "settings" && !mySafety && status?.state === "unlocked")
+      void rpc<string>({ t: "mySafetyNumber" }).then(
+        (fp) => (mySafety = groupSafetyNumber(fp)),
+        () => {},
+      );
+  });
   let settings = $state<Settings>(DEFAULT_SETTINGS);
   let clipCheck = $state(false);
   let searchEl = $state<HTMLInputElement | null>(null);
@@ -1160,6 +1169,11 @@
 
             <h2>{t("settings.account")}</h2>
             <span class="small">{t("settings.signedInAs", { email: status.email })}</span>
+            <section class="stack" aria-labelledby="my-safety-title" style="gap:.3rem">
+              <h3 id="my-safety-title" class="small" style="margin:0">{t("settings.safetyNumber")}</h3>
+              <p class="code safety" data-testid="my-safety-number" aria-busy={!mySafety}>{mySafety || t("working")}</p>
+              <p class="small muted" style="margin:0">{t("settings.safetyExplain")}</p>
+            </section>
             {#if shared.length}
               <div class="row"><button onclick={openShared}><Icon name="user" size={14} />{t("shared.title")}</button></div>
             {/if}

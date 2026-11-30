@@ -127,6 +127,8 @@ export type PopupRequest =
   /** `confirm`: the origin from the `LinkResult` confirmation the person accepted. */
   | { t: "linkSite"; id: string; tabId: number; confirm?: string }
   | { t: "sharedVaults" }
+  /** This account's own safety number (what others compare with when they share with it). */
+  | { t: "mySafetyNumber" }
   | { t: "vaultOwner"; vaultId: string }
   | { t: "confirmOwner"; vaultId: string; fingerprint: string }
   | { t: "createAlias"; tabUrl?: string }
@@ -161,6 +163,7 @@ export const isPopupRequest = union<PopupRequest>({
   updateLogin: shape({ t: lit("updateLogin"), id, draft: isDraft }),
   linkSite: shape({ t: lit("linkSite"), id, tabId, confirm: opt(str(2048, 1)) }),
   sharedVaults: shape({ t: lit("sharedVaults") }),
+  mySafetyNumber: shape({ t: lit("mySafetyNumber") }),
   vaultOwner: shape({ t: lit("vaultOwner"), vaultId: id }),
   confirmOwner: shape({ t: lit("confirmOwner"), vaultId: id, fingerprint: str(128, 1) }),
   createAlias: shape({ t: lit("createAlias"), tabUrl }),

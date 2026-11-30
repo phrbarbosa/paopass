@@ -70,7 +70,7 @@ const en = {
   "shared.verified": "Verified",
   "shared.unverified": "Not verified",
   "shared.how":
-    "Ask {email} to read you the safety number in their web vault (Settings → Account), in person or on a call, and compare it with this one:",
+    "Ask {email} to read you their safety number, in person or on a call: in their PaoPass extension (Settings → Your safety number), or in their web vault (Settings → Account) if they don't use the extension. Compare it with this one:",
   "shared.done": "Verified. You can save in this vault now.",
   "shared.doneRead": "Verified.",
   "owner.match": "The numbers match",
@@ -184,6 +184,9 @@ const en = {
   "theme.contrast": "High contrast",
   "settings.account": "Account",
   "settings.signedInAs": "Signed in as {email}",
+  "settings.safetyNumber": "Your safety number",
+  "settings.safetyExplain":
+    "Whoever shares a vault with you, or gets one from you, compares this number with you (in person or on a call) to be sure it's really you.",
 
   "confirm.crossSite": "This form belongs to {frame} but is embedded in a page from {top}. Fill it only if you trust {top}.",
   "confirm.insecure": "{frame} does not use a secure connection (http). Anyone on the network could read what is filled.",
@@ -319,7 +322,7 @@ const ptBR: Record<Key, string> = {
   "shared.verified": "Verificado",
   "shared.unverified": "Não verificado",
   "shared.how":
-    "Peça a {email} que leia para você o número de segurança que aparece no cofre web dessa pessoa (Configurações → Conta), pessoalmente ou por ligação, e compare com este:",
+    "Peça a {email} que leia para você o número de segurança dessa pessoa, pessoalmente ou por ligação: na extensão do PaoPass (Configurações → Seu número de segurança) ou, se ela não usa a extensão, no cofre web (Configurações → Conta). Compare com este:",
   "shared.done": "Verificado. Agora você pode salvar neste cofre.",
   "shared.doneRead": "Verificado.",
   "owner.match": "Os números são iguais",
@@ -433,6 +436,9 @@ const ptBR: Record<Key, string> = {
   "theme.contrast": "Alto contraste",
   "settings.account": "Conta",
   "settings.signedInAs": "Conectado como {email}",
+  "settings.safetyNumber": "Seu número de segurança",
+  "settings.safetyExplain":
+    "Quem compartilha um cofre com você, ou recebe um cofre seu, confere este número com você (pessoalmente ou por ligação) para ter certeza de que é você mesmo.",
 
   "confirm.crossSite": "Este formulário é de {frame}, mas está embutido numa página de {top}. Preencha só se você confia em {top}.",
   "confirm.insecure": "{frame} não usa conexão segura (http). Qualquer um na rede poderia ler o que for preenchido.",

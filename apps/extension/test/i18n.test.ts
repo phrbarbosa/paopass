@@ -62,6 +62,30 @@ describe("shared-vault owner and link wording", () => {
     );
   });
 
+  it("asks for the owner's number where it's shown on their own device, extension first", () => {
+    setLang("en");
+    expect(t("shared.how", { email: "ana@example.com" })).toBe(
+      "Ask ana@example.com to read you their safety number, in person or on a call: in their PaoPass extension (Settings → Your safety number), or in their web vault (Settings → Account) if they don't use the extension. Compare it with this one:",
+    );
+    for (const [lang, web] of [
+      ["en", { Settings: "Settings", Account: "Account" }],
+      ["pt-BR", webPt],
+    ] as const) {
+      setLang(lang);
+      const how = t("shared.how");
+      // The extension's own labels, and the web vault's.
+      expect(how, lang).toContain(`(${t("settings")} → ${t("settings.safetyNumber")})`);
+      expect(how, lang).toContain(`(${web["Settings"]} → ${web["Account"]})`);
+      expect(how.indexOf(t("settings.safetyNumber")), lang).toBeLessThan(how.indexOf(web["Account"]!));
+    }
+    setLang("en");
+    expect(DICTS.en["settings.safetyNumber"]).toBe("Your safety number");
+    expect(DICTS["pt-BR"]["settings.safetyNumber"]).toBe("Seu número de segurança");
+    // Same explanation as next to the web vault's number.
+    expect(DICTS.en["settings.safetyExplain"]).toBe(webEn["fingerprint.explain"]);
+    expect(DICTS["pt-BR"]["settings.safetyExplain"]).toBe(webPt["fingerprint.explain"]);
+  });
+
   it("a read-only member is not told they can save once verified", () => {
     expect(DICTS.en["shared.doneRead"]).toBe("Verified.");
     expect(DICTS["pt-BR"]["shared.doneRead"]).toBe("Verificado.");

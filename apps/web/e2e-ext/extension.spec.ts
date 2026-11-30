@@ -284,6 +284,18 @@ test("a shared vault from another account is read-only here until its owner is c
   const sharerNumber = (await s.getByTestId("my-safety-number").innerText()).trim();
   expect(sharerNumber).toMatch(/^\d{5}( \d{5}){7}$/);
 
+  // ---- someone who uses the extension reads their own number there (Settings → Your safety number)
+  await nav(web).getByRole("link", { name: "Settings" }).click();
+  await web.getByRole("link", { name: /^Account/ }).click();
+  const myNumber = (await web.getByTestId("my-safety-number").innerText()).trim();
+  expect(myNumber).toMatch(/^\d{5}( \d{5}){7}$/);
+  const mine = await ctx.newPage();
+  await mine.goto(`chrome-extension://${extId}/popup.html`);
+  await mine.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(mine.getByRole("heading", { name: "Your safety number" })).toBeVisible();
+  await expect(mine.getByTestId("my-safety-number")).toHaveText(myNumber);
+  await mine.close();
+
   // ---- the extension reads the shared login but saves nothing into that vault yet
   const sharedItem = async () => {
     await rpc(popup, { t: "status" }); // the popup opening syncs
@@ -322,7 +334,9 @@ test("a shared vault from another account is read-only here until its owner is c
   const card = ui.getByTestId("shared-vault").filter({ hasText: "Sharer vault" });
   await expect(card).toContainText(`Shared by ${SHARER}`);
   await expect(card).toContainText("Not verified");
-  await expect(card).toContainText(`Ask ${SHARER} to read you the safety number in their web vault (Settings → Account)`);
+  await expect(card).toContainText(
+    `Ask ${SHARER} to read you their safety number, in person or on a call: in their PaoPass extension (Settings → Your safety number), or in their web vault (Settings → Account) if they don't use the extension.`,
+  );
   await expect(card.getByTestId("owner-safety-number")).toHaveText(sharerNumber);
   const confirm = card.getByRole("button", { name: "Confirm", exact: true });
   await expect(confirm).toBeDisabled();
