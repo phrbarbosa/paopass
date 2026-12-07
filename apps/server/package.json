@@ -27,10 +27,10 @@
     "valibot": "^1.5.0"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.9.0",
+    "@cloudflare/vitest-plugin": "^1.10.1",
     "fflate": "^0.8.3",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.1",
-    "wrangler": "^4.166.0"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.169.1"
   }
 }
