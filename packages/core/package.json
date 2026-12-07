@@ -21,7 +21,7 @@
     "@serenity-kit/opaque": "1.1.0",
     "fflate": "^0.8.3",
     "hash-wasm": "4.13.0",
-    "tldts": "^7.5.5"
+    "tldts": "^7.6.3"
   },
   "devDependencies": {
     "@stryker-mutator/core": "^10.1.1",
