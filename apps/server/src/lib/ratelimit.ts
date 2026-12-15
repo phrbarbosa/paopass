@@ -27,6 +27,8 @@ export const LIMITS = {
   /** Wrong recovery keys per e-mail (only failures count; trusted pairs exempt). */
   recoverFailures: { limit: 20, windowMs: HOUR },
   refresh: { limit: 120, windowMs: HOUR },
+  /** PIN unlock attempts per IP (each device also has its own hard cap of 5 wrong PINs). */
+  pinIp: { limit: 30, windowMs: 15 * MIN },
   aliasCreate: { limit: 30, windowMs: HOUR },
   sendCreate: { limit: 30, windowMs: HOUR },
   inviteCreate: { limit: 20, windowMs: HOUR },

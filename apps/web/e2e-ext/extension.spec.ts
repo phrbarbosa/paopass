@@ -408,6 +408,28 @@ test("a wrong master password points to the web vault's recovery, on this server
   await ui.close();
 });
 
+test("PIN unlock: set in the popup, asked first when locked, counts wrong PINs", async () => {
+  expect((await rpc(popup, { t: "pinEnable", password: PASSWORD, pin: "123456" })).ok).toBe(false); // too obvious
+  expect((await rpc(popup, { t: "pinEnable", password: PASSWORD, pin: "480913" })).data).toBe(true);
+  expect((await rpc(popup, { t: "pinState" })).data).toBe(true);
+  const locked = (await rpc(popup, { t: "lock" })).data;
+  expect([locked.state, locked.pin]).toEqual(["locked", true]);
+
+  const ui = await ctx.newPage();
+  await ui.goto(`chrome-extension://${extId}/popup.html`);
+  const form = ui.getByTestId("pin-unlock");
+  await form.getByLabel("PIN", { exact: true }).fill("111222");
+  await expect(ui.getByRole("alert")).toHaveText("Wrong PIN. Attempts left: 4.", { timeout: 30_000 });
+  await form.getByLabel("PIN", { exact: true }).fill("480913");
+  await expect(ui.getByPlaceholder("Search")).toBeVisible({ timeout: 60_000 });
+  await ui.close();
+
+  expect((await rpc(popup, { t: "pinDisable" })).data).toBe(false);
+  const plain = (await rpc(popup, { t: "lock" })).data;
+  expect(plain.pin).toBeUndefined();
+  expect((await rpc(popup, { t: "unlock", password: PASSWORD })).data.state).toBe("unlocked");
+});
+
 test("“Unlock PaoPass” in a page opens a popup that knows the page", async () => {
   const page = await ctx.newPage();
   await page.goto("https://login.test/roomy");

@@ -68,6 +68,8 @@ accountLifecycle.post("/password/finish", async (c) => {
         .prepare("UPDATE users SET opaque_record = ?, wrapped_ak = ?, updated_at = ? WHERE id = ?")
         .bind(body.registrationRecord, body.wrappedAk, ts, userId),
       db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL").bind(ts, userId, sessionId),
+      // A PIN stands in for the master password: a new password retires every PIN (§5.4).
+      db.prepare("DELETE FROM device_pins WHERE user_id = ?").bind(userId),
       await log.stmt({ userId, event: "password.changed", deviceId }),
     ]);
   } catch (e) {

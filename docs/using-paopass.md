@@ -18,13 +18,16 @@ the administrator. That is deliberate: it is what keeps it safe if the server is
 
 - On a computer, use the **browser extension**: click it on a sign-in page and choose **Fill**, or
   press **Ctrl+Shift+L**. Its code doesn't come from the server, so it is the safest way in.
-  Install it from your server's own page, `https://<your server>/extension` (also under Settings →
-  Security, next to **Add a device**). Firefox installs it with one click and keeps it up to date
+  Install it from your server's own page, `https://<your server>/extension` (also **Browser
+  extension** in the side menu and in Settings). Firefox installs it with one click and keeps it up to date
   by itself. Chrome and Edge load it from a folder (**Load unpacked**, the page lists the steps);
   to update it, replace that folder's contents and click **Reload**. On that page, **Get a setup
   code for the extension** gives you a code to paste into the extension's Secret Key field, and you
   type only your master password.
 - On a phone, open the web vault (it can be installed as an app), copy the password and paste it.
+- Tired of typing the master password? Turn on **Unlock with a PIN** (Settings → Security in the
+  web vault, Settings in the extension; each one has its own PIN). It needs the internet, and 5
+  wrong PINs erase it, after which the master password unlocks as before.
 - When the extension offers a login "with a similar name" for a site, **look at the address bar
   first**. Fake sites copy the names of real ones. PaoPass never fills such a suggestion by itself
   and always asks before linking a login to a new site.

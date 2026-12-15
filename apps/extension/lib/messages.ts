@@ -21,7 +21,8 @@ import { isSettingsPatch, type Settings } from "./settings.ts";
 export type Status =
   | { state: "setup" }
   | { state: "login"; baseUrl: string; instanceName?: string; outdated?: true }
-  | { state: "locked"; baseUrl: string; email: string; instanceName?: string; outdated?: true }
+  /** `pin`: PIN unlock is set up on this device (it still needs the server). */
+  | { state: "locked"; baseUrl: string; email: string; instanceName?: string; outdated?: true; pin?: true }
   | { state: "unlocked"; baseUrl: string; email: string; instanceName?: string; outdated?: true };
 
 export type LoginResult =
@@ -29,6 +30,9 @@ export type LoginResult =
   | { done: false; twoFactor: true; invalid: boolean }
   /** The server asks for a bot check: the popup shows `origin` (already vetted) and sends the token back. */
   | { done: false; challenge: { origin: string; action: string } };
+
+/** Answer of `unlockPin`: unlocked, a wrong PIN (attempts left), or the master password from now on (why, as an i18n key). */
+export type PinResult = { done: true; status: Status } | { done: false; attemptsLeft: number } | { done: false; fallback: string };
 
 export interface ItemSummary {
   id: string;
@@ -117,6 +121,10 @@ export type PopupRequest =
   | { t: "setServer"; url: string }
   | { t: "login"; email: string; password: string; secretKey: string; code?: string; challenge?: string }
   | { t: "unlock"; password: string }
+  | { t: "unlockPin"; pin: string }
+  | { t: "pinState" }
+  | { t: "pinEnable"; password: string; pin: string }
+  | { t: "pinDisable" }
   | { t: "lock" }
   | { t: "logout" }
   | { t: "list"; tabUrl?: string; q?: string }
@@ -156,6 +164,10 @@ export const isPopupRequest = union<PopupRequest>({
     challenge: opt(str(2048, 1)),
   }),
   unlock: shape({ t: lit("unlock"), password: str(1024, 1) }),
+  unlockPin: shape({ t: lit("unlockPin"), pin: str(6, 6) }),
+  pinState: shape({ t: lit("pinState") }),
+  pinEnable: shape({ t: lit("pinEnable"), password: str(1024, 1), pin: str(6, 6) }),
+  pinDisable: shape({ t: lit("pinDisable") }),
   lock: shape({ t: lit("lock") }),
   logout: shape({ t: lit("logout") }),
   list: shape({ t: lit("list"), tabUrl, q: opt(str(256)) }),

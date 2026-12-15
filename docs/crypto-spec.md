@@ -365,6 +365,37 @@ be rewritten until some device verifies them.
 Each trusted device keeps `enc(Argon2id(opaque_password, salt), AK, aad("local-account-key", user_id))`
 (m = 64 MiB, t = 3, p = 4) to unlock offline, plus SK and the refresh token encrypted under AK.
 
+### 5.4 PIN unlock
+
+Optional, per device, in place of the master password (also after a restart). A 6-digit PIN has
+10⁶ values, so it never protects a key alone: half of the wrapping key lives on the server, which
+counts attempts.
+
+Setting it (unlocked, master password checked locally and by a step-up):
+
+```
+salt  = random(16)                       share = random(32)            (client)
+P     = Argon2id(PIN, salt)              same cost as §5.3
+V     = HKDF(P, salt, "paopass/v1/pin-verifier")
+W     = HKDF(P ‖ share, salt, "paopass/v1/pin-wrap")
+device keeps  pin = { salt, enc(W, AK, aad("pin-account-key", user_id, device_jkt)) }
+server keeps  device_pins = { device_id, sha256(V), share, failures = 0 }   (PUT /account/pin)
+```
+
+`share` is never stored on the device. Unlocking, the device sends `{user_id, device_jkt, V}` to
+`POST /auth/pin/unlock` with a `PP-Proof` over the label `"paopass/v1/pin-unlock:" ‖ user_id` in
+place of an access token (a locked device can't open its refresh token); the proof is single use.
+The server requires a non-revoked device of an enabled user **with a live session** (not revoked,
+expired or idle), then atomically spends an attempt (`failures + 1`, only while below 5) before
+comparing `sha256(V)` in constant time. A match resets the count and returns `share`; the device
+derives `W`, opens AK and resumes as in §5.3. A miss returns the attempts left; the fifth deletes
+the row (`pin.erased` in the activity log and an e-mail), and the device drops its `pin` wrap. A
+share that doesn't open the wrap is refused (`pin_mismatch`) without erasing anything.
+
+The row is also deleted by turning the PIN off, logout, revoking the device, a new login on it,
+a master password change (every device of the account) and recovery. PIN unlock needs the
+network; offline, the master password (§5.3) still works.
+
 ## 6. Exports
 
 An export is the user's own copy of everything they can read, made and opened on the client.
@@ -508,5 +539,7 @@ Views and expiry are enforced by the server.
   session. Auto-lock clears references and, where possible, uses non-extractable `CryptoKey`s.
 - Ed25519 signatures are not post-quantum. A future quantum adversary could forge _new_
   manifests, but could not decrypt recorded traffic. Upgrade path: hybrid Ed25519 + ML-DSA-65.
+- PIN unlock (§5.4) trusts the server to count attempts: whoever holds both the server database
+  and a copy of the device's storage can try all 10⁶ PINs offline. Either one alone can't.
 - The server learns metadata: number of items, sizes, timestamps, vault membership graph, alias
   addresses (needed to route mail), and IP addresses.

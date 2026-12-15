@@ -141,8 +141,8 @@ pnpm run provision-extension
 pnpm --filter @paopass/server run deploy
 ```
 
-Your family then installs it from `https://<your domain>/extension` (also linked from Settings →
-Security, next to **Add a device**, and offered once after sign-up):
+Your family then installs it from `https://<your domain>/extension` (also **Browser extension** in
+the vault's side menu and in Settings, and offered once after sign-up):
 
 - **Firefox**: one click, then **Add**. Firefox updates it by itself from your instance (it checks
   `https://<your domain>/ext/firefox/updates.json` about once a day).

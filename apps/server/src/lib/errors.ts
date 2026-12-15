@@ -22,7 +22,9 @@ export type ErrorCode =
   | "rate_limited"
   | "internal"
   | "misconfigured"
-  | "challenge_unavailable";
+  | "challenge_unavailable"
+  | "pin_wrong"
+  | "pin_unavailable";
 
 const STATUS: Record<ErrorCode, number> = {
   bad_request: 400,
@@ -43,6 +45,8 @@ const STATUS: Record<ErrorCode, number> = {
   internal: 500,
   misconfigured: 503,
   challenge_unavailable: 503,
+  pin_wrong: 401,
+  pin_unavailable: 410,
 };
 
 export class ApiError extends Error {

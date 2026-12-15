@@ -17,6 +17,7 @@
     LoginDraft,
     LoginResult,
     PendingSave,
+    PinResult,
     SharedVault,
     Status,
     VaultOwner,
@@ -69,6 +70,47 @@
   let clipCheck = $state(false);
   let searchEl = $state<HTMLInputElement | null>(null);
   let listEl = $state<HTMLElement | null>(null);
+
+  // PIN unlock: the locked view asks for the PIN first when this device has one.
+  let pin = $state("");
+  let useMaster = $state(false);
+  /** Why the PIN gave way to the master password (an i18n key), shown on the password form. */
+  let pinNote = $state("");
+  async function submitPin() {
+    if (busy || !/^\d{6}$/.test(pin)) return;
+    await run(async () => {
+      const r = await rpc<PinResult>({ t: "unlockPin", pin });
+      pin = "";
+      if (r.done) return refresh();
+      if ("attemptsLeft" in r) throw new Error(t("pin.wrong", { n: r.attemptsLeft }));
+      pinNote = r.fallback;
+      useMaster = true;
+      await refresh();
+    });
+  }
+  // PIN settings (unlocked)
+  let pinOn = $state<boolean | null>(null);
+  let pinNew = $state("");
+  let pinRepeat = $state("");
+  let pinPw = $state("");
+  let pinEditing = $state(false);
+  $effect(() => {
+    if (view === "settings" && pinOn === null && status?.state === "unlocked")
+      void rpc<boolean>({ t: "pinState" }).then(
+        (on) => (pinOn = on),
+        () => {},
+      );
+  });
+  async function savePin(e: SubmitEvent) {
+    e.preventDefault();
+    await run(async () => {
+      if (!/^\d{6}$/.test(pinNew)) throw new Error("err.pinFormat");
+      if (pinNew !== pinRepeat) throw new Error("err.pinMatch");
+      pinOn = await rpc<boolean>({ t: "pinEnable", password: pinPw, pin: pinNew });
+      pinNew = pinRepeat = pinPw = "";
+      pinEditing = false;
+    });
+  }
 
   // login / unlock. A build made for one instance offers it again after "Change server".
   let server = $state(BAKED_SERVER ?? "");
@@ -663,6 +705,42 @@
           </button>
         </form>
       {/if}
+    {:else if status.state === "locked" && status.pin && !useMaster}
+      <form
+        class="pad stack center"
+        data-testid="pin-unlock"
+        onsubmit={(e) => {
+          e.preventDefault();
+          void submitPin();
+        }}
+      >
+        <div class="brand">
+          <span class="brand-mark"><Icon name="lock" /></span>
+          <h1>{t("locked.title")}</h1>
+        </div>
+        <span class="small muted">{status.email}</span>
+        <label class="field">
+          {t("pin.label")}
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            class="pin"
+            type="password"
+            inputmode="numeric"
+            maxlength="6"
+            autocomplete="one-time-code"
+            autofocus
+            required
+            bind:value={pin}
+            oninput={(e) => {
+              pin = e.currentTarget.value.replace(/\D/g, "").slice(0, 6);
+              if (pin.length === 6) void submitPin();
+            }}
+          />
+        </label>
+        {#if error}<p class="error" role="alert">{error}</p>{/if}
+        <button class="primary" disabled={busy}>{busy ? t("working") : t("unlock")}</button>
+        <button type="button" class="ghost small" onclick={() => ((useMaster = true), (error = ""))}>{t("pin.useMaster")}</button>
+      </form>
     {:else if status.state === "locked"}
       <form
         class="pad stack center"
@@ -680,6 +758,7 @@
           <h1>{t("locked.title")}</h1>
         </div>
         <span class="small muted">{status.email}</span>
+        {#if pinNote}<p class="error" role="alert">{t(pinNote as Key)}</p>{/if}
         <label class="field">
           {t("masterPassword")}
           <!-- svelte-ignore a11y_autofocus -->
@@ -695,6 +774,11 @@
         {#if error}<p class="error" role="alert">{error}</p>{/if}
         {#if errorKey === "err.wrongMaster"}{@render forgotHint(status.baseUrl)}{/if}
         <button class="primary" disabled={busy}>{busy ? t("working") : t("unlock")}</button>
+        {#if status.pin}
+          <button type="button" class="ghost small" onclick={() => ((useMaster = false), (pinNote = ""), (error = ""))}>
+            {t("pin.usePin")}
+          </button>
+        {/if}
         <button type="button" class="ghost small" onclick={logout}>
           <Icon name="logout" size={14} />{logoutArmed ? t("logoutConfirm") : t("logout")}
         </button>
@@ -1178,6 +1262,39 @@
                 "settings.clipCheck",
               )}
             </label>
+
+            <section class="stack" aria-labelledby="pin-title" style="gap:.4rem" data-testid="pin-settings">
+              <h3 id="pin-title" class="small" style="margin:0">{t("settings.pin")}</h3>
+              <p class="small muted" style="margin:0">{t("settings.pinExplain")}</p>
+              {#if pinOn && !pinEditing}
+                <span class="small">{t("settings.pinIsOn")}</span>
+                <div class="row">
+                  <button type="button" onclick={() => (pinEditing = true)}>{t("settings.pinChange")}</button>
+                  <button type="button" class="ghost" onclick={() => run(async () => (pinOn = await rpc<boolean>({ t: "pinDisable" })))}>
+                    {t("settings.pinOff")}
+                  </button>
+                </div>
+              {:else if pinOn !== null}
+                <form class="stack" style="gap:.4rem" onsubmit={savePin}>
+                  <label class="field">
+                    {t("settings.pinNew")}
+                    <input type="password" inputmode="numeric" maxlength="6" autocomplete="off" required bind:value={pinNew} />
+                  </label>
+                  <label class="field">
+                    {t("settings.pinRepeat")}
+                    <input type="password" inputmode="numeric" maxlength="6" autocomplete="off" required bind:value={pinRepeat} />
+                  </label>
+                  <label class="field">
+                    {t("masterPassword")}
+                    <input type="password" autocomplete="current-password" required bind:value={pinPw} />
+                  </label>
+                  {#if error && view === "settings"}<p class="error" role="alert">{error}</p>{/if}
+                  <button class="primary" disabled={busy}>
+                    {busy ? t("working") : pinOn ? t("settings.pinChange") : t("settings.pinOn")}
+                  </button>
+                </form>
+              {/if}
+            </section>
 
             <h2>{t("settings.appearance")}</h2>
             <label class="field">

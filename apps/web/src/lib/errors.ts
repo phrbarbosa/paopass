@@ -1,7 +1,7 @@
 import { ApiError, SecretKeyFormatError } from "@paopass/core";
 import { showToast } from "@paopass/ui";
 import { ChallengeCancelled, ChallengeUnavailable } from "./challenge.svelte.ts";
-import { t } from "./i18n.svelte.ts";
+import { t, tn } from "./i18n.svelte.ts";
 
 /** Turn any error into a sentence a non-technical person can act on. */
 export function friendlyError(e: unknown): string {
@@ -18,6 +18,14 @@ export function friendlyError(e: unknown): string {
     if (e.code === "challenge_unavailable") return t("The security check can't be verified right now. Try again in a moment.");
     if (e.code === "challenge_required") return t("Complete the security check to continue.");
     if (e.code === "rate_limited") return t("Too many attempts. Wait a few minutes and try again.");
+    if (e.code === "invalid_pin")
+      return e.body.reason === "obvious" ? t("That PIN is too easy to guess. Avoid repeated digits and runs.") : t("The PIN has 6 digits.");
+    if (e.code === "pin_wrong") return tn(Number(e.body.attemptsLeft), "Wrong PIN. {n} attempt left.", "Wrong PIN. {n} attempts left.");
+    if (e.code === "pin_unavailable")
+      return e.body.erased
+        ? t("Too many wrong PINs, so the PIN was erased. Unlock with the master password.")
+        : t("The PIN no longer works on this device. Unlock with the master password.");
+    if (e.code === "pin_mismatch") return t("The server's answer doesn't match this device. Unlock with the master password.");
     if (e.code === "twofa_reseal_needed")
       return t(
         "Your one-time code can't be checked after a server key change. Use a recovery code or a security key, then turn two-factor on again.",

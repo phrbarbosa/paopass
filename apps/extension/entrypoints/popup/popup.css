@@ -243,3 +243,10 @@ body {
   background: var(--accent);
   color: var(--on-accent);
 }
+
+/* PIN unlock: six digits, spaced and centred. */
+input.pin {
+  font-size: 1.4rem;
+  letter-spacing: 0.5em;
+  text-align: center;
+}

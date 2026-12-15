@@ -164,6 +164,17 @@ export class Api {
     return new Uint8Array(await res.arrayBuffer());
   }
 
+  /**
+   * JSON request authenticated by the device key alone: the proof signs `token` (a fixed label
+   * for the route) in place of an access token. Used by PIN unlock, while the device is locked.
+   */
+  async deviceSigned<T>(method: string, path: string, body: unknown, token: string): Promise<T> {
+    if (!this.device) throw new ApiError(401, "unauthorized", "no device key");
+    const json = JSON.stringify(body);
+    const proof = await signProof(this.device, method, this.baseUrl + path, token, json);
+    return this.parse<T>(await this.raw(method, path, json, { "PP-Proof": proof }));
+  }
+
   private async authed(method: string, path: string, body: unknown): Promise<Response> {
     const url = this.baseUrl + path;
     const token = this.tokens!.accessToken;

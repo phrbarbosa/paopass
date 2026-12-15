@@ -181,6 +181,13 @@ because the Secret Key sits next to it. Disk encryption and a strong password ar
 After a password change, other devices keep a copy wrapped with the old password until they log
 in again.
 
+**PIN unlock** (optional, crypto-spec §5.4) adds a second wrap of the Account Key under a key that
+also needs a 32-byte share held only by the server. A disk image therefore gives no offline PIN
+attack; online, the server allows 5 wrong PINs per device and then erases the share (and e-mails
+the owner), and it refuses any device whose session has ended or that was revoked. An attacker
+with both the server database and the disk image can brute-force the PIN: for them the master
+password wrap is the only barrier left.
+
 ### Phishing / look-alike domains (autofill)
 
 The extension never autofills on page load, only on explicit user action. A login is filled

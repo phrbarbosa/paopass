@@ -10,6 +10,7 @@
  *   public    GET /health, GET /instance, GET /.well-known/security.txt
  *   public    POST /auth/register/{start,finish}, /auth/login/{start,finish,2fa,webauthn}, /auth/refresh (refresh token + device proof)
  *   public    POST /auth/recover/{start,finish} (recovery key), POST /public/sends/:id/{info,open} (send key)
+ *   public    POST /auth/pin/unlock (device proof of a non-revoked device with a live session → its own PIN row)
  *   auth      POST /auth/logout                      → own session
  *   auth      POST /sync                             → memberships of the caller only
  *   auth      POST /vaults                           → creates a vault owned by the caller
@@ -25,6 +26,7 @@
  *   auth+up   DELETE /account/devices/:id            → own device
  *   auth      GET /account/users/:id/public-keys, GET /account/directory → any enabled user (family scope)
  *   auth(+up) /account/2fa, /account/webauthn, /account/recovery, /account/reauth, /account/password/*, DELETE /account
+ *   auth+up   PUT /account/pin; auth DELETE /account/pin → own device's PIN row
  *   admin(+up) /admin/invites, /admin/users[/:id[/role]] → admin; owner/admins untouchable by admins; roles by owner
  *   auth      /aliases[/:address], /sends[/:id]       → own rows
  *   auth      POST /realtime/ticket; GET /realtime/connect (sealed single-use ticket → the ticket's user hub only)
@@ -707,6 +709,8 @@ describe("authorization matrix: who the caller is", () => {
     ["PUT", "/account/recovery"],
     ["POST", "/account/reauth/start"],
     ["POST", "/account/reauth/finish"],
+    ["PUT", "/account/pin"],
+    ["DELETE", "/account/pin"],
     ["POST", "/account/password/start"],
     ["POST", "/account/password/finish"],
     ["DELETE", "/account"],
@@ -843,6 +847,7 @@ describe("authorization matrix: who the caller is", () => {
       ["POST", "/account/webauthn/register/start"],
       ["POST", "/account/webauthn/register/finish", { ticket: B, name: "k", response: {} }],
       ["DELETE", "/account/webauthn/abc"],
+      ["PUT", "/account/pin", { verifier: "A".repeat(43), share: "A".repeat(43) }],
       ["POST", "/account/password/start", { registrationRequest: B }],
       ["POST", "/account/password/finish", { ticket: B, registrationRecord: B, wrappedAk: B, previousWrappedAk: B }],
       ["DELETE", "/account"],

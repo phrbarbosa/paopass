@@ -25,3 +25,4 @@ export * from "./crypto/send.ts";
 export * from "./crypto/attachment.ts";
 export * from "./crypto/audit-chain.ts";
 export * from "./crypto/setup-code.ts";
+export * from "./crypto/pin.ts";

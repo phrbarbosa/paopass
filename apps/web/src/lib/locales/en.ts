@@ -155,4 +155,8 @@ export const en: Record<string, string> = {
     "Paste the code into the extension's Secret Key field: it fills in this server, your e-mail and your Secret Key, and you type only your master password. The code contains your Secret Key, so show it only where nobody else can see the screen.",
   "ext.setupSignedOut":
     "Signed in to the web vault on this computer? Sign in here and get a setup code for the extension. Or type your e-mail, master password and Secret Key (from your Emergency Kit) in the extension.",
+  "pin.explain":
+    "Unlock this device with a 6-digit PIN instead of the master password, also after closing the browser. The PIN needs an internet connection; without one, use the master password.",
+  "pin.rules":
+    "The server keeps half of the key and erases it after 5 wrong PINs; then only the master password unlocks. Each device (this browser, the extension) has its own PIN.",
 };

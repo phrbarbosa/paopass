@@ -19,13 +19,16 @@ cofre, nem o administrador. É de propósito: é isso que o protege se o servido
 - No computador, use a **extensão do navegador**: clique nela numa página de login e escolha
   **Preencher**, ou aperte **Ctrl+Shift+L**. O código dela não vem do servidor, por isso é o jeito
   mais seguro. Instale pela página do seu próprio servidor, `https://<seu servidor>/extension`
-  (também em Configurações → Segurança, ao lado de **Adicionar dispositivo**). No Firefox é um
+  (também em **Extensão do navegador**, no menu lateral e em Configurações). No Firefox é um
   clique, e ela se atualiza sozinha. No Chrome e no Edge ela é carregada de uma pasta
   (**Carregar sem compactação**, a página mostra os passos); para atualizar, substitua o conteúdo
   dessa pasta e clique em **Recarregar**. Nessa página, **Gerar um código de configuração para a
   extensão** dá um código para colar no campo Secret Key da extensão, e você digita só a senha
   mestra.
 - No celular, abra o cofre na web (dá para instalar como app), copie a senha e cole.
+- Cansou de digitar a senha mestra? Ligue **Desbloquear com PIN** (Configurações → Segurança no
+  cofre web, Configurações na extensão; cada um tem o próprio PIN). Precisa de internet, e 5 PINs
+  errados o apagam; depois disso a senha mestra desbloqueia como antes.
 - Quando a extensão sugerir um login "com nome parecido", **olhe a barra de endereço antes**.
   Sites falsos copiam o nome dos verdadeiros. O PaoPass nunca preenche uma sugestão sozinho e
   sempre pergunta antes de ligar um login a um site novo.
