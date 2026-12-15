@@ -6,6 +6,7 @@
   import { t } from "../lib/i18n.svelte.ts";
   import { link, route } from "../lib/router.svelte.ts";
   import BottomNav from "./BottomNav.svelte";
+  import { isTouchOnly } from "./nav.ts";
   import Sidebar from "./Sidebar.svelte";
 
   let { children }: { children: Snippet } = $props();
@@ -17,7 +18,7 @@
     return app.session?.twofaRequired ?? false;
   });
   // Phones have no extension to install (touch-only screens skip the offer).
-  const offerExtension = $derived(app.offerExtension && !matchMedia("(hover: none) and (pointer: coarse)").matches);
+  const offerExtension = $derived(app.offerExtension && !isTouchOnly());
   const warnings = $derived.by(() => {
     void app.rev;
     return app.session?.warnings.length ?? 0;

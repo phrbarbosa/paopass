@@ -130,6 +130,8 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await audit(page, "import");
   await page.getByTestId("extension-offer").getByRole("button", { name: "Not now" }).click();
   await expect(page.getByTestId("extension-offer")).toHaveCount(0);
+  // Dismissed, the offer stays one click away in the sidebar's tools.
+  await expect(sidebar(page).getByRole("link", { name: "Browser extension" })).toHaveAttribute("href", "/extension");
   // Import files repeat values (same title, same URL twice): the preview must still render
   // (a repeated value used as a Svelte list key throws).
   const login = { uris: [{ uri: "https://shop.example" }, { uri: "https://shop.example" }], fido2Credentials: [{}] };

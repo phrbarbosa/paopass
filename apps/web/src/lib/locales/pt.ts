@@ -941,6 +941,7 @@ export const pt: Record<string, string> = {
   "Install the extension": "Instalar a extensão",
   "Not now": "Agora não",
   "Browser extension": "Extensão do navegador",
+  "Fill passwords in Chrome, Edge and Firefox": "Preencha senhas no Chrome, Edge e Firefox",
   "ext.setupCode":
     "Cole o código no campo Secret Key da extensão: ele preenche este servidor, seu e-mail e sua Secret Key, e você digita só a senha mestra. O código contém sua Secret Key, então só o mostre onde ninguém mais veja a tela.",
   "ext.setupSignedOut":
