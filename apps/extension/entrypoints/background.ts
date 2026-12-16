@@ -53,6 +53,7 @@ import {
   type LoginResult,
   type PendingSave,
   type PinResult,
+  type SyncState,
   type PopupRequest,
   type ProbeResult,
   type Reply,
@@ -245,8 +246,40 @@ export default defineBackground({
     }
     chrome.alarms.onAlarm.addListener((a) => {
       if (a.name === "autolock") void lock();
+      else if (a.name === "sync") void ensureResumed().then(() => syncNow(30_000));
       else onClipAlarm(a.name);
     });
+
+    // ------------------------------------------------------------ sync with the vault
+    // Live: the same WebSocket hint the web vault uses (it also keeps the worker awake on
+    // Chrome). Backup: an alarm, since the browser may still stop the worker. And before
+    // showing items in a page, when the last sync is not recent.
+
+    let lastSync = 0;
+    let lastSyncError: string | undefined;
+
+    /** Pull changes; waits at most `maxWaitMs` (the sync itself carries on). */
+    async function syncNow(maxWaitMs: number): Promise<void> {
+      const s = session;
+      if (!s) return;
+      const run = s.sync().then(
+        () => {
+          lastSync = Date.now();
+          lastSyncError = undefined;
+        },
+        (e: unknown) => {
+          lastSyncError = e instanceof ApiError ? e.code : "network";
+        },
+      );
+      await Promise.race([run, new Promise((r) => setTimeout(r, maxWaitMs))]);
+    }
+
+    function startSync(s: Session) {
+      lastSync = 0;
+      s.startRealtime();
+      void chrome.alarms.create("sync", { periodInMinutes: 1 });
+      void syncNow(30_000);
+    }
 
     // ------------------------------------------------------------ session
 
@@ -268,13 +301,14 @@ export default defineBackground({
         const locked = await LockedDevice.restore(await platform());
         if (!locked) return;
         session = await locked.resume(fromB64u(ak));
-        session.sync().catch(() => {});
+        startSync(session);
       })().finally(() => (resuming = null));
       await resuming;
     }
 
     async function onUnlocked(s: Session, akRaw: Uint8Array) {
       session = s;
+      startSync(s);
       await chrome.storage.session.set({ ak: b64u(akRaw) });
       akRaw.fill(0);
       await settingsReady;
@@ -289,6 +323,7 @@ export default defineBackground({
       await chrome.storage.session.remove(["ak", "pending", "inline", "submits"]);
       for (const tabId of tabs) await chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
       await chrome.alarms.clear("autolock");
+      await chrome.alarms.clear("sync");
       await chrome.action.setBadgeText({ text: "" }).catch(() => {});
     }
 
@@ -327,7 +362,6 @@ export default defineBackground({
       const extra = { ...(info.name ? { instanceName: info.name } : {}), ...(info.outdated ? { outdated: true as const } : {}) };
       await ensureResumed();
       if (session) {
-        session.sync().catch(() => {}); // popup opened: refresh in the background
         return { state: "unlocked", baseUrl: url, email: session.email, ...extra };
       }
       const locked = await LockedDevice.restore(await platform());
@@ -629,6 +663,7 @@ export default defineBackground({
           const host = hostOf(frame.url);
           await ensureResumed();
           if (!session) return { kind: s.kind, host, locked: true } satisfies InlineState;
+          if (Date.now() - lastSync > 30_000) await syncNow(1500); // an edit in the web vault a moment ago
           const items = inlineItems(session, s.kind, frame.url, s.fields);
           const state: InlineState = { kind: s.kind, host, locked: false, items, email: s.email };
           if (s.kind === "save") {
@@ -927,7 +962,6 @@ export default defineBackground({
           try {
             const { session: s, akRaw } = await locked.unlockKeepingKey(m.password);
             await onUnlocked(s, akRaw);
-            s.sync().catch(() => {});
           } catch (e) {
             if (e instanceof ApiError && e.code === "invalid_credentials") return fail("err.wrongMaster");
             throw e;
@@ -940,7 +974,6 @@ export default defineBackground({
           try {
             const { session: s, akRaw } = await locked.unlockWithPinKeepingKey(m.pin);
             await onUnlocked(s, akRaw);
-            s.sync().catch(() => {});
           } catch (e) {
             if (e instanceof ApiError && e.code === "pin_wrong") {
               return { done: false, attemptsLeft: Number(e.body.attemptsLeft) || 0 } satisfies PinResult;
@@ -960,6 +993,11 @@ export default defineBackground({
             return { done: false, fallback } satisfies PinResult;
           }
           return { done: true, status: await status() } satisfies PinResult;
+        }
+        case "sync": {
+          need();
+          await syncNow(m.wait ? 15_000 : 0);
+          return { at: lastSync, ...(lastSyncError ? { error: lastSyncError } : {}) } satisfies SyncState;
         }
         case "pinState":
           return need().hasPin;

@@ -18,6 +18,7 @@
     LoginResult,
     PendingSave,
     PinResult,
+    SyncState,
     SharedVault,
     Status,
     VaultOwner,
@@ -225,6 +226,7 @@
       siteAccess = await chrome.permissions.contains({ origins: ["<all_urls>"] }).catch(() => true);
       tab = await currentTab();
       await load();
+      void syncList();
       if (tab?.id) pendingSave = await rpc<PendingSave | null>({ t: "pendingSave", tabId: tab.id });
       shared = await rpc<SharedVault[]>({ t: "sharedVaults" });
     }
@@ -304,6 +306,27 @@
   async function load() {
     items = await rpc<ItemSummary[]>({ t: "list", tabUrl, q: q || undefined });
   }
+
+  // ---- sync with the vault: the list shows what is cached, then refreshes once the sync is done
+  let sync = $state<SyncState>({ at: 0 });
+  let syncing = $state(false);
+  async function syncList() {
+    if (syncing) return;
+    syncing = true;
+    try {
+      sync = await rpc<SyncState>({ t: "sync", wait: true });
+      if (status?.state === "unlocked") await load();
+    } finally {
+      syncing = false;
+    }
+  }
+  const syncLabel = $derived(
+    sync.error
+      ? t("sync.failed")
+      : sync.at
+        ? t("sync.at", { time: new Date(sync.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })
+        : t("sync.never"),
+  );
 
   async function open(id: string) {
     const p = await rpc<ItemPayload>({ t: "item", id });
@@ -1352,6 +1375,17 @@
             <Icon name="mail" size={14} />{t("newAlias")}
           </button>
           <span class="spacer"></span>
+          <button
+            class="icon"
+            class:spin={syncing}
+            aria-label={t("sync.now")}
+            title={`${t("sync.now")} · ${syncLabel}`}
+            data-testid="sync"
+            disabled={syncing}
+            onclick={() => run(syncList)}
+          >
+            <Icon name="refresh" />
+          </button>
           <button
             class="icon"
             aria-label={t("openVault")}

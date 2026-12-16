@@ -25,6 +25,9 @@ cofre, nem o administrador. É de propósito: é isso que o protege se o servido
   dessa pasta e clique em **Recarregar**. Nessa página, **Gerar um código de configuração para a
   extensão** dá um código para colar no campo Secret Key da extensão, e você digita só a senha
   mestra.
+- O que você muda no cofre web chega à extensão sozinho, em segundos, enquanto ela está
+  desbloqueada. O botão de setas no rodapé da extensão sincroniza na hora e mostra a hora da última
+  atualização.
 - No celular, abra o cofre na web (dá para instalar como app), copie a senha e cole.
 - Para limpar vários logins de uma vez: busque, toque em **Selecionar**, marque os itens (ou
   **Todos**) e escolha **Mover para a lixeira**. Dá para **Desfazer** na hora ou restaurar da lixeira

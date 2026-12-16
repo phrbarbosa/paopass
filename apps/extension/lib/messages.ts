@@ -32,6 +32,8 @@ export type LoginResult =
   | { done: false; challenge: { origin: string; action: string } };
 
 /** Answer of `unlockPin`: unlocked, a wrong PIN (attempts left), or the master password from now on (why, as an i18n key). */
+/** Last successful sync with the vault (ms, 0 = not yet) and the last error code, if any. */
+export type SyncState = { at: number; error?: string };
 export type PinResult = { done: true; status: Status } | { done: false; attemptsLeft: number } | { done: false; fallback: string };
 
 export interface ItemSummary {
@@ -123,6 +125,7 @@ export type PopupRequest =
   | { t: "unlock"; password: string }
   | { t: "unlockPin"; pin: string }
   | { t: "pinState" }
+  | { t: "sync"; wait?: boolean }
   | { t: "pinEnable"; password: string; pin: string }
   | { t: "pinDisable" }
   | { t: "lock" }
@@ -166,6 +169,7 @@ export const isPopupRequest = union<PopupRequest>({
   unlock: shape({ t: lit("unlock"), password: str(1024, 1) }),
   unlockPin: shape({ t: lit("unlockPin"), pin: str(6, 6) }),
   pinState: shape({ t: lit("pinState") }),
+  sync: shape({ t: lit("sync"), wait: opt(bool) }),
   pinEnable: shape({ t: lit("pinEnable"), password: str(1024, 1), pin: str(6, 6) }),
   pinDisable: shape({ t: lit("pinDisable") }),
   lock: shape({ t: lit("lock") }),
