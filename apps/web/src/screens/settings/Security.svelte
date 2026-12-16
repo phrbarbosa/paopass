@@ -60,6 +60,44 @@
     await loadDevices();
   }
 
+  // ---- PIN unlock (per device; the server holds half of the key and erases it after 5 wrong PINs)
+  let hasPin = $state(s.hasPin);
+  let pin = $state("");
+  let pin2 = $state("");
+  let pinError = $state("");
+  let pinBusy = $state(false);
+  let pinEditing = $state(false);
+  async function savePin(e: SubmitEvent) {
+    e.preventDefault();
+    pinError = "";
+    if (!/^\d{6}$/.test(pin)) return (pinError = t("The PIN has 6 digits."));
+    if (pin !== pin2) return (pinError = t("The PINs don't match."));
+    pinBusy = true;
+    try {
+      const done = await withMasterPassword(
+        { title: hasPin ? t("Change the PIN?") : t("Turn on PIN unlock?"), ok: t("PIN unlock is on for this device") },
+        (pw) => s.enablePin(pw, pin).then(() => true),
+      );
+      if (done) {
+        pin = pin2 = "";
+        pinEditing = false;
+      }
+    } finally {
+      hasPin = s.hasPin;
+      pinBusy = false;
+    }
+  }
+  async function removePin() {
+    const ok = await confirmAction({
+      title: t("Turn off PIN unlock?"),
+      message: t("This device will ask for the master password to unlock."),
+      confirmLabel: t("Turn off"),
+    });
+    if (!ok) return;
+    await run(() => s.disablePin(), t("PIN unlock is off"));
+    hasPin = s.hasPin;
+  }
+
   // ---- add a device (setup code: origin + e-mail + Secret Key, never the password)
   let setup = $state("");
   let setupTimer: ReturnType<typeof setTimeout> | undefined;
@@ -244,6 +282,40 @@
       ]}
     />
   </div>
+</Section>
+
+<Section title={t("Unlock with a PIN")} icon="unlock" description={t("pin.explain")}>
+  {#snippet actions()}
+    {#if hasPin}<Badge tone="ok">{t("On")}</Badge>{:else}<Badge>{t("Off")}</Badge>{/if}
+  {/snippet}
+  {#if hasPin && !pinEditing}
+    <div class="row">
+      <Button icon="edit" onclick={() => (pinEditing = true)}>{t("Change PIN")}</Button>
+      <Button variant="ghost" onclick={removePin}>{t("Turn off")}</Button>
+    </div>
+  {:else}
+    <form class="stack" onsubmit={savePin} data-testid="pin-form">
+      <p class="small">{t("pin.rules")}</p>
+      <div class="grid">
+        <SecretField label={t("New PIN")} bind:value={pin} inputmode="numeric" maxlength={6} autocomplete="off" required />
+        <SecretField
+          label={t("Repeat the PIN")}
+          bind:value={pin2}
+          inputmode="numeric"
+          maxlength={6}
+          autocomplete="off"
+          required
+          error={pinError || undefined}
+        />
+      </div>
+      <div class="row">
+        <Button variant="primary" type="submit" loading={pinBusy}>{hasPin ? t("Save new PIN") : t("Turn on PIN unlock")}</Button>
+        {#if pinEditing}<Button variant="ghost" onclick={() => ((pinEditing = false), (pin = pin2 = ""), (pinError = ""))}>
+            {t("Cancel")}
+          </Button>{/if}
+      </div>
+    </form>
+  {/if}
 </Section>
 
 <Section title={t("Two-factor sign-in")} icon="shield-check" description={t("2fa.explain")}>

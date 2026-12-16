@@ -33,7 +33,7 @@ import { fromB64u, hmac, hmacKey, jwkThumbprint, now, randomToken, sha256b64u, t
 type Role = "owner" | "admin" | "member";
 
 /** A refresh token unused for this long is dead even before its absolute expiry. */
-const SESSION_IDLE_MS = 14 * 24 * 3600 * 1000;
+export const SESSION_IDLE_MS = 14 * 24 * 3600 * 1000;
 
 const RegisterStart = v.strictObject({
   email,
@@ -456,7 +456,11 @@ async function completeLogin(
       .bind(user.id, user.opaque_record, device.jkt),
   ];
   if (existingId) {
-    stmts.push(db.prepare("UPDATE devices SET last_seen_at = ?, name = ? WHERE id = ?").bind(ts, device.name, deviceId));
+    stmts.push(
+      db.prepare("UPDATE devices SET last_seen_at = ?, name = ? WHERE id = ?").bind(ts, device.name, deviceId),
+      // A new sign-in rewrites the device's local state: a PIN set before it can't be used anymore.
+      db.prepare("DELETE FROM device_pins WHERE device_id = ?").bind(deviceId),
+    );
   } else {
     stmts.push(
       db
@@ -572,6 +576,7 @@ auth.post("/logout", requireAuth, async (c) => {
   const a = c.get("auth");
   await auditBatch(c.env, [
     c.env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), a.sessionId),
+    c.env.DB.prepare("DELETE FROM device_pins WHERE device_id = ?").bind(a.deviceId),
     await auditStmt(c.env, c.req.raw, { userId: a.userId, event: "session.logout", deviceId: a.deviceId }),
   ]);
   disconnectSockets(c, a.userId, { sessions: [a.sessionId] });

@@ -31,6 +31,7 @@ account.delete("/devices/:id", async (c) => {
   const [r] = await auditBatch(c.env, [
     db.prepare("UPDATE devices SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL").bind(ts, id, userId),
     db.prepare("UPDATE sessions SET revoked_at = ? WHERE device_id = ? AND user_id = ? AND revoked_at IS NULL").bind(ts, id, userId),
+    db.prepare("DELETE FROM device_pins WHERE device_id = ? AND user_id = ?").bind(id, userId),
     await auditStmt(c.env, c.req.raw, { userId, event: "device.revoked", deviceId: id }),
   ]);
   if (r!.meta.changes !== 1) throw new ApiError("not_found", "device not found");

@@ -18,6 +18,7 @@
   const sections = $derived<{ id: string; label: string; icon: IconName; hint: string }[]>([
     { id: "account", label: t("Account"), icon: "user", hint: t("E-mail, safety number, sign out") },
     { id: "security", label: t("Security"), icon: "shield", hint: t("Auto-lock, two-factor, recovery, devices") },
+    { id: "extension", label: t("Browser extension"), icon: "download", hint: t("Fill passwords in Chrome, Edge and Firefox") },
     { id: "appearance", label: t("Appearance"), icon: "palette", hint: t("Theme, light or dark, language") },
     { id: "data", label: t("Import & export"), icon: "database", hint: t("Bring passwords in, take a copy out") },
     ...(isAdmin
@@ -26,7 +27,7 @@
     { id: "activity", label: t("Activity"), icon: "activity", hint: t("Sign-ins and security events") },
     { id: "about", label: t("About"), icon: "info", hint: t("Version, source code, help") },
   ]);
-  const current = $derived(sections.find((x) => x.id === section));
+  const current = $derived(sections.find((x) => x.id === section && x.id !== "extension"));
 </script>
 
 <div class="settings" class:has-section={!!current}>
@@ -35,7 +36,11 @@
     <ul class="list-plain">
       {#each sections as x (x.id)}
         <li>
-          <a href="/settings/{x.id}" onclick={link} aria-current={section === x.id ? "page" : undefined}>
+          <a
+            href={x.id === "extension" ? "/extension" : `/settings/${x.id}`}
+            onclick={link}
+            aria-current={section === x.id ? "page" : undefined}
+          >
             <Icon name={x.icon} />
             <span class="grow"><span class="lbl">{x.label}</span><span class="hint">{x.hint}</span></span>
             <Icon name="chevron-right" size={16} />

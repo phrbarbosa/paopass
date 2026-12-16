@@ -12,7 +12,8 @@ export type AlertKind =
   | "password_changed"
   | "device_revoked"
   | "account_disabled"
-  | "made_admin";
+  | "made_admin"
+  | "pin_erased";
 
 interface Template {
   subject: string;
@@ -61,6 +62,11 @@ const TEMPLATES: Record<AlertKind, Template> = {
     subject: "your account was disabled",
     body: "An administrator disabled your account. Your devices were signed out.",
     ifNotYou: "contact your instance admin.",
+  },
+  pin_erased: {
+    subject: "PIN unlock was turned off after wrong attempts",
+    body: "Someone typed a wrong PIN too many times on one of your devices, so its PIN was erased. That device now needs the master password.",
+    ifNotYou: "if that device is out of your hands, open {origin} on a trusted device, go to Settings → Devices and revoke it.",
   },
   made_admin: {
     subject: "you are now an administrator",

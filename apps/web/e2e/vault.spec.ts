@@ -130,6 +130,8 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await audit(page, "import");
   await page.getByTestId("extension-offer").getByRole("button", { name: "Not now" }).click();
   await expect(page.getByTestId("extension-offer")).toHaveCount(0);
+  // Dismissed, the offer stays one click away in the sidebar's tools.
+  await expect(sidebar(page).getByRole("link", { name: "Browser extension" })).toHaveAttribute("href", "/extension");
   // Import files repeat values (same title, same URL twice): the preview must still render
   // (a repeated value used as a Svelte list key throws).
   const login = { uris: [{ uri: "https://shop.example" }, { uri: "https://shop.example" }], fido2Credentials: [{}] };
@@ -222,6 +224,27 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await page.getByLabel("Master password", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Unlock" }).click();
   await waitVault(page);
+
+  // ---- PIN unlock: set it, survive a reload, count a wrong PIN, then turn it off again
+  await sidebar(page).getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("link", { name: /^Security/ }).click();
+  const pinForm = page.getByTestId("pin-form");
+  await pinForm.getByLabel("New PIN", { exact: true }).fill("480913");
+  await pinForm.getByLabel("Repeat the PIN", { exact: true }).fill("480913");
+  await pinForm.getByRole("button", { name: "Turn on PIN unlock" }).click();
+  await stepUp(page);
+  await expect(page.getByRole("button", { name: "Change PIN" })).toBeVisible({ timeout: 60_000 });
+  await page.reload();
+  const pinUnlock = page.getByTestId("pin-unlock");
+  await expect(pinUnlock).toBeVisible();
+  await pinUnlock.getByLabel("PIN", { exact: true }).fill("111222");
+  await expect(page.getByText("Wrong PIN. 4 attempts left.")).toBeVisible({ timeout: 60_000 });
+  await pinUnlock.getByLabel("PIN", { exact: true }).fill("480913");
+  await waitVault(page);
+  await page.getByRole("button", { name: "Turn off", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Turn off", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Turn on PIN unlock" })).toBeVisible();
+  await sidebar(page).getByRole("link", { name: "All items" }).click();
 
   // ---- second device: sign in with password + Secret Key, edit; device 1 gets it in real time
   const ctx2 = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] });

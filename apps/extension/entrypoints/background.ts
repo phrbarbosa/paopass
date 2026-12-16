@@ -52,6 +52,7 @@ import {
   type LoginDraft,
   type LoginResult,
   type PendingSave,
+  type PinResult,
   type PopupRequest,
   type ProbeResult,
   type Reply,
@@ -330,7 +331,9 @@ export default defineBackground({
         return { state: "unlocked", baseUrl: url, email: session.email, ...extra };
       }
       const locked = await LockedDevice.restore(await platform());
-      return locked ? { state: "locked", baseUrl: url, email: locked.email, ...extra } : { state: "login", baseUrl: url, ...extra };
+      return locked
+        ? { state: "locked", baseUrl: url, email: locked.email, ...extra, ...(locked.hasPin ? { pin: true as const } : {}) }
+        : { state: "login", baseUrl: url, ...extra };
     }
 
     /**
@@ -931,6 +934,49 @@ export default defineBackground({
           }
           return status();
         }
+        case "unlockPin": {
+          const locked = await LockedDevice.restore(await platform());
+          if (!locked) return fail("err.locked");
+          try {
+            const { session: s, akRaw } = await locked.unlockWithPinKeepingKey(m.pin);
+            await onUnlocked(s, akRaw);
+            s.sync().catch(() => {});
+          } catch (e) {
+            if (e instanceof ApiError && e.code === "pin_wrong") {
+              return { done: false, attemptsLeft: Number(e.body.attemptsLeft) || 0 } satisfies PinResult;
+            }
+            if (e instanceof ApiError && e.code === "invalid_pin") return fail("err.pinFormat");
+            // Erased, signed out, a mismatched answer or no network: the master password takes over.
+            const fallback =
+              e instanceof ApiError
+                ? e.code === "pin_unavailable"
+                  ? e.body.erased
+                    ? "err.pinErased"
+                    : "err.pinGone"
+                  : e.code === "pin_mismatch"
+                    ? "err.pinMismatch"
+                    : "err.pinOffline"
+                : "err.pinOffline";
+            return { done: false, fallback } satisfies PinResult;
+          }
+          return { done: true, status: await status() } satisfies PinResult;
+        }
+        case "pinState":
+          return need().hasPin;
+        case "pinEnable": {
+          try {
+            await need().enablePin(m.password, m.pin);
+          } catch (e) {
+            if (e instanceof ApiError && e.code === "invalid_credentials") return fail("err.wrongMaster");
+            if (e instanceof ApiError && e.code === "invalid_pin")
+              return fail(e.body.reason === "obvious" ? "err.pinObvious" : "err.pinFormat");
+            throw e;
+          }
+          return true;
+        }
+        case "pinDisable":
+          await need().disablePin();
+          return false;
         case "lock":
           await lock();
           return status();

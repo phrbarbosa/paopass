@@ -39,6 +39,7 @@ import {
 import { KEY_STRETCHING, opaquePassword } from "../crypto/opaque-input.ts";
 import { formatSecretKey, generateSecretKey, parseSecretKey } from "../crypto/secret-key.ts";
 import { formatSetupCode } from "../crypto/setup-code.ts";
+import { pinProblem, pinProofToken, pinSecrets } from "../crypto/pin.ts";
 import { sealSend } from "../crypto/send.ts";
 import { decryptFile, encryptFile, plaintextSize } from "../crypto/attachment.ts";
 import type { Attachment } from "../items/model.ts";
@@ -179,6 +180,11 @@ interface DeviceState {
   refreshToken: string;
   bundle: AccountBundle;
   local: { salt: string; wrappedAk: string };
+  /**
+   * PIN unlock (§5.4): the Account Key wrapped under a key that also needs the server's share.
+   * Absent when PIN unlock is off; a fresh login or a password change drops it.
+   */
+  pin?: { salt: string; wrappedAk: string };
   vaultIds: string[];
   /** Trust-on-first-use pins of other users' signing keys, and highest manifest version seen. */
   pins?: Record<string, string>;
@@ -695,6 +701,8 @@ async function localAccountKey(p: Platform, st: DeviceState, password: string): 
   }
 }
 
+const pinAad = async (st: DeviceState) => aad("pin-account-key", st.userId, await jwkThumbprint(st.device.jwk));
+
 async function wipeDevice(kv: KV, st: DeviceState) {
   for (const id of st.vaultIds) await kv.del(vaultKeyName(id));
   await kv.del(STATE_KEY);
@@ -766,6 +774,67 @@ export class LockedDevice {
 
   async forget(): Promise<void> {
     await wipeDevice(this.p.kv, this.st);
+  }
+
+  /** PIN unlock is set up on this device (it still needs the server: see `unlockWithPin`). */
+  get hasPin() {
+    return !!this.st.pin;
+  }
+
+  /**
+   * Unlock with the 6-digit PIN (§5.4). Needs the network: the server checks the PIN and returns
+   * its share of the wrap key. Errors (ApiError): `pin_wrong` (body.attemptsLeft), `pin_unavailable`
+   * (erased after too many wrong PINs, signed out, or never set: the local wrap is dropped too, so
+   * only the master password works from then on), `invalid_pin` (not 6 digits, nothing spent),
+   * `pin_mismatch` (the server's share doesn't open this device's key: refused, nothing changes).
+   * A TypeError means the server couldn't be reached.
+   */
+  async unlockWithPin(pin: string): Promise<Session> {
+    const { session, akRaw } = await this.unlockWithPinKeepingKey(pin);
+    akRaw.fill(0);
+    return session;
+  }
+
+  /** Like `unlockWithPin`, also returning the raw Account Key (see `unlockKeepingKey`). */
+  async unlockWithPinKeepingKey(pin: string): Promise<{ session: Session; akRaw: Uint8Array }> {
+    const wrap = this.st.pin;
+    if (!wrap) throw new ApiError(410, "pin_unavailable", "PIN unlock is not set up on this device");
+    if (pinProblem(pin) === "format") throw new ApiError(400, "invalid_pin", "the PIN has 6 digits");
+    const salt = fromB64u(wrap.salt);
+    const stretched = await (this.p.localKdf ?? defaultLocalKdf)(pin, salt);
+    let akRaw: Uint8Array;
+    try {
+      const { verifier, wrapKey } = await pinSecrets(stretched, salt);
+      const api = makeApi(this.p);
+      api.setSession(this.st.device, undefined);
+      let share: string;
+      try {
+        ({ share } = await api.deviceSigned<{ share: string }>(
+          "POST",
+          "/auth/pin/unlock",
+          { userId: this.st.userId, jkt: await jwkThumbprint(this.st.device.jwk), verifier: b64u(verifier) },
+          pinProofToken(this.st.userId),
+        ));
+      } catch (e) {
+        if (e instanceof ApiError && e.code === "pin_unavailable") {
+          delete this.st.pin;
+          await this.p.kv.set(STATE_KEY, this.st);
+        }
+        throw e;
+      }
+      const wk = await wrapKey(fromB64u(share));
+      try {
+        akRaw = await decrypt(await importKey(wk), fromB64u(wrap.wrappedAk), await pinAad(this.st));
+      } catch (e) {
+        if (e instanceof DecryptError) throw new ApiError(502, "pin_mismatch", "the server's PIN share does not open this device's key");
+        throw e;
+      } finally {
+        wk.fill(0);
+      }
+    } finally {
+      stretched.fill(0);
+    }
+    return { session: await this.resume(akRaw), akRaw };
   }
 }
 
@@ -2024,6 +2093,8 @@ export class Session {
     try {
       this.st.bundle = { ...this.st.bundle, wrappedAk };
       this.st.local = await persistLocalUnlock(this.p.localKdf ?? defaultLocalKdf, pw, akRaw, this.userId);
+      // The server retired every PIN with the old password (§5.4).
+      delete this.st.pin;
       await this.p.kv.set(STATE_KEY, this.st);
     } finally {
       akRaw.fill(0);
@@ -2039,6 +2110,51 @@ export class Session {
     await this.api.request("DELETE", "/account");
     this.lock();
     await wipeDevice(this.p.kv, this.st);
+  }
+
+  // ----- PIN unlock (§5.4) -----
+
+  /** PIN unlock is set up on this device. */
+  get hasPin() {
+    return !!this.st.pin;
+  }
+
+  /**
+   * Turn on PIN unlock for this device, or replace its PIN. Needs the master password (checked
+   * against this device's local wrap, then a server step-up). `invalid_pin` (body.reason
+   * "format" | "obvious") when the PIN is refused.
+   */
+  async enablePin(masterPassword: string, pin: string): Promise<void> {
+    const problem = pinProblem(pin);
+    if (problem)
+      throw new ApiError(400, "invalid_pin", problem === "format" ? "the PIN has 6 digits" : "this PIN is too easy to guess", {
+        reason: problem,
+      });
+    const akRaw = await localAccountKey(this.p, this.st, masterPassword);
+    const salt = randomBytes(16);
+    const share = randomBytes(32);
+    const stretched = await (this.p.localKdf ?? defaultLocalKdf)(pin, salt);
+    try {
+      await this.reauthenticate(masterPassword);
+      const { verifier, wrapKey } = await pinSecrets(stretched, salt);
+      const wk = await wrapKey(share);
+      const wrappedAk = b64u(await encrypt(await importKey(wk), akRaw, await pinAad(this.st)));
+      wk.fill(0);
+      await this.api.request("PUT", "/account/pin", { verifier: b64u(verifier), share: b64u(share) });
+      this.st.pin = { salt: b64u(salt), wrappedAk };
+      await this.p.kv.set(STATE_KEY, this.st);
+    } finally {
+      akRaw.fill(0);
+      share.fill(0);
+      stretched.fill(0);
+    }
+  }
+
+  /** Turn off PIN unlock on this device. The local wrap goes first, so it is off even offline. */
+  async disablePin(): Promise<void> {
+    delete this.st.pin;
+    await this.p.kv.set(STATE_KEY, this.st);
+    await this.api.request("DELETE", "/account/pin").catch(() => {});
   }
 
   // ----- devices and sessions -----

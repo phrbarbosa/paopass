@@ -941,6 +941,7 @@ export const pt: Record<string, string> = {
   "Install the extension": "Instalar a extensão",
   "Not now": "Agora não",
   "Browser extension": "Extensão do navegador",
+  "Fill passwords in Chrome, Edge and Firefox": "Preencha senhas no Chrome, Edge e Firefox",
   "ext.setupCode":
     "Cole o código no campo Secret Key da extensão: ele preenche este servidor, seu e-mail e sua Secret Key, e você digita só a senha mestra. O código contém sua Secret Key, então só o mostre onde ninguém mais veja a tela.",
   "ext.setupSignedOut":
@@ -948,4 +949,36 @@ export const pt: Record<string, string> = {
   "Sign in to the extension": "Entrar na extensão",
   "Get a setup code for the extension": "Gerar um código de configuração para a extensão",
   "Sign in to get a setup code": "Entrar para gerar um código de configuração",
+  "Can't reach the server, and the PIN needs it. Unlock with the master password.":
+    "Não foi possível falar com o servidor, e o PIN precisa dele. Desbloqueie com a senha mestra.",
+  "Change PIN": "Trocar PIN",
+  "Change the PIN?": "Trocar o PIN?",
+  "New PIN": "Novo PIN",
+  "PIN unlock is off": "Desbloqueio por PIN desligado",
+  "PIN unlock is on for this device": "Desbloqueio por PIN ligado neste dispositivo",
+  "Repeat the PIN": "Repita o PIN",
+  "Save new PIN": "Salvar novo PIN",
+  "That PIN is too easy to guess. Avoid repeated digits and runs.":
+    "Esse PIN é fácil demais de adivinhar. Evite dígitos repetidos e sequências.",
+  "The PIN has 6 digits.": "O PIN tem 6 dígitos.",
+  "The PIN no longer works on this device. Unlock with the master password.":
+    "O PIN não funciona mais neste dispositivo. Desbloqueie com a senha mestra.",
+  "The PINs don't match.": "Os PINs não conferem.",
+  "The server's answer doesn't match this device. Unlock with the master password.":
+    "A resposta do servidor não confere com este dispositivo. Desbloqueie com a senha mestra.",
+  "This device will ask for the master password to unlock.": "Este dispositivo vai pedir a senha mestra para desbloquear.",
+  "Too many wrong PINs, so the PIN was erased. Unlock with the master password.":
+    "PIN errado vezes demais, então o PIN foi apagado. Desbloqueie com a senha mestra.",
+  "Turn off PIN unlock?": "Desligar o desbloqueio por PIN?",
+  "Turn on PIN unlock": "Ligar desbloqueio por PIN",
+  "Turn on PIN unlock?": "Ligar o desbloqueio por PIN?",
+  "Unlock with a PIN": "Desbloquear com PIN",
+  "Use the PIN": "Usar o PIN",
+  "Use the master password": "Usar a senha mestra",
+  "Wrong PIN. {n} attempt left.": "PIN errado. Resta {n} tentativa.",
+  "Wrong PIN. {n} attempts left.": "PIN errado. Restam {n} tentativas.",
+  "pin.explain":
+    "Desbloqueie este dispositivo com um PIN de 6 dígitos no lugar da senha mestra, inclusive depois de fechar o navegador. O PIN precisa de internet; sem ela, use a senha mestra.",
+  "pin.rules":
+    "O servidor guarda metade da chave e a apaga depois de 5 PINs errados; aí só a senha mestra desbloqueia. Cada dispositivo (este navegador, a extensão) tem o próprio PIN.",
 };
