@@ -134,6 +134,12 @@ export interface Platform {
    * once per request; without it a `challenge_required` ApiError is thrown.
    */
   challenge?: ChallengeHandler;
+  /**
+   * Runs `fn` while holding a lock named `name` across every context sharing `kv` (web: the Web
+   * Locks API, so tabs of one browser profile take turns). Without it, a refresh is only
+   * serialized inside this context.
+   */
+  lock?: <T>(name: string, fn: () => Promise<T>) => Promise<T>;
 }
 
 // ---------- persisted state ----------
@@ -414,8 +420,32 @@ function tokensFrom(s: { accessToken: string; refreshToken: string; expiresIn: n
   return { accessToken: s.accessToken, refreshToken: s.refreshToken, accessExpiresAt: Date.now() + s.expiresIn * 1000 };
 }
 
-function makeApi(p: Platform, onTokens?: (t: Tokens) => Promise<void>): Api {
-  return new Api({ baseUrl: p.baseUrl, fetch: p.fetch, challenge: p.challenge, onSessionLost: p.onSessionLost, onTokens });
+/**
+ * Save this context's device state. Other contexts of the device (tabs) may have rotated the
+ * refresh token since we read it: keep the stored one (it is the newest; only `onTokens` moves
+ * it forward), so writing pins or vault lists never brings back a token the server retired.
+ */
+/** Same account on the same device key (a new login replaces both). */
+function sameDevice(a: DeviceState, b: DeviceState): boolean {
+  return a.userId === b.userId && a.device.jwk.x === b.device.jwk.x && a.device.jwk.y === b.device.jwk.y;
+}
+
+async function saveState(kv: KV, st: DeviceState): Promise<void> {
+  const stored = await kv.get<DeviceState>(STATE_KEY);
+  if (stored && sameDevice(stored, st)) st.refreshToken = stored.refreshToken;
+  await kv.set(STATE_KEY, st);
+}
+
+function makeApi(p: Platform, onTokens?: (t: Tokens) => Promise<void>, latestRefreshToken?: () => Promise<string | undefined>): Api {
+  return new Api({
+    baseUrl: p.baseUrl,
+    fetch: p.fetch,
+    challenge: p.challenge,
+    onSessionLost: p.onSessionLost,
+    onTokens,
+    latestRefreshToken,
+    ...(p.lock ? { refreshLock: <T>(fn: () => Promise<T>) => p.lock!("paopass-refresh", fn) } : {}),
+  });
 }
 
 const refreshAad = (userId: string) => aad("local-refresh-token", userId);
@@ -818,7 +848,7 @@ export class LockedDevice {
       } catch (e) {
         if (e instanceof ApiError && e.code === "pin_unavailable") {
           delete this.st.pin;
-          await this.p.kv.set(STATE_KEY, this.st);
+          await saveState(this.p.kv, this.st);
         }
         throw e;
       }
@@ -864,10 +894,24 @@ export class Session {
     private account: UnlockedAccount,
     tokens: Tokens | undefined,
   ) {
-    this.api = makeApi(p, async (t) => {
-      this.st.refreshToken = await sealRefresh(this.account.ak, this.st.userId, t.refreshToken);
-      await p.kv.set(STATE_KEY, this.st);
-    });
+    this.api = makeApi(
+      p,
+      async (t) => {
+        const sealed = await sealRefresh(this.account.ak, this.st.userId, t.refreshToken);
+        this.st.refreshToken = sealed;
+        // Update only the token in what is stored now: another context may have changed the rest
+        // (a PIN, vault pins) and this context's copy would overwrite it.
+        const stored = await p.kv.get<DeviceState>(STATE_KEY);
+        if (stored && !sameDevice(stored, this.st)) return; // signed out / another login meanwhile
+        await p.kv.set(STATE_KEY, stored ? { ...stored, refreshToken: sealed } : this.st);
+      },
+      async () => {
+        const stored = await p.kv.get<DeviceState>(STATE_KEY);
+        if (!stored || !sameDevice(stored, this.st)) return undefined;
+        this.st.refreshToken = stored.refreshToken;
+        return openRefresh(this.account.ak, this.st.userId, stored.refreshToken);
+      },
+    );
     this.api.setSession(st.device, tokens ?? { accessToken: "", refreshToken: "", accessExpiresAt: 0 });
   }
 
@@ -1131,7 +1175,7 @@ export class Session {
       const ids = [...this.vaultCaches.keys()];
       if (ids.join() !== this.st.vaultIds.join()) {
         this.st.vaultIds = ids;
-        await this.p.kv.set(STATE_KEY, this.st);
+        await saveState(this.p.kv, this.st);
       }
       this.emit();
       if (!more) {
@@ -1177,7 +1221,7 @@ export class Session {
       if (!u) return undefined;
       this.st.pins[userId] = u.publicKeys.signPk;
       this.st.keyPins[userId] = u.publicKeys;
-      await this.p.kv.set(STATE_KEY, this.st);
+      await saveState(this.p.kv, this.st);
       return { signPk: u.publicKeys.signPk, fingerprint: u.fingerprint };
     }
     const full = this.st.keyPins[userId];
@@ -1186,7 +1230,7 @@ export class Session {
     } else if (u && full?.signPk !== pinned) {
       // A pin saved before full keys were kept: complete it from the same (self-signed) key set.
       this.st.keyPins[userId] = u.publicKeys;
-      await this.p.kv.set(STATE_KEY, this.st);
+      await saveState(this.p.kv, this.st);
     }
     return this.pinnedOwner(userId);
   }
@@ -1258,7 +1302,7 @@ export class Session {
         changed = true;
       }
     }
-    if (changed) await this.p.kv.set(STATE_KEY, this.st);
+    if (changed) await saveState(this.p.kv, this.st);
   }
 
   private untrusted = new Set<string>();
@@ -1311,7 +1355,7 @@ export class Session {
     if (!pin || (this.st.keySeen[c.id] ?? 0) < c.keyVersion) {
       this.st.vaultPins[c.id] = { ownerId: c.ownerId, kind: c.kind };
       this.st.keySeen[c.id] = c.keyVersion;
-      await this.p.kv.set(STATE_KEY, this.st);
+      await saveState(this.p.kv, this.st);
     }
     return vk;
   }
@@ -1369,7 +1413,7 @@ export class Session {
       throw new Error("safety number does not match: don't save anything in this vault");
     }
     this.st.confirmed = { ...(this.st.confirmed ?? {}), [owner.userId]: digits(owner.fingerprint) };
-    await this.p.kv.set(STATE_KEY, this.st);
+    await saveState(this.p.kv, this.st);
     this.emit();
   }
 
@@ -1395,7 +1439,7 @@ export class Session {
     this.st.pins[u.id] = u.publicKeys.signPk;
     this.st.keyPins[u.id] = u.publicKeys;
     this.st.confirmed = { ...(this.st.confirmed ?? {}), [u.id]: digits(u.fingerprint) };
-    await this.p.kv.set(STATE_KEY, this.st);
+    await saveState(this.p.kv, this.st);
     this.emit();
     return true;
   }
@@ -1712,7 +1756,7 @@ export class Session {
     // Pin it now, so the next sync can't present it as someone else's vault.
     this.st.vaultPins = { ...(this.st.vaultPins ?? {}), [id]: { ownerId: this.userId, kind: "shared" } };
     this.st.keySeen = { ...(this.st.keySeen ?? {}), [id]: vk.keyVersion };
-    await this.p.kv.set(STATE_KEY, this.st);
+    await saveState(this.p.kv, this.st);
     await this.sync();
     return id;
   }
@@ -2122,7 +2166,7 @@ export class Session {
       this.st.local = await persistLocalUnlock(this.p.localKdf ?? defaultLocalKdf, pw, akRaw, this.userId);
       // The server retired every PIN with the old password (§5.4).
       delete this.st.pin;
-      await this.p.kv.set(STATE_KEY, this.st);
+      await saveState(this.p.kv, this.st);
     } finally {
       akRaw.fill(0);
     }
@@ -2169,7 +2213,7 @@ export class Session {
       wk.fill(0);
       await this.api.request("PUT", "/account/pin", { verifier: b64u(verifier), share: b64u(share) });
       this.st.pin = { salt: b64u(salt), wrappedAk };
-      await this.p.kv.set(STATE_KEY, this.st);
+      await saveState(this.p.kv, this.st);
     } finally {
       akRaw.fill(0);
       share.fill(0);
@@ -2180,7 +2224,7 @@ export class Session {
   /** Turn off PIN unlock on this device. The local wrap goes first, so it is off even offline. */
   async disablePin(): Promise<void> {
     delete this.st.pin;
-    await this.p.kv.set(STATE_KEY, this.st);
+    await saveState(this.p.kv, this.st);
     await this.api.request("DELETE", "/account/pin").catch(() => {});
   }
 
@@ -2288,7 +2332,7 @@ export class Session {
     const head = [...rows].reverse().find((r) => r.hash !== null);
     if (head?.hash && (head.id !== pin?.id || head.hash !== pin.hash)) {
       this.st.auditPin = { id: head.id, hash: head.hash, at: head.at };
-      await this.p.kv.set(STATE_KEY, this.st);
+      await saveState(this.p.kv, this.st);
     }
     return res;
   }
