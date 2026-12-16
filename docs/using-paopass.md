@@ -25,6 +25,8 @@ the administrator. That is deliberate: it is what keeps it safe if the server is
   code for the extension** gives you a code to paste into the extension's Secret Key field, and you
   type only your master password.
 - On a phone, open the web vault (it can be installed as an app), copy the password and paste it.
+- Cleaning up many logins at once: search, choose **Select**, tick them (or **All**) and **Move to
+  Trash**. **Undo** right after, or restore them from the Trash for 30 days.
 - Tired of typing the master password? Turn on **Unlock with a PIN** (Settings → Security in the
   web vault, Settings in the extension; each one has its own PIN). It needs the internet, and 5
   wrong PINs erase it, after which the master password unlocks as before.

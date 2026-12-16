@@ -1600,6 +1600,15 @@ export class Session {
   }
 
   async updateItem(id: string, payload: ItemPayload, opts: { trashed?: boolean } = {}): Promise<void> {
+    try {
+      await this.putItem(id, payload, opts);
+    } finally {
+      await this.sync();
+    }
+  }
+
+  /** Writes one item without syncing afterwards (callers sync once, see `setTrashed`). */
+  private async putItem(id: string, payload: ItemPayload, opts: { trashed?: boolean }): Promise<void> {
     const cur = this.index.get(id);
     if (!cur) throw new Error("item not found");
     const cache = this.vaultCaches.get(cur.vaultId)!;
@@ -1607,18 +1616,14 @@ export class Session {
     const vk = this.writeKey(cur.vaultId);
     const version = server.version + 1;
     const e = await encryptItem(vk, id, version, { ...payload, updatedAt: Date.now() });
-    try {
-      await this.api.request("PUT", `/vaults/${cur.vaultId}/items/${id}`, {
-        expectedRev: server.rev,
-        version,
-        keyVersion: vk.keyVersion,
-        wrappedKey: e.wrappedKey,
-        content: e.content,
-        ...(opts.trashed === undefined ? {} : { trashed: opts.trashed }),
-      });
-    } finally {
-      await this.sync();
-    }
+    await this.api.request("PUT", `/vaults/${cur.vaultId}/items/${id}`, {
+      expectedRev: server.rev,
+      version,
+      keyVersion: vk.keyVersion,
+      wrappedKey: e.wrappedKey,
+      content: e.content,
+      ...(opts.trashed === undefined ? {} : { trashed: opts.trashed }),
+    });
   }
 
   /**
@@ -1654,6 +1659,28 @@ export class Session {
     const cur = this.index.get(id);
     if (!cur) throw new Error("item not found");
     return this.updateItem(id, cur.payload, { trashed: false });
+  }
+
+  /**
+   * Move several items to the Trash (`trashed: true`) or back, syncing once at the end. Items
+   * already in that state are skipped. Stops at the first refusal (a read-only vault, a conflict),
+   * after syncing what was done; `done` lists the ids that changed.
+   */
+  async setTrashed(ids: string[], trashed: boolean, onProgress?: (done: number) => void): Promise<{ done: string[] }> {
+    const done: string[] = [];
+    try {
+      for (const id of ids) {
+        const cur = this.index.get(id);
+        if (!cur) throw new Error("item not found");
+        if (cur.trashed === trashed) continue;
+        await this.putItem(id, cur.payload, { trashed });
+        done.push(id);
+        onProgress?.(done.length);
+      }
+    } finally {
+      await this.sync();
+    }
+    return { done };
   }
 
   async deleteItem(id: string): Promise<void> {

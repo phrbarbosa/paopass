@@ -205,6 +205,26 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await sidebar(page).getByRole("link", { name: "All items" }).click();
   await openItem(page, "bank", /My Bank/);
 
+  // ---- selection mode: tick items, move them to the Trash at once, undo
+  await sidebar(page).getByRole("link", { name: "All items" }).click();
+  await page.getByLabel("Search", { exact: true }).fill("");
+  const trashLink = sidebar(page).getByRole("link", { name: /^Trash/ });
+  const trashCount = async () => Number(((await trashLink.textContent()) ?? "").replace(/\D/g, "") || 0);
+  const trashedBefore = await trashCount();
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  const bulk = page.getByTestId("bulk-bar");
+  const rows = page.getByRole("list", { name: "Items" }).getByRole("checkbox");
+  await rows.nth(0).check();
+  await rows.nth(1).check();
+  await expect(bulk.getByText("2 items selected")).toBeVisible();
+  await bulk.getByRole("button", { name: "Move to Trash" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Move to Trash" }).click();
+  await expect(page.getByText("2 items moved to Trash")).toBeVisible({ timeout: 30_000 });
+  await expect.poll(trashCount).toBe(trashedBefore + 2);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(trashCount, { timeout: 30_000 }).toBe(trashedBefore);
+  await openItem(page, "bank", /My Bank/);
+
   // ---- deep link survives a reload (and the lock that comes with it)
   const itemUrl = page.url();
   await page.reload();
