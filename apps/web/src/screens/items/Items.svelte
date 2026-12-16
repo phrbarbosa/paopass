@@ -120,6 +120,56 @@
     });
   }
 
+  // ---- selection mode: tick several items, then move them to the Trash at once
+  let selecting = $state(false);
+  let checked = $state<string[]>([]);
+  let bulkBusy = $state(false);
+  // Only items still in the list count (a search change hides the rest; they stay unticked).
+  const picked = $derived(list.filter((i) => checked.includes(i.id)));
+  const pickable = $derived(list.filter((i) => canWrite(i.vaultId)));
+  function startSelecting() {
+    selecting = true;
+    checked = [];
+    if (selectedId) void navigate(base, { replace: true });
+  }
+  function stopSelecting() {
+    selecting = false;
+    checked = [];
+  }
+  function toggle(id: string) {
+    checked = checked.includes(id) ? checked.filter((x) => x !== id) : [...checked, id];
+  }
+  const allPicked = $derived(pickable.length > 0 && pickable.every((i) => checked.includes(i.id)));
+  function toggleAll() {
+    checked = allPicked ? [] : pickable.map((i) => i.id);
+  }
+  async function trashPicked() {
+    const items = picked.filter((i) => canWrite(i.vaultId));
+    const readOnly = picked.length - items.length;
+    if (!items.length) return;
+    const ok = await confirmAction({
+      title: tn(items.length, "Move {n} item to the Trash?", "Move {n} items to the Trash?"),
+      message:
+        t("You can restore them from the Trash for 30 days.") +
+        (readOnly
+          ? " " + tn(readOnly, "{n} item from a vault you can only view stays.", "{n} items from vaults you can only view stay.")
+          : ""),
+      confirmLabel: t("Move to Trash"),
+      danger: true,
+    });
+    if (!ok) return;
+    bulkBusy = true;
+    const ids = items.map((i) => i.id);
+    const r = await run(() => s.setTrashed(ids, true));
+    bulkBusy = false;
+    if (!r) return;
+    stopSelecting();
+    showToast(tn(r.done.length, "{n} item moved to Trash", "{n} items moved to Trash"), {
+      kind: "success",
+      action: { label: t("Undo"), run: () => void run(() => s.setTrashed(r.done, false)) },
+    });
+  }
+
   async function destroy(it: DecryptedItem) {
     const ok = await confirmAction({
       title: t("Delete “{title}” forever?", { title: it.payload.title }),
@@ -203,10 +253,24 @@
         </div>
         {#if filter.kind === "trash"}
           {#if list.length}<Button size="sm" variant="danger-ghost" icon="trash" onclick={emptyTrash}>{t("Empty")}</Button>{/if}
-        {:else}
+        {:else if !selecting}
+          {#if list.length}<Button size="sm" variant="ghost" icon="check" onclick={startSelecting}>{t("Select")}</Button>{/if}
           <Button size="sm" variant="primary" icon="plus" onclick={() => navigate(href(base, { new: "login" }))}>{t("New")}</Button>
         {/if}
       </div>
+      {#if selecting}
+        <div class="bulk" role="toolbar" aria-label={t("Selected items")} data-testid="bulk-bar">
+          <label class="all">
+            <input type="checkbox" checked={allPicked} onchange={toggleAll} disabled={!pickable.length} />
+            {t("All ({n})", { n: pickable.length })}
+          </label>
+          <span class="grow muted small" role="status">{tn(picked.length, "{n} item selected", "{n} items selected")}</span>
+          <Button size="sm" variant="danger" icon="trash" disabled={!picked.length} loading={bulkBusy} onclick={trashPicked}>
+            {t("Move to Trash")}
+          </Button>
+          <Button size="sm" variant="ghost" onclick={stopSelecting}>{t("Cancel")}</Button>
+        </div>
+      {/if}
       <div class="search">
         <Icon name="search" size={16} />
         <label class="sr-only" for="search">{t("Search")}</label>
@@ -253,7 +317,7 @@
     </header>
 
     {#if list.length}
-      <ItemList items={list} {selectedId} {base} />
+      <ItemList items={list} {selectedId} {base} {selecting} {checked} ontoggle={toggle} />
     {:else if query || typeFilter}
       <EmptyState icon="search" title={t("Nothing matches")} body={t("Try other words, or clear the filters.")}>
         <Button onclick={() => ((query = ""), (typeFilter = ""))}>{t("Clear search")}</Button>
@@ -374,6 +438,27 @@
     min-height: 0;
     border-right: 1px solid var(--border);
     background: var(--surface);
+  }
+  .bulk {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+    padding: var(--sp-2) var(--sp-3);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+  }
+  .bulk .all {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: var(--fs-sm);
+    cursor: pointer;
+  }
+  .bulk input {
+    width: 1.1rem;
+    height: 1.1rem;
+    accent-color: var(--accent);
   }
   .list-head {
     display: flex;

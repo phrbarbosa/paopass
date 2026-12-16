@@ -9,7 +9,22 @@
   import { TYPE_ICON, subtitle, typeLabel } from "../../lib/items.ts";
   import { href, link } from "../../lib/router.svelte.ts";
 
-  let { items, selectedId, base }: { items: DecryptedItem[]; selectedId: string | null; base: string } = $props();
+  let {
+    items,
+    selectedId,
+    base,
+    selecting = false,
+    checked = [],
+    ontoggle,
+  }: {
+    items: DecryptedItem[];
+    selectedId: string | null;
+    base: string;
+    /** Selection mode: rows become checkboxes (bulk actions in Items.svelte). */
+    selecting?: boolean;
+    checked?: string[];
+    ontoggle?: (id: string) => void;
+  } = $props();
   let ul: HTMLUListElement;
 
   // Render in pages so very large vaults stay fast.
@@ -42,17 +57,27 @@
 <ul class="items" bind:this={ul} aria-label={t("Items")}>
   {#each shown as it (it.id)}
     {@const p = it.payload}
-    <li class:current={it.id === selectedId}>
-      <a class="item" href={href(base, { id: it.id })} onclick={link} aria-current={it.id === selectedId ? "true" : undefined}>
-        <Avatar text={p.title || "?"} icon={p.type === "login" ? undefined : TYPE_ICON[p.type]} />
-        <span class="txt">
-          <span class="title truncate">
-            {p.title || t("Untitled")}{#if p.favorite}<Icon name="star" size={13} label={t("Favorite")} class="fav" />{/if}
-          </span>
-          <span class="sub truncate">{subtitle(p) || typeLabel(p.type)}</span>
+    {#snippet row()}
+      <Avatar text={p.title || "?"} icon={p.type === "login" ? undefined : TYPE_ICON[p.type]} />
+      <span class="txt">
+        <span class="title truncate">
+          {p.title || t("Untitled")}{#if p.favorite}<Icon name="star" size={13} label={t("Favorite")} class="fav" />{/if}
         </span>
-      </a>
-      {#if p.type === "login" && !it.trashed}
+        <span class="sub truncate">{subtitle(p) || typeLabel(p.type)}</span>
+      </span>
+    {/snippet}
+    <li class:current={!selecting && it.id === selectedId} class:checked={selecting && checked.includes(it.id)}>
+      {#if selecting}
+        <label class="item pick">
+          <input type="checkbox" checked={checked.includes(it.id)} onchange={() => ontoggle?.(it.id)} />
+          {@render row()}
+        </label>
+      {:else}
+        <a class="item" href={href(base, { id: it.id })} onclick={link} aria-current={it.id === selectedId ? "true" : undefined}>
+          {@render row()}
+        </a>
+      {/if}
+      {#if !selecting && p.type === "login" && !it.trashed}
         <span class="quick">
           {#if p.username || p.email}<IconButton
               size="sm"
@@ -100,8 +125,18 @@
   li:focus-within {
     background: var(--surface-2);
   }
-  li.current {
+  li.current,
+  li.checked {
     background: var(--accent-soft);
+  }
+  .pick {
+    cursor: pointer;
+  }
+  .pick input {
+    width: 1.1rem;
+    height: 1.1rem;
+    accent-color: var(--accent);
+    flex: none;
   }
   .item {
     display: flex;

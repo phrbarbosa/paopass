@@ -26,6 +26,9 @@ cofre, nem o administrador. É de propósito: é isso que o protege se o servido
   extensão** dá um código para colar no campo Secret Key da extensão, e você digita só a senha
   mestra.
 - No celular, abra o cofre na web (dá para instalar como app), copie a senha e cole.
+- Para limpar vários logins de uma vez: busque, toque em **Selecionar**, marque os itens (ou
+  **Todos**) e escolha **Mover para a lixeira**. Dá para **Desfazer** na hora ou restaurar da lixeira
+  por 30 dias.
 - Cansou de digitar a senha mestra? Ligue **Desbloquear com PIN** (Configurações → Segurança no
   cofre web, Configurações na extensão; cada um tem o próprio PIN). Precisa de internet, e 5 PINs
   errados o apagam; depois disso a senha mestra desbloqueia como antes.

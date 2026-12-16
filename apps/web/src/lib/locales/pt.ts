@@ -981,4 +981,16 @@ export const pt: Record<string, string> = {
     "Desbloqueie este dispositivo com um PIN de 6 dígitos no lugar da senha mestra, inclusive depois de fechar o navegador. O PIN precisa de internet; sem ela, use a senha mestra.",
   "pin.rules":
     "O servidor guarda metade da chave e a apaga depois de 5 PINs errados; aí só a senha mestra desbloqueia. Cada dispositivo (este navegador, a extensão) tem o próprio PIN.",
+  "All ({n})": "Todos ({n})",
+  "Move {n} item to the Trash?": "Mover {n} item para a lixeira?",
+  "Move {n} items to the Trash?": "Mover {n} itens para a lixeira?",
+  Select: "Selecionar",
+  "Selected items": "Itens selecionados",
+  "You can restore them from the Trash for 30 days.": "Dá para restaurá-los da lixeira por 30 dias.",
+  "{n} item from a vault you can only view stays.": "{n} item de um cofre que você só pode ver fica onde está.",
+  "{n} item moved to Trash": "{n} item movido para a lixeira",
+  "{n} items from vaults you can only view stay.": "{n} itens de cofres que você só pode ver ficam onde estão.",
+  "{n} items moved to Trash": "{n} itens movidos para a lixeira",
+  "{n} item selected": "{n} item selecionado",
+  "{n} items selected": "{n} itens selecionados",
 };
