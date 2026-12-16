@@ -1091,6 +1091,10 @@ export default defineBackground({
           await ensureResumed();
           if (!session) return false; // locked: we cannot compare, so don't prompt
           if ((await neverList()).includes(new URL(url).origin)) return false;
+          // The vault's own sign-in is the master password: never offer to save it (and the
+          // vault's CSP refuses to frame the prompt anyway).
+          const server = await baseUrl();
+          if (server && new URL(server).origin === new URL(url).origin) return false;
           // Each report is compared with the vault; limit them per tab so a page cannot turn
           // the "save?" offer into a fast password-guess oracle. Checked before comparing.
           const submits = await getMap<number[]>("submits");

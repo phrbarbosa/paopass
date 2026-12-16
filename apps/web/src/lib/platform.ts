@@ -12,6 +12,10 @@ export function platform(onSessionLost?: () => void): Platform {
     kv,
     onSessionLost,
     challenge: solveChallenge,
+    // Tabs of this browser profile share one device session: renew its token one at a time.
+    ...(typeof navigator !== "undefined" && navigator.locks
+      ? { lock: <T>(name: string, fn: () => Promise<T>) => navigator.locks.request(name, fn) as Promise<T> }
+      : {}),
   };
 }
 

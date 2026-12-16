@@ -65,6 +65,14 @@ export interface ApiOptions {
   onTokens?: (t: Tokens) => void | Promise<void>;
   /** Called when the session is irrecoverably gone (revoked, reuse detected). */
   onSessionLost?: () => void;
+  /**
+   * Several contexts can share one device session (web vault tabs, the installed app): each
+   * keeps tokens in memory, but the refresh token rotates on every use, and presenting an old one
+   * makes the server end the session as stolen. So a refresh runs under `refreshLock` (one
+   * context at a time) and first asks `latestRefreshToken` for the newest token any context saved.
+   */
+  refreshLock?: <T>(fn: () => Promise<T>) => Promise<T>;
+  latestRefreshToken?: () => Promise<string | undefined>;
 }
 
 /**
@@ -208,12 +216,16 @@ export class Api {
   }
 
   refresh(): Promise<void> {
-    this.refreshing ??= this.doRefresh().finally(() => (this.refreshing = undefined));
+    const run = () => this.doRefresh();
+    this.refreshing ??= (this.o.refreshLock ? this.o.refreshLock(run) : run()).finally(() => (this.refreshing = undefined));
     return this.refreshing;
   }
 
   private async doRefresh(): Promise<void> {
     if (!this.tokens || !this.device) throw new ApiError(401, "unauthorized", "not logged in");
+    // Another context of this device may have rotated the token since we read it: use theirs.
+    const latest = await this.o.latestRefreshToken?.().catch(() => undefined);
+    if (latest) this.tokens = { ...this.tokens, refreshToken: latest };
     const rt = this.tokens.refreshToken;
     const url = this.baseUrl + "/auth/refresh";
     const json = JSON.stringify({ refreshToken: rt });
