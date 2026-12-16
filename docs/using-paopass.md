@@ -24,6 +24,9 @@ the administrator. That is deliberate: it is what keeps it safe if the server is
   to update it, replace that folder's contents and click **Reload**. On that page, **Get a setup
   code for the extension** gives you a code to paste into the extension's Secret Key field, and you
   type only your master password.
+- What you change in the web vault reaches the extension by itself, within seconds, while it is
+  unlocked. The arrows button at the bottom of the extension syncs right away and shows when it
+  last updated.
 - On a phone, open the web vault (it can be installed as an app), copy the password and paste it.
 - Cleaning up many logins at once: search, choose **Select**, tick them (or **All**) and **Move to
   Trash**. **Undo** right after, or restore them from the Trash for 30 days.

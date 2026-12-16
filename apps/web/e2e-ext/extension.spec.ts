@@ -229,6 +229,22 @@ test("extension logs in, fills only matching sites, and offers to save new login
   expect((await rpc(popup, { t: "unlock", password: PASSWORD })).data.state).toBe("unlocked");
 });
 
+test("an item saved in the web vault reaches the extension by itself", async () => {
+  // `list` never syncs: only the extension's live connection (or its alarm) can bring this in.
+  await web.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "All items" }).click();
+  await web.getByRole("button", { name: "New", exact: true }).click();
+  await web.getByLabel("Title", { exact: true }).fill("Synced from web");
+  await web.getByLabel("Website 1", { exact: true }).fill("https://sync.test");
+  await web.getByRole("button", { name: "Save" }).first().click();
+  await expect(web.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+  await expect
+    .poll(async () => (await rpc(popup, { t: "list" })).data.some((i: any) => i.title === "Synced from web"), { timeout: 15_000 })
+    .toBe(true);
+  const sync = (await rpc(popup, { t: "sync", wait: true })).data;
+  expect(sync.at).toBeGreaterThan(Date.now() - 60_000);
+  expect(sync.error).toBeUndefined();
+});
+
 test("a shared vault from another account is read-only here until its owner is confirmed in the popup", async () => {
   await ctx.route("https://shared.test/**", (r) => r.fulfill({ contentType: "text/html", body: LOGIN_PAGE }));
   const nav = (p: Page) => p.getByRole("navigation", { name: "Main" });

@@ -250,3 +250,18 @@ input.pin {
   letter-spacing: 0.5em;
   text-align: center;
 }
+
+/* Sync button while a sync runs */
+button.icon.spin svg {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  button.icon.spin svg {
+    animation: none;
+  }
+}
