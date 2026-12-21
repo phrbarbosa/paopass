@@ -24,11 +24,11 @@
     "@serenity-kit/opaque": "1.1.0",
     "@simplewebauthn/server": "13.3.3",
     "hono": "^4.13.19",
-    "valibot": "^1.5.0"
+    "valibot": "^1.6.0"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.9.0",
-    "fflate": "^0.8.3",
+    "fflate": "^0.8.4",
     "typescript": "^7.0.2",
     "vitest": "^5.1.1",
     "wrangler": "^4.166.0"
