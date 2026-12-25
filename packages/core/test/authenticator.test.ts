@@ -3,6 +3,8 @@ import { authenticatorEntries, matchesAuthenticator } from "../src/items/authent
 import { sanitizePayload } from "../src/items/sanitize.ts";
 import type { ItemPayload } from "../src/items/model.ts";
 
+// Public example key from authenticator docs, for a test item only.
+// nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_secret
 const SECRET = "JBSWY3DPEHPK3PXP";
 const item = (id: string, payload: Partial<ItemPayload> & { type: ItemPayload["type"] }, trashed = false) => ({
   id,
