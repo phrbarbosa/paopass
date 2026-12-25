@@ -1063,8 +1063,7 @@
                     <button
                       class="otp mono"
                       class:low={e.remaining <= 5}
-                      aria-label={t("copyCodeOf", { title: e.subtitle ? `${e.title} · ${e.subtitle}` : e.title })}
-                      title={t("copyCode")}
+                      title={t("copyCodeOf", { title: e.subtitle ? `${e.title} · ${e.subtitle}` : e.title })}
                       data-testid="code"
                       onclick={() => c(e.code)}
                     >

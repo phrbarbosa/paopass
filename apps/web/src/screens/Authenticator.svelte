@@ -113,7 +113,7 @@
               class="code mono"
               class:low={left <= 5}
               onclick={() => copyCode(e)}
-              aria-label="{t('Copy')} {t('Code of {title}', { title: named(e) })}"
+              title="{t('Copy')} {t('Code of {title}', { title: named(e) })}"
               data-testid="totp-code"
             >
               {pretty(c)}
