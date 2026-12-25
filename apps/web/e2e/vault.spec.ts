@@ -166,6 +166,34 @@ test("owner journey: sign-up, import, daily use, devices, sharing, 2FA, Send, re
   await page.getByRole("button", { name: "Copy Password" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Password copied. The clipboard clears in 30 s." })).toBeVisible();
 
+  // ---- authenticator: every one-time code with copy, pinned codes first, "open first" per device
+  await sidebar(page)
+    .getByRole("link", { name: /^Authenticator/ })
+    .click();
+  const codes = page.getByTestId("authenticator-list");
+  await expect(codes.getByTestId("totp-code").first()).toHaveText(/^\d{3} \d{3}$/);
+  await expect(codes.getByText(/Example Forum/).first()).toBeVisible();
+  await audit(page, "authenticator");
+  await codes
+    .getByRole("button", { name: /^Copy Code of Example Forum/ })
+    .first()
+    .click();
+  await expect(page.getByRole("status").filter({ hasText: /Code of Example Forum copied/ })).toBeVisible();
+  await codes
+    .getByRole("button", { name: /^Pin Example Forum/ })
+    .first()
+    .click();
+  await expect(codes.getByRole("button", { name: /^Unpin Example Forum/ }).first()).toBeVisible();
+  await expect(codes.locator("li").first()).toContainText("Example Forum");
+  await page.getByRole("switch", { name: "Open first" }).click();
+  expect(await page.evaluate(() => localStorage.getItem("paopass:start"))).toBe("authenticator");
+  await page.getByRole("switch", { name: "Open first" }).click();
+  expect(await page.evaluate(() => localStorage.getItem("paopass:start"))).toBe("items");
+  await sidebar(page)
+    .getByRole("link", { name: /^All items/ })
+    .click();
+  await openItem(page, "forum", /Example Forum/);
+
   // ---- attach a file and download it back
   await page
     .locator('input[type="file"]')

@@ -265,3 +265,63 @@ button.icon.spin svg {
     animation: none;
   }
 }
+/* Top-level tabs: logins, or the authenticator (one-time codes). */
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.4rem 0.6rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.tabs button {
+  flex: 1;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 0.35rem 0.5rem;
+  gap: 0.35rem;
+}
+.tabs button[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.codes .item-main {
+  padding-right: 0.2rem;
+}
+.otp {
+  border-color: transparent;
+  background: transparent;
+  padding: 0.2rem 0.35rem;
+  font-size: 1.15rem;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  white-space: nowrap;
+}
+.otp:hover {
+  background: var(--surface-2);
+}
+.otp.low,
+.secs.low {
+  color: var(--danger);
+}
+.secs {
+  min-width: 2.1rem;
+  text-align: right;
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.star.on {
+  color: var(--warn);
+}
+.star.on svg {
+  fill: currentColor;
+}
+span.star {
+  display: inline-flex;
+  padding: 0 0.45rem;
+}

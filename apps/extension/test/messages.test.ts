@@ -20,6 +20,17 @@ describe("message guards", () => {
     expect(isPopupRequest({ t: "login", email: "a@b.c", password: "p", secretKey: "k" })).toBe(true);
     expect(isPopupRequest({ t: "createLogin", draft: { title: "T", username: "u", url: "https://x" } })).toBe(true);
     expect(isPopupRequest({ t: "setSettings", patch: { autoLockMin: 5, theme: "ocean" } })).toBe(true);
+    expect(isPopupRequest({ t: "codes" })).toBe(true);
+    expect(isPopupRequest({ t: "codes", q: "git" })).toBe(true);
+    expect(isPopupRequest({ t: "pinCode", id: "x", on: true })).toBe(true);
+    expect(isPopupRequest({ t: "setSettings", patch: { startView: "codes" } })).toBe(true);
+  });
+
+  it("rejects malformed authenticator requests", () => {
+    expect(isPopupRequest({ t: "pinCode", id: "x", on: "yes" })).toBe(false);
+    expect(isPopupRequest({ t: "pinCode", id: "", on: true })).toBe(false);
+    expect(isPopupRequest({ t: "codes", q: "x".repeat(300) })).toBe(false);
+    expect(isPopupRequest({ t: "setSettings", patch: { startView: "detail" } })).toBe(false);
   });
 
   it("rejects unknown types, extra keys and wrong types", () => {
@@ -112,6 +123,8 @@ describe("settings", () => {
     expect(parseSettings(undefined)).toEqual(DEFAULT_SETTINGS);
     expect(parseSettings({ autoLockMin: 3, theme: "nope", mode: "dark" })).toEqual({ ...DEFAULT_SETTINGS, mode: "dark" });
     expect(parseSettings({ autoLockMin: 0 }).autoLockMin).toBe(0);
+    expect(parseSettings({ startView: "codes" }).startView).toBe("codes");
+    expect(parseSettings({ startView: "nope" }).startView).toBe("list");
   });
   it("validates patches", () => {
     expect(isSettingsPatch({})).toBe(true);

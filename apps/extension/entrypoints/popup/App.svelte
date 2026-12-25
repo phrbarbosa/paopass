@@ -10,6 +10,7 @@
   import { BAKED_SERVER } from "../../lib/baked.ts";
   import { readSetupCode } from "../../lib/setup-code.ts";
   import type {
+    CodeEntry,
     ConfirmInfo,
     FillResult,
     ItemSummary,
@@ -29,11 +30,13 @@
   import { currentLang, errorText, t, type Key } from "../../lib/i18n.ts";
   import { TYPE_ICON } from "../../lib/icons.ts";
   import { displayUsername } from "../../lib/instance.ts";
-  import { AUTOLOCK, DEFAULT_SETTINGS, LANGS, MODES, THEMES, type Settings } from "../../lib/settings.ts";
+  import { AUTOLOCK, DEFAULT_SETTINGS, LANGS, MODES, START_VIEWS, THEMES, type Settings } from "../../lib/settings.ts";
   import Icon from "../../lib/ui/Icon.svelte";
   import Challenge from "./Challenge.svelte";
 
-  type View = "list" | "detail" | "edit" | "generator" | "settings" | "shared";
+  type View = "list" | "codes" | "detail" | "edit" | "generator" | "settings" | "shared";
+  /** The two top-level tabs: logins, or the authenticator (one-time codes). */
+  type Home = "list" | "codes";
 
   let lang = $state(currentLang());
   let status = $state<Status | null>(null);
@@ -46,6 +49,10 @@
   let items = $state<ItemSummary[]>([]);
   let q = $state("");
   let view = $state<View>("list");
+  let home = $state<Home>("list");
+  /** The "open first" setting is applied once, the first time the popup is unlocked. */
+  let startApplied = false;
+  let codes = $state<CodeEntry[]>([]);
   let selected = $state<{ id: string; p: ItemPayload } | null>(null);
   let code = $state<{ code: string; remaining: number } | null>(null);
   let reveal = $state(false);
@@ -223,6 +230,10 @@
     status = await rpc<Status>({ t: "status" });
     settings = await rpc<Settings>({ t: "settings" });
     if (status.state === "unlocked") {
+      if (!startApplied) {
+        startApplied = true;
+        if (settings.startView === "codes" && view === "list") showHome("codes");
+      }
       siteAccess = await chrome.permissions.contains({ origins: ["<all_urls>"] }).catch(() => true);
       tab = await currentTab();
       await load();
@@ -306,6 +317,34 @@
   async function load() {
     items = await rpc<ItemSummary[]>({ t: "list", tabUrl, q: q || undefined });
   }
+
+  // ---- authenticator: codes come from the background (never the secrets), refreshed every second
+  async function loadCodes() {
+    codes = await rpc<CodeEntry[]>({ t: "codes", q: q || undefined }).catch(() => codes);
+  }
+  function showHome(h: Home) {
+    home = h;
+    view = h;
+    error = "";
+    errorKey = "";
+    if (h === "codes") void loadCodes();
+    queueMicrotask(() => searchEl?.focus());
+  }
+  function onSearchInput() {
+    if (view === "codes") void loadCodes();
+    else void load();
+  }
+  $effect(() => {
+    if (view !== "codes" || status?.state !== "unlocked") return;
+    const h = setInterval(() => void loadCodes(), 1000);
+    return () => clearInterval(h);
+  });
+  async function pinCode(e: CodeEntry) {
+    const ok = await run(() => rpc<boolean>({ t: "pinCode", id: e.id, on: !e.favorite }));
+    if (ok) await loadCodes();
+  }
+  const prettyCode = (c: string) =>
+    c.length === 6 ? `${c.slice(0, 3)} ${c.slice(3)}` : c.length === 8 ? `${c.slice(0, 4)} ${c.slice(4)}` : c;
 
   // ---- sync with the vault: the list shows what is cached, then refreshes once the sync is done
   let sync = $state<SyncState>({ at: 0 });
@@ -410,8 +449,9 @@
       genFor = null;
     } else if (view === "edit" && draft.id && selected) view = "detail";
     else {
-      view = "list";
+      view = home;
       selected = null;
+      if (home === "codes") void loadCodes();
       queueMicrotask(() => searchEl?.focus());
     }
   }
@@ -501,7 +541,7 @@
   async function lockNow() {
     await run(async () => {
       await rpc({ t: "lock" });
-      view = "list";
+      view = home;
       selected = null;
       await refresh();
     });
@@ -520,7 +560,7 @@
     logoutArmed = false;
     await run(async () => {
       status = await rpc<Status>({ t: "logout" });
-      view = "list";
+      view = home;
       selected = null;
       items = [];
     });
@@ -534,18 +574,18 @@
     if (status?.state !== "unlocked") return;
     const el = e.target as HTMLElement;
     const typing = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
-    if (e.key === "/" && !typing && view === "list") {
+    if (e.key === "/" && !typing && (view === "list" || view === "codes")) {
       e.preventDefault();
       searchEl?.focus();
     } else if (e.key === "Escape") {
       e.preventDefault();
       if (confirmFill) confirmFill = null;
-      else if (view !== "list") back();
+      else if (view !== "list" && view !== "codes") back();
       else if (q) {
         q = "";
-        void load();
+        onSearchInput();
       } else window.close();
-    } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && view === "list") {
+    } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && (view === "list" || view === "codes")) {
       const r = rows();
       if (!r.length) return;
       e.preventDefault();
@@ -559,6 +599,10 @@
   function onSearchEnter(e: KeyboardEvent) {
     if (e.key !== "Enter") return;
     e.preventDefault();
+    if (view === "codes") {
+      if (codes[0]?.code) void c(codes[0].code);
+      return;
+    }
     const first = items[0];
     if (!first) return;
     if (first.matches && first.type === "login") void fill(first.id);
@@ -808,7 +852,7 @@
       </form>
     {:else}
       <header class="bar">
-        {#if view === "list"}
+        {#if view === "list" || view === "codes"}
           <label class="search">
             <Icon name="search" />
             <input
@@ -817,7 +861,7 @@
               aria-label={t("search.label")}
               bind:this={searchEl}
               bind:value={q}
-              oninput={() => load()}
+              oninput={onSearchInput}
               onkeydown={onSearchEnter}
             />
           </label>
@@ -834,6 +878,16 @@
         </button>
         <button class="icon" aria-label={t("lock")} title={t("lock")} onclick={lockNow}><Icon name="lock" /></button>
       </header>
+      {#if view === "list" || view === "codes"}
+        <div class="tabs" role="tablist" aria-label={t("codes.tabs")}>
+          <button role="tab" aria-selected={view === "list"} data-testid="tab-list" onclick={() => showHome("list")}>
+            <Icon name="key" size={14} />{t("codes.logins")}
+          </button>
+          <button role="tab" aria-selected={view === "codes"} data-testid="tab-codes" onclick={() => showHome("codes")}>
+            <Icon name="clock" size={14} />{t("codes.title")}
+          </button>
+        </div>
+      {/if}
 
       <div class="scroll">
         {#if confirmFill}
@@ -989,6 +1043,66 @@
                         <Icon name="star" size={14} /><span class="sr-only">{t("favorite")}</span>
                       </span>{/if}
                   </button>
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {:else if view === "codes"}
+          <div bind:this={listEl}>
+            {#if !codes.length}
+              <p class="pad small muted" style="margin:0">{q ? t("noResults") : t("codes.none")}</p>
+            {/if}
+            <ul class="list codes" data-testid="codes-list">
+              {#each codes as e (e.id + ":" + e.key)}
+                <li class="item">
+                  <button class="item-main" data-row title={t("codes.open")} onclick={() => open(e.id)}>
+                    <span class="ticon"><Icon name="clock" /></span>
+                    <span class="txt"><span class="ellipsis">{e.title}</span><span class="t2 ellipsis">{e.subtitle}</span></span>
+                  </button>
+                  {#if e.code}
+                    <button
+                      class="otp mono"
+                      class:low={e.remaining <= 5}
+                      aria-label={t("copyCodeOf", { title: e.subtitle ? `${e.title} · ${e.subtitle}` : e.title })}
+                      title={t("copyCode")}
+                      data-testid="code"
+                      onclick={() => c(e.code)}
+                    >
+                      {prettyCode(e.code)}
+                    </button>
+                    <span class="secs" class:low={e.remaining <= 5} aria-label={t("codes.secondsLeft", { n: e.remaining })}>
+                      {e.remaining}s
+                    </span>
+                    <button
+                      class="icon"
+                      aria-label={t("copyCodeOf", { title: e.subtitle ? `${e.title} · ${e.subtitle}` : e.title })}
+                      title={t("copyCode")}
+                      onclick={() => c(e.code)}
+                    >
+                      <Icon name="copy" />
+                    </button>
+                  {:else}
+                    <span class="small muted">{t("codes.invalid")}</span>
+                  {/if}
+                  {#if e.canPin}
+                    <button
+                      class="icon star"
+                      class:on={e.favorite}
+                      aria-pressed={e.favorite}
+                      aria-label={e.favorite
+                        ? t("codes.unpin", { title: e.subtitle ? `${e.title} · ${e.subtitle}` : e.title })
+                        : t("codes.pin", { title: e.subtitle ? `${e.title} · ${e.subtitle}` : e.title })}
+                      title={e.favorite
+                        ? t("codes.unpin", { title: e.subtitle ? `${e.title} · ${e.subtitle}` : e.title })
+                        : t("codes.pin", { title: e.subtitle ? `${e.title} · ${e.subtitle}` : e.title })}
+                      data-testid="pin"
+                      onclick={() => pinCode(e)}
+                    >
+                      <Icon name="star" />
+                    </button>
+                  {:else if e.favorite}
+                    <span class="star on" title={t("favorite")}><Icon name="star" /></span>
+                  {/if}
                 </li>
               {/each}
             </ul>
@@ -1321,6 +1435,16 @@
 
             <h2>{t("settings.appearance")}</h2>
             <label class="field">
+              {t("settings.startView")}
+              <select
+                value={settings.startView}
+                data-testid="start-view"
+                onchange={(e) => setSettings({ startView: e.currentTarget.value as Settings["startView"] })}
+              >
+                {#each START_VIEWS as v (v)}<option value={v}>{t(`startView.${v}` as Key)}</option>{/each}
+              </select>
+            </label>
+            <label class="field">
               {t("settings.theme")}
               <select value={settings.theme} onchange={(e) => setSettings({ theme: e.currentTarget.value as Settings["theme"] })}>
                 {#each THEMES as th (th)}<option value={th}>{t(`theme.${th}` as Key)}</option>{/each}
@@ -1365,7 +1489,7 @@
         {/if}
       </div>
 
-      {#if view === "list"}
+      {#if view === "list" || view === "codes"}
         <footer class="footer">
           <button
             class="sm"

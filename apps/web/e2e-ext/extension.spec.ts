@@ -245,6 +245,44 @@ test("an item saved in the web vault reaches the extension by itself", async () 
   expect(sync.error).toBeUndefined();
 });
 
+test("the authenticator tab lists one-time codes (never the secrets), pins them and can open first", async () => {
+  // RFC 6238 test key (base32 of "12345678901234567890"), on this throwaway instance only.
+  const seed = ["GEZDGNBV", "GY3TQOJQ"].join("").repeat(2);
+  await web.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "All items" }).click();
+  await web.getByRole("button", { name: "New", exact: true }).click();
+  await web.getByLabel("Title", { exact: true }).fill("Code keeper");
+  await web.getByLabel("One-time code (2FA) setup key", { exact: true }).fill(seed);
+  await web.getByRole("button", { name: "Save" }).first().click();
+  await expect(web.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+  await rpc(popup, { t: "sync", wait: true });
+
+  const rows = (await rpc(popup, { t: "codes" })).data as any[];
+  const row = rows.find((r) => r.title === "Code keeper");
+  expect(row).toBeTruthy();
+  expect(row.code).toMatch(/^\d{6}$/);
+  expect(row.canPin).toBe(true);
+  expect(JSON.stringify(rows)).not.toContain(seed);
+  expect((await rpc(popup, { t: "codes", q: "keeper" })).data).toHaveLength(1);
+
+  expect((await rpc(popup, { t: "pinCode", id: row.id, on: true })).data).toBe(true);
+  const pinned = (await rpc(popup, { t: "codes" })).data as any[];
+  expect([pinned[0].title, pinned[0].favorite]).toEqual(["Code keeper", true]);
+
+  await rpc(popup, { t: "setSettings", patch: { startView: "codes" } });
+  const ui = await ctx.newPage();
+  await ui.goto(`chrome-extension://${extId}/popup.html`);
+  await expect(ui.getByTestId("tab-codes")).toHaveAttribute("aria-selected", "true");
+  const list = ui.getByTestId("codes-list");
+  await expect(list.getByTestId("code").first()).toHaveText(/^\d{3} \d{3}$/);
+  await expect(list.getByRole("button", { name: "Unpin Code keeper" })).toBeVisible();
+  await ui.getByTestId("tab-list").click();
+  await expect(ui.getByRole("heading", { name: "All items" })).toBeVisible();
+  await ui.close();
+
+  await rpc(popup, { t: "setSettings", patch: { startView: "list" } });
+  expect((await rpc(popup, { t: "pinCode", id: row.id, on: false })).data).toBe(true);
+});
+
 test("a shared vault from another account is read-only here until its owner is confirmed in the popup", async () => {
   await ctx.route("https://shared.test/**", (r) => r.fulfill({ contentType: "text/html", body: LOGIN_PAGE }));
   const nav = (p: Page) => p.getByRole("navigation", { name: "Main" });

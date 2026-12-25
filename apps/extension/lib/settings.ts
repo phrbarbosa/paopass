@@ -10,6 +10,9 @@ export type LangSetting = (typeof LANGS)[number];
 /** Minutes of inactivity before locking; 0 = never (only when the browser closes). */
 export const AUTOLOCK = [1, 5, 15, 60, 0] as const;
 export type AutoLock = (typeof AUTOLOCK)[number];
+/** What the popup opens on: the list of logins or the authenticator (one-time codes). */
+export const START_VIEWS = ["list", "codes"] as const;
+export type StartView = (typeof START_VIEWS)[number];
 
 export interface Settings {
   autoLockMin: AutoLock;
@@ -20,6 +23,7 @@ export interface Settings {
   theme: ThemeId;
   mode: Mode;
   lang: LangSetting;
+  startView: StartView;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -29,6 +33,7 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: "amber",
   mode: "system",
   lang: "auto",
+  startView: "list",
 };
 
 const FIELDS = {
@@ -38,6 +43,7 @@ const FIELDS = {
   theme: lit(...THEMES),
   mode: lit(...MODES),
   lang: lit(...LANGS),
+  startView: lit(...START_VIEWS),
 };
 
 /** Validates a partial update coming from the popup. */

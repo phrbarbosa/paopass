@@ -14,13 +14,15 @@
   import Extension from "./screens/Extension.svelte";
   import AuthLayout from "./screens/auth/AuthLayout.svelte";
   import Routes from "./Routes.svelte";
+  import { START_PATH, startScreen } from "./lib/start.ts";
 
   const isPublicSend = route.path === "/send";
   if (!isPublicSend) void boot();
 
   // "/" is not a page of its own: send people to their items.
   $effect(() => {
-    if (app.phase === "vault" && (route.path === "/" || route.path === "/index.html")) void navigate("/items", { replace: true });
+    if (app.phase === "vault" && (route.path === "/" || route.path === "/index.html"))
+      void navigate(START_PATH[startScreen()], { replace: true });
   });
 </script>
 

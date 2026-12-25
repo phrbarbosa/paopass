@@ -10,6 +10,7 @@
   import Settings from "./screens/settings/Settings.svelte";
   import NotFound from "./screens/NotFound.svelte";
   import Extension from "./screens/Extension.svelte";
+  import Authenticator from "./screens/Authenticator.svelte";
 
   const view = $derived.by(() => {
     const p = route.path;
@@ -20,6 +21,7 @@
     if (share) return { k: "share" as const, id: share.id! };
     const vault = match("/vaults/:id");
     if (vault) return { k: "items" as const, filter: { kind: "vault" as const, id: vault.id! } };
+    if (p === "/authenticator") return { k: "authenticator" as const };
     if (p === "/generator") return { k: "generator" as const };
     if (p === "/aliases") return { k: "aliases" as const };
     if (p === "/sends") return { k: "sends" as const };
@@ -37,6 +39,8 @@
   <Items filter={view.filter} />
 {:else if view.k === "share"}
   <Share vaultId={view.id} />
+{:else if view.k === "authenticator"}
+  <Authenticator />
 {:else if view.k === "generator"}
   <Generator />
 {:else if view.k === "aliases"}

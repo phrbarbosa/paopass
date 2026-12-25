@@ -30,6 +30,8 @@ import {
   type LoginItem,
   type LoginUrl,
   type Session,
+  authenticatorEntries,
+  matchesAuthenticator,
 } from "@paopass/core";
 import { cardExpiry, type FieldKey, type MenuKind } from "../lib/fields.ts";
 import { CLIP_CLEAR_MS, copySecret, onClipAlarm } from "../lib/clipboard-bg.ts";
@@ -48,6 +50,7 @@ import {
   type InlineRequest,
   type InlineState,
   type ItemSummary,
+  type CodeEntry,
   type LinkResult,
   type LoginDraft,
   type LoginResult,
@@ -63,7 +66,7 @@ import {
 } from "../lib/messages.ts";
 import { BAKED_SERVER } from "../lib/baked.ts";
 import { challengeAllowed } from "../lib/challenge.ts";
-import { displayUsername, olderThan, sanitizeInstanceName } from "../lib/instance.ts";
+import { displayText, displayUsername, olderThan, sanitizeInstanceName } from "../lib/instance.ts";
 import { loginValues, rowText, totpCode } from "../lib/item-values.ts";
 import { makePlatform, normalizeServer } from "../lib/platform.ts";
 import {
@@ -401,6 +404,42 @@ export default defineBackground({
         hasTotp: p.type === "login" && !!p.totp,
         ...(sharedVault ? { sharedVault } : {}),
       };
+    }
+
+    function canWriteVault(s: Session, vaultId: string): boolean {
+      const v = s.vaults().find((x) => x.id === vaultId);
+      return !!v && v.role !== "read" && v.verified !== false;
+    }
+
+    /** The authenticator view: codes computed here, so the popup never sees a TOTP secret. */
+    async function codeEntries(s: Session, q?: string): Promise<CodeEntry[]> {
+      const now = Date.now();
+      const rows = authenticatorEntries(s.items()).filter((e) => matchesAuthenticator(e, q ?? ""));
+      return Promise.all(
+        rows.map(async (e): Promise<CodeEntry> => {
+          let code = "";
+          let remaining = 0;
+          let period = 30;
+          try {
+            const p = parseTotp(e.uri);
+            ({ code, remaining } = await totp(p, now));
+            period = p.period;
+          } catch {
+            /* invalid setup: shown as such */
+          }
+          return {
+            id: e.itemId,
+            key: e.key,
+            title: displayText(e.title, 80),
+            subtitle: displayText(e.subtitle, 80),
+            code,
+            remaining,
+            period,
+            favorite: e.favorite,
+            canPin: canWriteVault(s, e.vaultId),
+          };
+        }),
+      );
     }
 
     // ------------------------------------------------------------ filling
@@ -1045,6 +1084,16 @@ export default defineBackground({
           const p = need().item(m.id)?.payload;
           if (p?.type !== "login" || !p.totp) return fail("err.noTotp");
           return totp(parseTotp(p.totp));
+        }
+        case "codes":
+          return codeEntries(need(), m.q);
+        case "pinCode": {
+          const s = need();
+          const cur = s.item(m.id);
+          if (!cur || cur.trashed) return fail("err.noTotp");
+          if (!canWriteVault(s, cur.vaultId)) return fail("err.readOnly");
+          await s.updateItem(m.id, { ...cur.payload, totpFavorite: m.on || undefined, updatedAt: Date.now() });
+          return true;
         }
         case "fill":
           return fillTab(m.id, m.tabId, !!m.confirm);

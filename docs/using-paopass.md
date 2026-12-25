@@ -27,6 +27,10 @@ the administrator. That is deliberate: it is what keeps it safe if the server is
 - What you change in the web vault reaches the extension by itself, within seconds, while it is
   unlocked. The arrows button at the bottom of the extension syncs right away and shows when it
   last updated.
+- Two-factor codes: **Authenticator** (side menu in the web vault, the tab next to **Logins** in
+  the extension) shows every one-time code in the vault, like an authenticator app, each with a
+  copy button. The star pins a code to the top, on every device. **Open first** makes it the
+  screen you see after unlocking, on that device.
 - On a phone, open the web vault (it can be installed as an app), copy the password and paste it.
 - Cleaning up many logins at once: search, choose **Select**, tick them (or **All**) and **Move to
   Trash**. **Undo** right after, or restore them from the Trash for 30 days.

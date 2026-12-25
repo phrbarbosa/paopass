@@ -135,6 +135,7 @@ export function sanitizePayload(raw: unknown, now = Date.now()): ItemPayload {
   set("updatedAt", time(raw.updatedAt) ?? now);
   for (const k of ["note", "folder", "importedFrom"]) if (Object.hasOwn(raw, k)) set(k, text(raw[k]));
   if (Object.hasOwn(raw, "favorite")) set("favorite", typeof raw.favorite === "boolean" ? raw.favorite : undefined);
+  if (Object.hasOwn(raw, "totpFavorite")) set("totpFavorite", typeof raw.totpFavorite === "boolean" ? raw.totpFavorite : undefined);
   if (Object.hasOwn(raw, "tags"))
     set(
       "tags",

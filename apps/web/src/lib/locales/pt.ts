@@ -281,7 +281,6 @@ export const pt: Record<string, string> = {
   "generator.explain": "Senhas e frases-senha aleatórias são criadas neste dispositivo. Nada é enviado para lugar nenhum.",
   "Get help with {name}": "Ajuda com o {name}",
   "Go to my items": "Ir para meus itens",
-  Health: "Saúde",
   "Health score {n} out of 100": "Nota de saúde {n} de 100",
   "health.breachExplain":
     "Compara suas senhas com o Have I Been Pwned usando k-anonimato: só os 5 primeiros caracteres do hash SHA-1 de cada senha saem deste dispositivo.",
@@ -993,4 +992,18 @@ export const pt: Record<string, string> = {
   "{n} items moved to Trash": "{n} itens movidos para a lixeira",
   "{n} item selected": "{n} item selecionado",
   "{n} items selected": "{n} itens selecionados",
+  Authenticator: "Autenticador",
+  Codes: "Códigos",
+  "{n} code": "{n} código",
+  "{n} codes": "{n} códigos",
+  "Open first": "Abrir primeiro",
+  "Show this screen first when you unlock, on this device.": "Mostrar esta tela primeiro ao desbloquear, neste aparelho.",
+  "The screen you see after unlocking, on this device.": "A tela que aparece ao desbloquear, neste aparelho.",
+  "One-time codes": "Códigos de uso único",
+  "Code of {title}": "Código de {title}",
+  "Unpin {title}": "Desafixar {title}",
+  "Pin {title} to the top": "Fixar {title} no topo",
+  "No one-time codes yet": "Nenhum código ainda",
+  "Add the two-factor secret (or otpauth:// link) to a login, and its code shows up here.":
+    "Adicione o segredo de dois fatores (ou o link otpauth://) a um login, e o código dele aparece aqui.",
 };

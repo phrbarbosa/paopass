@@ -49,6 +49,8 @@ interface Base<T extends ItemType> {
   title: string;
   note?: string;
   favorite?: boolean;
+  /** Pinned to the top of the authenticator view (its one-time codes). Independent of `favorite`. */
+  totpFavorite?: boolean;
   folder?: string;
   tags?: string[];
   fields?: CustomField[];
