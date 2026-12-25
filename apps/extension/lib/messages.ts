@@ -51,6 +51,24 @@ export interface ItemSummary {
 }
 
 /**
+ * A row of the authenticator view (`codes`): the current code, never the secret it comes from.
+ * `key` tells the codes of one item apart (core `authenticatorEntries`).
+ */
+export interface CodeEntry {
+  id: string;
+  key: string;
+  title: string;
+  subtitle: string;
+  /** Empty when the setup is invalid. */
+  code: string;
+  remaining: number;
+  period: number;
+  favorite: boolean;
+  /** The person may pin or unpin it (not a read-only or unverified shared vault). */
+  canPin: boolean;
+}
+
+/**
  * Answer of `linkSite`: linked, or a confirmation to show first (always, unless the login already
  * matches). `origin` is the page it was asked for: the popup sends it back as `confirm`, and the
  * background links nothing if the tab has moved to another origin in between.
@@ -133,6 +151,10 @@ export type PopupRequest =
   | { t: "list"; tabUrl?: string; q?: string }
   | { t: "item"; id: string }
   | { t: "totp"; id: string }
+  /** Every one-time code in the vault, with its current value (the authenticator view). */
+  | { t: "codes"; q?: string }
+  /** Pin an item's codes to the top of the authenticator view (synced, inside the item). */
+  | { t: "pinCode"; id: string; on: boolean }
   | { t: "fill"; id: string; tabId: number; confirm?: boolean }
   | { t: "pendingSave"; tabId: number }
   | { t: "savePending"; tabId: number }
@@ -177,6 +199,8 @@ export const isPopupRequest = union<PopupRequest>({
   list: shape({ t: lit("list"), tabUrl, q: opt(str(256)) }),
   item: shape({ t: lit("item"), id }),
   totp: shape({ t: lit("totp"), id }),
+  codes: shape({ t: lit("codes"), q: opt(str(256)) }),
+  pinCode: shape({ t: lit("pinCode"), id, on: bool }),
   fill: shape({ t: lit("fill"), id, tabId, confirm: opt(bool) }),
   pendingSave: shape({ t: lit("pendingSave"), tabId }),
   savePending: shape({ t: lit("savePending"), tabId }),

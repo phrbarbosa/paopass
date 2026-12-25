@@ -10,6 +10,7 @@ export * from "./crypto/opaque-input.ts";
 export * from "./items/model.ts";
 export { sanitizePayload } from "./items/sanitize.ts";
 export * from "./items/totp.ts";
+export * from "./items/authenticator.ts";
 export * from "./items/generator.ts";
 export * from "./import/index.ts";
 export * from "./client/device.ts";

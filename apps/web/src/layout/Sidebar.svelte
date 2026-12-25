@@ -9,6 +9,7 @@
   import { t, vaultName } from "../lib/i18n.svelte.ts";
   import { link, navigate, route } from "../lib/router.svelte.ts";
   import { toolLinks } from "./nav.ts";
+  import { authenticatorEntries } from "@paopass/core";
 
   let { onnavigate }: { onnavigate?: () => void } = $props();
   const s = $derived(app.session!);
@@ -22,6 +23,7 @@
     return {
       all: items.filter((i) => !i.trashed).length,
       fav: items.filter((i) => !i.trashed && i.payload.favorite).length,
+      codes: authenticatorEntries(items).length,
       trash: items.filter((i) => i.trashed).length,
     };
   });
@@ -66,6 +68,11 @@
     <li>
       <a href="/favorites" onclick={go} aria-current={current("/favorites") ? "page" : undefined}>
         <Icon name="star" /><span class="grow">{t("Favorites")}</span><span class="count">{counts.fav}</span>
+      </a>
+    </li>
+    <li>
+      <a href="/authenticator" onclick={go} aria-current={current("/authenticator") ? "page" : undefined}>
+        <Icon name="clock" /><span class="grow">{t("Authenticator")}</span><span class="count">{counts.codes}</span>
       </a>
     </li>
   </ul>

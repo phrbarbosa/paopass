@@ -232,7 +232,7 @@ export function brandPlugin(): Plugin {
       short_name: brand.shortName,
       description: brand.tagline.en || brand.name,
       id: "/",
-      start_url: "/items",
+      start_url: "/",
       scope: "/",
       display: "standalone",
       background_color: themeColors(specs)[brand.defaultTheme]!.light,

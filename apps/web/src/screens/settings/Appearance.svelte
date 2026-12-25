@@ -6,6 +6,9 @@
   import Select from "@paopass/ui/components/Select.svelte";
   import { LANGS, i18n, setLang, t } from "../../lib/i18n.svelte.ts";
   import { setMode, setTheme, theme } from "../../lib/theme.svelte.ts";
+  import { setStartScreen, startScreen, type StartScreen } from "../../lib/start.ts";
+
+  let start = $state<StartScreen>(startScreen());
 
   // Swatch preview colors for each allowed theme (computed once, same generator as the CSS).
   const specs = brand.themes.map((x) =>
@@ -39,6 +42,21 @@
       { value: "system", label: t("System"), icon: "monitor" },
       { value: "light", label: t("Light"), icon: "sun" },
       { value: "dark", label: t("Dark"), icon: "moon" },
+    ]}
+  />
+</Section>
+
+<Section title={t("Open first")} icon="home" description={t("The screen you see after unlocking, on this device.")}>
+  <Segmented
+    label={t("Open first")}
+    value={start}
+    onchange={(v: string) => {
+      start = v as StartScreen;
+      setStartScreen(start);
+    }}
+    options={[
+      { value: "items", label: t("Items"), icon: "vault" },
+      { value: "authenticator", label: t("Authenticator"), icon: "clock" },
     ]}
   />
 </Section>

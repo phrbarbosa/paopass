@@ -7,8 +7,8 @@
   let { onmenu, menuOpen }: { onmenu: () => void; menuOpen: boolean } = $props();
   const items = $derived<{ href: string; label: string; icon: IconName; match: string[] }[]>([
     { href: "/items", label: t("Items"), icon: "vault", match: ["/items", "/favorites", "/vaults", "/trash"] },
+    { href: "/authenticator", label: t("Codes"), icon: "clock", match: ["/authenticator"] },
     { href: "/generator", label: t("Generator"), icon: "wand", match: ["/generator"] },
-    { href: "/health", label: t("Health"), icon: "health", match: ["/health"] },
     { href: "/settings", label: t("Settings"), icon: "settings", match: ["/settings"] },
   ]);
   const isCurrent = (m: string[]) => m.some((p) => route.path === p || route.path.startsWith(p + "/"));

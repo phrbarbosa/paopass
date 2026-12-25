@@ -28,6 +28,10 @@ cofre, nem o administrador. É de propósito: é isso que o protege se o servido
 - O que você muda no cofre web chega à extensão sozinho, em segundos, enquanto ela está
   desbloqueada. O botão de setas no rodapé da extensão sincroniza na hora e mostra a hora da última
   atualização.
+- Códigos de dois fatores: **Autenticador** (menu lateral no cofre web, a aba ao lado de
+  **Logins** na extensão) mostra todos os códigos do cofre, como um app autenticador, cada um com
+  botão de copiar. A estrela fixa um código no topo, em todos os aparelhos. **Abrir primeiro** faz
+  dela a tela que aparece ao desbloquear, naquele aparelho.
 - No celular, abra o cofre na web (dá para instalar como app), copie a senha e cole.
 - Para limpar vários logins de uma vez: busque, toque em **Selecionar**, marque os itens (ou
   **Todos**) e escolha **Mover para a lixeira**. Dá para **Desfazer** na hora ou restaurar da lixeira
